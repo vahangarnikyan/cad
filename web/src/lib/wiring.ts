@@ -22,7 +22,7 @@ export const DEFAULT_WIRING: WiringSettings = {
   colors: { entry: '#111827', feeder: '#2563eb', socket: '#dc2626', light: '#d97706', fan: '#0891b2', switch: '#7c3aed' },
   cuts: { entry: 10, socket_feeder: 2.5, light_feeder: 2.5, socket: 2.5, light: 1.5, fan: 1.5, switch: 1.5 },
   switchCores: { two_way: 4, intermediate: 5 },
-  conductors: { phase: '#7c4a1e', neutral: '#1d4ed8', earth: '#65a30d' },
+  conductors: { phase: '#dc2626', neutral: '#1d4ed8', earth: '#65a30d' },
 };
 
 export function resolveWiring(partial?: Partial<WiringSettings>): WiringSettings {

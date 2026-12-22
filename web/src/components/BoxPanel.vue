@@ -1,0 +1,406 @@
+<script lang="ts">
+/** Kept while the page is open, for every main box. */
+const showWires = ref(true);
+</script>
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { CUSTOM, CUSTOM_LIMITS, RANGES, sizesOf } from '../lib/enclosures';
+import { addIsolator, addRcd, BREAKER_RATINGS, MAIN_RATINGS, circuitsOf, connectTo, deviceName as nameOf, editBuild, isSocketCircuit, layoutPanel, maxRating, modulesOf, moveBehind, moveDevice, panelDevices, panelOf, placeKey, placesOf, removeGroup, smallestFit, supplyCut, usualRating, type Device } from '../lib/panel';
+import { BAR_HEIGHT, boxWiring, CABLE_HEIGHT, CABLE_WIDTH, MODULE, PAD, wireWidth, type BoxWire } from '../lib/boxWiring';
+import { cableColor, cutLabel, elementName } from '../lib/wiring';
+import { useEditor } from '../stores/editor';
+import type { BoxBuild, El, RcdBy } from '../types';
+
+/** The inside of a main box: its rows with the breakers that follow from the cables, and its settings. */
+const props = defineProps<{ box: El }>();
+const ed = useEditor();
+const setup = computed(() => panelOf(props.box));
+const circuits = computed(() => circuitsOf(ed.project!, ed.floor!, props.box.id, ed.wiring));
+const supply = computed(() => supplyCut(ed.floor!, props.box.id, ed.wiring));
+const devices = computed(() => panelDevices(circuits.value, setup.value, supply.value));
+const layout = computed(() => layoutPanel(devices.value, [setup.value.rows, setup.value.cols], setup.value.places));
+const total = computed(() => setup.value.rows * setup.value.cols);
+const used = computed(() => modulesOf(layout.value.rows.flat().map((s) => s.device)));
+const missing = computed(() => modulesOf(layout.value.overflow));
+const better = computed(() => (missing.value ? smallestFit(devices.value, setup.value.range, setup.value.cols, setup.value.places) : null));
+const openSockets = computed(() => devices.value.filter((d) => d.circuit && isSocketCircuit(d.circuit) && !d.group).length);
+
+// ---- size
+const sizes = computed(() => sizesOf(setup.value.range));
+const sizeLabel = (rows: number, cols: number) => `${rows} × ${cols} (${rows * cols} modules)`;
+const setSize = ([rows, cols]: [number, number]) => ed.updatePanel(props.box.id, { rows, cols });
+function setRange(range: string) {
+  if (range === CUSTOM) return ed.updatePanel(props.box.id, { range });
+  // The same size if the range has it, else the smallest that holds everything, else its largest.
+  const all = sizesOf(range);
+  const [rows, cols] = all.find(([r, c]) => r === setup.value.rows && c === setup.value.cols) ?? smallestFit(devices.value, range, undefined, setup.value.places) ?? all[all.length - 1];
+  ed.updatePanel(props.box.id, { range, rows, cols });
+}
+function setCustom(key: 'rows' | 'cols', e: Event) {
+  const input = e.target as HTMLInputElement;
+  const [min, max] = CUSTOM_LIMITS[key];
+  const n = Math.min(max, Math.max(min, Math.round(Number(input.value)) || setup.value[key]));
+  input.value = String(n);
+  if (n !== setup.value[key]) ed.updatePanel(props.box.id, { [key]: n });
+}
+
+// ---- the selected breaker
+const selected = computed(() => devices.value.find((d) => (d.kind === 'main' || d.kind === 'breaker') && d.id === ed.circuitId));
+const rcds = computed(() => devices.value.filter((d) => d.kind === 'rcd').sort((a, b) => a.no - b.no));
+const isolators = computed(() => devices.value.filter((d) => d.kind === 'isolator'));
+const cut = computed(() => selected.value?.circuit?.cut ?? supply.value);
+const ratings = computed(() => (selected.value?.kind === 'main' ? MAIN_RATINGS : BREAKER_RATINGS));
+const chosen = computed(() => (selected.value?.circuit ? setup.value.circuits?.[selected.value.id] : { rating: setup.value.mainRating }));
+function setRating(e: Event) {
+  const rating = Number((e.target as HTMLSelectElement).value) || undefined;
+  if (selected.value?.circuit) ed.updateCircuit(props.box.id, selected.value.id, { rating });
+  else ed.updatePanel(props.box.id, { mainRating: rating });
+}
+
+// ---- isolators, RCDs and what is connected to them
+/** The selected isolator or RCD. */
+const groupId = ref<string | null>(null);
+watch(() => [ed.circuitId, props.box.id], () => (groupId.value = null), { flush: 'sync' });
+const group = computed(() => [...isolators.value, ...rcds.value].find((d) => d.id === groupId.value));
+const rcdOf = (d: Device) => rcds.value.find((r) => r.id === d.group);
+/** The isolator that a breaker or RCD is behind, also through its RCD; null for none. */
+const isolatorOf = (d: Device) => (d.group ? rcdOf(d)?.feeder : d.feeder) ?? null;
+/** The breakers behind an isolator or RCD. */
+const behind = (g: Device) => devices.value.filter((d) => d.kind === 'breaker' && (g.kind === 'rcd' ? d.group === g.id : isolatorOf(d) === g.id));
+/** Everything stays where it is, so that nothing jumps away while things are being connected. */
+function change<T>(edit: (b: BoxBuild) => T): T {
+  let result: T;
+  ed.updatePanel(props.box.id, { build: editBuild(circuits.value, setup.value, (b) => (result = edit(b))), places: setup.value.places ?? placesOf(layout.value) });
+  return result!;
+}
+function selectGroup(id: string | null) {
+  ed.circuitId = null;
+  groupId.value = id;
+}
+const add = (what: (b: BoxBuild) => string) => selectGroup(change(what));
+function remove() {
+  const g = group.value;
+  if (!g) return;
+  change((b) => removeGroup(b, g.id));
+  // Something stays selected: pressing Delete once more must not remove the main box.
+  ed.circuitId = 'main';
+}
+function rename(e: Event) {
+  const name = (e.target as HTMLInputElement).value.trim() || undefined;
+  const id = group.value!.id;
+  if (name !== group.value!.name) change((b) => [...b.isolators, ...b.rcds].forEach((x) => x.id === id && (x.name = name)));
+}
+/** With an RCD selected, breakers can be ticked; with an isolator, RCDs and the breakers that have none. */
+const canTick = (d: Device) => !!group.value && (d.kind === 'breaker' ? group.value.kind === 'rcd' || !d.group : d.kind === 'rcd' && group.value.kind === 'isolator');
+function tick(d: Device, on: boolean) {
+  const g = group.value!;
+  change((b) => connectTo(b, d.id, on ? g.id : g.kind === 'rcd' ? (g.feeder ?? null) : null));
+}
+function setRcd(e: Event) {
+  const v = (e.target as HTMLSelectElement).value;
+  const d = selected.value!;
+  const isolator = isolatorOf(d);
+  change((b) => connectTo(b, d.id, v === 'none' ? isolator : v === 'new' ? addRcd(b, isolator) : v));
+}
+function setIsolator(e: Event) {
+  const v = (e.target as HTMLSelectElement).value;
+  const d = (group.value ?? selected.value)!;
+  change((b) => {
+    const to = v === 'none' ? null : v === 'new' ? addIsolator(b) : v;
+    if (d.kind === 'rcd') connectTo(b, d.id, to);
+    else moveBehind(b, d.id, to, circuits.value);
+  });
+}
+const keepFresh = (d: Device) => change((b) => connectTo(b, d.id, d.feeder ?? null));
+/** Starts over with automatic groups. */
+function setPreset(e: Event) {
+  const by = (e.target as HTMLSelectElement).value;
+  const kept = Object.fromEntries(Object.entries(setup.value.circuits ?? {}).flatMap(([id, c]) => (c.rating ? [[id, { rating: c.rating }]] : [])));
+  selectGroup(null);
+  ed.updatePanel(props.box.id, { ...(by === 'off' ? { rcd: false } : { rcd: true, rcdBy: by as RcdBy }), build: undefined, places: undefined, circuits: kept });
+}
+/** Before the plan gets them: there, these keys are about the main box itself. */
+function onGroupKey(e: KeyboardEvent) {
+  if (!group.value || drag.value?.moving || (e.target as HTMLElement).closest('input:not([type=checkbox]), textarea, select')) return;
+  if (e.key === 'Escape') selectGroup(null);
+  else if (e.key === 'Delete' || e.key === 'Backspace') remove();
+  else return;
+  e.stopPropagation();
+  e.preventDefault();
+}
+onMounted(() => window.addEventListener('keydown', onGroupKey, true));
+onBeforeUnmount(() => window.removeEventListener('keydown', onGroupKey, true));
+
+const captionOf = (d: Device) => (d.kind === 'rcd' && !d.name ? `${nameOf(d)}: ${d.label}` : nameOf(d));
+const titleOf = (d: Device) =>
+  [
+    captionOf(d),
+    `${d.rating} A`,
+    d.kind === 'rcd' && '30 mA, type A',
+    d.kind === 'isolator' && 'switches off',
+    (d.kind === 'rcd' || d.kind === 'isolator') && (behind(d).map(nameOf).join(', ') || 'nothing connected'),
+    d.group && `behind ${nameOf(rcdOf(d)!)}`,
+    d.tooHigh && 'too high for the cable',
+  ].filter(Boolean).join(' · ');
+const colorOf = (d: Device) => (d.circuit ? cableColor(d.circuit.type, ed.wiring) : d.kind === 'main' ? ed.wiring.colors.entry : d.kind === 'isolator' ? '#64748b' : '#0f766e');
+/** Rows as drawn; what does not fit goes into one more, below the box. */
+const drawn = computed(() => {
+  let at = 0;
+  const over = layout.value.overflow.map((device) => ({ device, at: (at += device.width) - device.width }));
+  return [...layout.value.rows.map((slots) => ({ slots, over: false })), ...(over.length ? [{ slots: over, over: true }] : [])];
+});
+const freeIn = (slots: { device: Device; at: number }[]) => {
+  const taken = (at: number) => slots.some((s) => at >= s.at && at < s.at + s.device.width);
+  return Array.from({ length: setup.value.cols }, (_, i) => i).filter((at) => !taken(at));
+};
+
+// ---- dragging
+const board = ref<HTMLElement>();
+interface Drag {
+  device: Device;
+  pointer: number;
+  /** Where it was taken hold of: on screen, and from the device's corner. */
+  start: { x: number; y: number };
+  hold: { x: number; y: number };
+  x: number;
+  y: number;
+  moving: boolean;
+}
+const drag = ref<Drag | null>(null);
+/** The row and module under the dragged device, and what dropping it there does. */
+const target = computed(() => {
+  const g = drag.value;
+  if (!g?.moving || !board.value) return null;
+  const rows = [...board.value.querySelectorAll('.board-row:not(.over)')].map((r) => r.getBoundingClientRect());
+  const row = rows.findIndex((r) => g.y >= r.top && g.y <= r.bottom && g.x >= r.left && g.x <= r.right);
+  if (row < 0) return null;
+  const at = Math.min(setup.value.cols - g.device.width, Math.max(0, Math.round((g.x - g.hold.x - rows[row].left - PAD) / MODULE)));
+  const move = moveDevice(layout.value, g.device, row, at, setup.value.cols);
+  return { row, at: move?.at ?? at, move };
+});
+let dragged = false;
+function onDown(e: PointerEvent, device: Device) {
+  dragged = false;
+  if (e.button !== 0 || drag.value) return;
+  const el = e.currentTarget as HTMLElement;
+  const r = el.getBoundingClientRect();
+  el.setPointerCapture(e.pointerId);
+  drag.value = { device, pointer: e.pointerId, start: { x: e.clientX, y: e.clientY }, hold: { x: e.clientX - r.left, y: e.clientY - r.top }, x: e.clientX, y: e.clientY, moving: false };
+  window.addEventListener('keydown', onKey, true);
+}
+function onMove(e: PointerEvent) {
+  const g = drag.value;
+  if (!g || e.pointerId !== g.pointer) return;
+  g.x = e.clientX;
+  g.y = e.clientY;
+  if (Math.hypot(g.x - g.start.x, g.y - g.start.y) > 4) g.moving = dragged = true;
+}
+function onUp(e: PointerEvent) {
+  if (e.pointerId !== drag.value?.pointer) return;
+  const { device } = drag.value;
+  const to = target.value;
+  endDrag();
+  setTimeout(() => (dragged = false)); // after the click that ends the drag
+  const now = to && layout.value.rows[to.row].find((s) => placeKey(s.device) === placeKey(device));
+  if (to?.move && now?.at !== to.at) ed.updatePanel(props.box.id, { places: to.move.places });
+}
+function endDrag() {
+  drag.value = null;
+  window.removeEventListener('keydown', onKey, true);
+}
+/** Esc only gives up the drag; no other key does anything until it is over. */
+function onKey(e: KeyboardEvent) {
+  if (!drag.value?.moving) return;
+  e.stopPropagation();
+  e.preventDefault();
+  if (e.key === 'Escape') endDrag();
+}
+onBeforeUnmount(endDrag);
+function onClick(d: Device) {
+  if (dragged) return;
+  if (d.kind === 'main' || d.kind === 'breaker') return select(d.id);
+  selectGroup(groupId.value === d.id ? null : d.id);
+}
+const select = (id: string) => (ed.circuitId = ed.circuitId === id ? null : id);
+
+// ---- wiring
+const wiring = computed(() => (showWires.value && circuits.value.length ? boxWiring(layout.value, setup.value.cols, supply.value) : null));
+/** Circuits to highlight; null for all. */
+const lit = computed(() => {
+  if (group.value) return new Set(behind(group.value).map((d) => d.id));
+  return selected.value?.circuit ? new Set([selected.value.id]) : null;
+});
+const isLit = (ids: string[]) => !lit.value || ids.some((id) => lit.value!.has(id));
+/** Highlighted wires last, so that they are on top. */
+const wires = computed(() => [...(wiring.value?.wires ?? [])].sort((a, b) => Number(isLit(a.circuits)) - Number(isLit(b.circuits))));
+const wireStyle = (w: BoxWire) => ({ stroke: ed.wiring.conductors[w.conductor], strokeWidth: wireWidth(w.cut) + (w.conductor === 'earth' ? 1.2 : 0) });
+const rowStyle = (i: number, over: boolean) => {
+  const w = wiring.value;
+  if (!w) return {};
+  const at = over ? { x: w.rows[0].x, y: w.height + 10 } : w.rows[i];
+  return { position: 'absolute' as const, left: `${at.x}px`, top: `${at.y}px` };
+};
+</script>
+
+<template>
+  <section class="box-panel" aria-label="Main box">
+    <header class="box-head">
+      <h3>{{ elementName(ed.design!, box) }}</h3>
+      <select class="box-range" aria-label="Manufacturer and range" :value="setup.range" @change="(e) => setRange((e.target as HTMLSelectElement).value)">
+        <option v-for="r in RANGES" :key="r.id" :value="r.id">{{ r.maker }} {{ r.name }}</option>
+        <option :value="CUSTOM">Custom size</option>
+      </select>
+      <template v-if="setup.range === CUSTOM">
+        <label class="box-num">Rows <input type="number" :min="CUSTOM_LIMITS.rows[0]" :max="CUSTOM_LIMITS.rows[1]" :value="setup.rows" @change="setCustom('rows', $event)" /></label>
+        <label class="box-num">Modules per row <input type="number" :min="CUSTOM_LIMITS.cols[0]" :max="CUSTOM_LIMITS.cols[1]" :value="setup.cols" @change="setCustom('cols', $event)" /></label>
+      </template>
+      <select v-else class="box-size" aria-label="Rows × modules per row" title="Rows × modules per row" :value="`${setup.rows}x${setup.cols}`" @change="(e) => setSize((e.target as HTMLSelectElement).value.split('x').map(Number) as [number, number])">
+        <option v-for="[r, c] in sizes" :key="`${r}x${c}`" :value="`${r}x${c}`">{{ sizeLabel(r, c) }}</option>
+      </select>
+      <label class="box-num" title="Automatic groups to start from. Choosing one replaces your own isolators and RCDs.">
+        Start from
+        <select :value="setup.build ? 'own' : setup.rcd ? setup.rcdBy : 'off'" @change="setPreset">
+          <option v-if="setup.build" value="own" disabled>Your own groups</option>
+          <option value="floor">RCDs per floor: sockets, lights</option>
+          <option value="boxes">RCDs per local boxes (S+L)</option>
+          <option value="off">No RCDs</option>
+        </select>
+      </label>
+      <button class="btn small" title="Add a switch-disconnector, to turn off everything behind it by hand" @click="add(addIsolator)">+ Isolator</button>
+      <button class="btn small" title="Add a 30 mA residual current device, to protect a group of circuits" @click="add((b) => addRcd(b))">+ RCD</button>
+      <label class="check"><input v-model="showWires" type="checkbox" /> Show wiring</label>
+      <span class="muted small">{{ used }} of {{ total }} modules used</span>
+      <div class="spacer"></div>
+      <button v-if="setup.places" class="btn small" title="Put all devices in their automatic places: each next to what it is connected to" @click="ed.updatePanel(box.id, { places: undefined })">Reset layout</button>
+      <button class="btn icon ghost" title="Close (Esc)" aria-label="Close" @click="ed.boxPanelId = null">×</button>
+    </header>
+
+    <div class="box-body">
+      <div class="box-main">
+        <div v-if="missing" class="callout warn small row wrap">
+          <span>{{ layout.overflow.length }} device{{ layout.overflow.length === 1 ? ' does' : 's do' }} not fit ({{ missing }} module{{ missing === 1 ? '' : 's' }}).</span>
+          <button v-if="better" class="btn small" @click="setSize(better)">Use {{ sizeLabel(...better) }}</button>
+          <span v-else>No size in this range is large enough.</span>
+        </div>
+        <p v-if="openSockets" class="callout warn small">{{ openSockets }} socket circuit{{ openSockets === 1 ? ' has' : 's have' }} no RCD.</p>
+        <p v-if="!circuits.length" class="muted small">No cables leave this box yet. Each one gets its own breaker here.</p>
+        <div ref="board" class="board">
+         <div class="board-in" :class="{ wired: wiring }" :style="wiring ? { width: `${wiring.width}px`, height: `${wiring.height + (missing ? 120 : 0)}px` } : {}">
+          <div v-for="(r, i) in drawn" :key="i" class="board-row" :class="{ over: r.over }" :style="{ gridTemplateColumns: `repeat(${r.over ? missing : setup.cols}, ${MODULE}px)`, ...rowStyle(i, r.over) }">
+            <button
+              v-for="s in r.slots"
+              :key="s.device.kind + s.device.id"
+              class="device"
+              :class="[s.device.kind, { active: s.device.id === (groupId ?? ed.circuitId), bad: s.device.tooHigh, ticking: canTick(s.device), dragged: drag?.moving && placeKey(drag.device) === placeKey(s.device) }]"
+              :style="{ gridColumn: `${s.at + 1} / span ${s.device.width}`, '--c': colorOf(s.device) }"
+              :title="titleOf(s.device)"
+              @pointerdown="onDown($event, s.device)"
+              @pointermove="onMove"
+              @pointerup="onUp"
+              @pointercancel="endDrag"
+              @click="onClick(s.device)"
+            >
+              <strong>{{ s.device.rating }} A</strong>
+              <i class="lever"></i>
+              <span>{{ captionOf(s.device) }}</span>
+              <em v-if="s.device.fresh">New</em>
+            </button>
+            <template v-for="s in r.slots" :key="'t' + s.device.kind + s.device.id">
+              <input v-if="canTick(s.device)" class="tick" type="checkbox" :checked="s.device.feeder === groupId" :aria-label="`${nameOf(s.device)} behind ${nameOf(group!)}`" :style="{ gridColumn: `${s.at + 1} / span ${s.device.width}` }" @change="(e) => tick(s.device, (e.target as HTMLInputElement).checked)" />
+            </template>
+            <template v-if="!r.over"><div v-for="at in freeIn(r.slots)" :key="'free' + at" class="device free" :style="{ gridColumn: at + 1 }"></div></template>
+            <div v-if="drag && target && !r.over && target.row === i" class="drop" :class="{ no: !target.move }" :style="{ gridColumn: `${target.at + 1} / span ${drag.device.width}` }"></div>
+          </div>
+          <template v-if="wiring">
+            <svg class="box-wires" :class="{ faded: drag?.moving }" :width="wiring.width" :height="wiring.height" aria-hidden="true">
+              <polyline v-for="(w, i) in wires" :key="i" :points="w.points.map((p) => `${p.x},${p.y}`).join(' ')" :style="wireStyle(w)" :class="{ dim: !isLit(w.circuits) }" />
+              <polyline v-for="(w, i) in wires.filter((x) => x.conductor === 'earth')" :key="'s' + i" class="stripes" :points="w.points.map((p) => `${p.x},${p.y}`).join(' ')" :style="{ strokeWidth: wireStyle(w).strokeWidth }" :class="{ dim: !isLit(w.circuits) }" />
+              <circle v-for="(j, i) in wiring.joints" :key="'j' + i" :cx="j.x" :cy="j.y" r="2" :fill="ed.wiring.conductors[j.conductor]" :class="{ dim: lit }" />
+              <g v-for="b in [wiring.earth, ...wiring.neutral]" :key="b.key" :class="{ dim: !isLit(b.circuits) }">
+                <rect :x="b.x" :y="b.y" :width="b.width" :height="BAR_HEIGHT" rx="2" :fill="ed.wiring.conductors[b.key === 'earth' ? 'earth' : 'neutral']" />
+                <circle v-for="x in b.terminals" :key="x" :cx="x" :cy="b.y + BAR_HEIGHT / 2" r="2.6" fill="#fff" />
+                <text :x="b.x" :y="b.key === 'earth' ? b.y - 5 : b.y + BAR_HEIGHT + 12">{{ b.label }}</text>
+              </g>
+            </svg>
+            <component
+              :is="c.circuit ? 'button' : 'div'"
+              v-for="c in wiring.cables"
+              :key="c.circuit?.id ?? 'supply'"
+              class="cable"
+              :class="{ dim: c.circuit && !isLit([c.circuit.id]), active: c.circuit && c.circuit.id === ed.circuitId }"
+              :style="{ left: `${c.x}px`, top: `${c.y}px`, width: `${CABLE_WIDTH}px`, height: `${CABLE_HEIGHT}px` }"
+              :title="`${c.circuit?.name ?? 'Supply'} · ${cutLabel(c.circuit?.cable ?? supply)} mm²`"
+              @click="c.circuit && select(c.circuit.id)"
+            >
+              <span>{{ c.circuit?.name ?? 'Supply' }}</span>
+              <strong>{{ cutLabel(c.circuit?.cable ?? supply) }}</strong>
+            </component>
+          </template>
+         </div>
+        </div>
+      </div>
+
+      <aside class="box-side">
+        <template v-if="selected">
+          <h3>{{ nameOf(selected) }}</h3>
+          <label class="field">
+            <span>Rating</span>
+            <select :value="chosen?.rating ?? ''" @change="setRating">
+              <option value="">Auto ({{ usualRating(cut) }} A)</option>
+              <option v-for="a in ratings" :key="a" :value="a">{{ a }} A</option>
+            </select>
+          </label>
+          <template v-if="selected.circuit">
+            <label class="field">
+              <span>RCD</span>
+              <select :key="selected.id + selected.group" :value="selected.group ?? 'none'" @change="setRcd">
+                <option v-for="d in rcds" :key="d.id" :value="d.id">{{ captionOf(d) }}</option>
+                <option value="new">New RCD</option>
+                <option value="none">Without RCD</option>
+              </select>
+            </label>
+            <label class="field" title="Behind another isolator, a breaker needs another RCD: it joins one there or gets a new one.">
+              <span>Isolator</span>
+              <select :key="selected.id + isolatorOf(selected)" :value="isolatorOf(selected) ?? 'none'" @change="setIsolator">
+                <option v-for="d in isolators" :key="d.id" :value="d.id">{{ nameOf(d) }}</option>
+                <option value="new">New isolator</option>
+                <option value="none">None: straight from the main breaker</option>
+              </select>
+            </label>
+            <div v-if="selected.fresh" class="callout small">
+              New cable, not behind an RCD yet.
+              <button class="btn small" @click="keepFresh(selected)">Keep without RCD</button>
+            </div>
+          </template>
+          <div class="kv"><span>{{ selected.circuit ? 'Thinnest cable' : 'Supply cable' }}</span><strong>{{ cut }} mm²</strong></div>
+          <p v-if="selected.tooHigh" class="callout warn small">Too high for {{ cut }} mm²: at most {{ maxRating(cut) }} A.</p>
+        </template>
+        <template v-else-if="group">
+          <h3>{{ nameOf(group) }}</h3>
+          <label class="field">
+            <span>Name</span>
+            <input :key="group.id" type="text" maxlength="24" :value="group.name ?? ''" :placeholder="nameOf(group)" @change="rename" />
+          </label>
+          <label v-if="group.kind === 'rcd'" class="field">
+            <span>Isolator</span>
+            <select :key="group.id + group.feeder" :value="group.feeder ?? 'none'" @change="setIsolator">
+              <option v-for="d in isolators" :key="d.id" :value="d.id">{{ nameOf(d) }}</option>
+              <option value="new">New isolator</option>
+              <option value="none">None: straight from the main breaker</option>
+            </select>
+          </label>
+          <p class="small">{{ group.kind === 'rcd' ? 'Tick the breakers that this RCD protects.' : 'Tick the RCDs and breakers that this isolator switches off.' }}</p>
+          <p v-if="!behind(group).length" class="callout warn small">Nothing is connected to it yet.</p>
+          <button class="btn small danger-ghost" title="Delete. What is connected to it moves one step up." @click="remove">Delete {{ group.kind === 'rcd' ? 'RCD' : 'isolator' }}</button>
+        </template>
+        <p v-else class="muted small">Click a breaker to see its circuit on the plan and change it. Click an RCD or isolator to choose what is behind it.</p>
+        <p class="muted small">Single-phase planning defaults. Have an electrician check them against local rules.</p>
+      </aside>
+    </div>
+    <div v-if="drag?.moving" class="device ghost" :class="drag.device.kind" :style="{ left: `${drag.x - drag.hold.x}px`, top: `${drag.y - drag.hold.y}px`, width: `${drag.device.width * MODULE}px`, '--c': colorOf(drag.device) }">
+      <strong>{{ drag.device.rating }} A</strong>
+      <i class="lever"></i>
+      <span>{{ nameOf(drag.device) }}</span>
+    </div>
+  </section>
+</template>

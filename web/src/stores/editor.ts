@@ -4,6 +4,7 @@ import { api } from '../api';
 import { copyOutline, floorBelow } from '../lib/floors';
 import { groundFloor, linedUp, mapRisers, putRisers, risersOf, sourceThrough, viaRiser, wiredDesign } from '../lib/risers';
 import { uid } from '../lib/geometry';
+import { panelOf } from '../lib/panel';
 import { toImageFile } from '../lib/pdf';
 import { groupOf } from '../lib/switches';
 import * as wallEdit from '../lib/walls/edit';
@@ -28,7 +29,7 @@ import { effectiveScale,
   supplyWire,
   wireLength,
 } from '../lib/wiring';
-import type { BoxType, DetectionResult, El, ElKind, Floor, FloorDesign, Opening, Project, Pt, WiringSettings } from '../types';
+import type { BoxType, CircuitSetup, DetectionResult, El, ElKind, Floor, FloorDesign, Opening, PanelSetup, Project, Pt, WiringSettings } from '../types';
 
 export type Tool = 'select' | 'wall' | Opening['type'] | 'calibrate' | 'ruler' | 'anchor' | 'connect' | ElKind;
 /** For a wall: seg is the segment that was clicked, point a selected point of the polyline. */
@@ -99,6 +100,14 @@ export const useEditor = defineStore('editor', () => {
   const selection = ref<Selection>(null);
   const linkingSwitchId = ref<string | null>(null);
   const connectFromId = ref<string | null>(null);
+  /** The main box whose breakers are shown. It is always the selected element. */
+  const boxPanelId = ref<string | null>(null);
+  /** The breaker selected there: the id of the element its circuit feeds, or 'main'. */
+  const circuitId = ref<string | null>(null);
+  watch(selection, (s) => {
+    if (s?.type !== 'element' || s.id !== boxPanelId.value) boxPanelId.value = null;
+  });
+  watch(boxPanelId, () => (circuitId.value = null));
   /** The switch whose lights the next placed switch will control too. */
   const twinOfId = ref<string | null>(null);
   const notice = ref<{ text: string; kind: 'info' | 'error' } | null>(null);
@@ -229,7 +238,8 @@ export const useEditor = defineStore('editor', () => {
     floor.value.design = JSON.parse(from.pop()!);
     if (JSON.stringify(floor.value.design.anchor) !== anchor) lineUp(floor.value);
     else shareRisers(risers);
-    selection.value = null;
+    // An open main box stays open, so that changes made there can be undone in view.
+    if (!boxPanelId.value || !byId(floor.value.design, boxPanelId.value)) selection.value = null;
     linkingSwitchId.value = null;
     connectFromId.value = null;
     syncHistory();
@@ -490,6 +500,24 @@ export const useEditor = defineStore('editor', () => {
     });
   }
 
+  // ---- main box
+  function updatePanel(boxId: string, patch: Partial<PanelSetup>) {
+    mutate((d) => {
+      const box = byId(d, boxId);
+      if (box) box.panel = { ...panelOf(box), ...patch };
+    });
+  }
+  /** undefined in the patch goes back to automatic. */
+  function updateCircuit(boxId: string, id: string, patch: CircuitSetup) {
+    const box = design.value && byId(design.value, boxId);
+    if (!box) return;
+    const circuits = { ...panelOf(box).circuits };
+    const next = Object.fromEntries(Object.entries({ ...circuits[id], ...patch }).filter(([, v]) => v !== undefined)) as CircuitSetup;
+    if (Object.keys(next).length) circuits[id] = next;
+    else delete circuits[id];
+    updatePanel(boxId, { circuits });
+  }
+
   function removeSelection() {
     const sel = selection.value;
     if (!sel || !design.value || gestureFloor) return;
@@ -697,10 +725,10 @@ export const useEditor = defineStore('editor', () => {
   }
 
   return {
-    project, activeFloorId, showPlot, mode, tool, toolOpts, selection, linkingSwitchId, connectFromId, twinOfId, notice, saveState, canUndo, canRedo, view, prefs,
+    project, activeFloorId, showPlot, mode, tool, toolOpts, selection, linkingSwitchId, connectFromId, twinOfId, boxPanelId, circuitId, notice, saveState, canUndo, canRedo, view, prefs,
     floor, design, below, wired, wiring, routes, floorSummaries, throughRiser, selectedElement,
     flash, load, flush, setFloor, setTool, setMode, undo, redo, mutate, beginGesture, endGesture,
-    placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setBoxType, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addOpening, updateOpening, setOpeningWidth, clearFloor, updateWiring,
+    placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addOpening, updateOpening, setOpeningWidth, clearFloor, updateWiring,
     setAnchor, addFloor, deleteFloor, patchFloor, uploadPlan, uploadPlot, applyDetection, supplyWire,
   };
 });

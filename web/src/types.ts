@@ -57,6 +57,46 @@ export interface Room {
 export type ElKind = 'power_entry' | 'main_box' | 'local_box' | 'socket' | 'light' | 'fan' | 'switch' | 'riser';
 export type BoxType = 'sockets' | 'lighting';
 
+/** Where devices sit in a main box: row and first module, both from 0. The keys are those of placeKey in lib/panel. */
+export type Places = Record<string, { row: number; at: number }>;
+/**
+ * Isolators and RCDs of a main box, and what feeds what: main breaker, isolators, RCDs, breakers, where any step in
+ * between may be left out. The ids of isolators and RCDs are unique together; null is the main breaker.
+ */
+export interface BoxBuild {
+  isolators: { id: string; name?: string }[];
+  rcds: { id: string; name?: string; isolator: string | null }[];
+  /** Per circuit: the RCD or isolator that its breaker is connected to. */
+  feeds: Record<string, string | null>;
+}
+export type RcdBy = 'floor' | 'boxes';
+/** What a main box holds, as far as it is chosen by hand; the breakers themselves follow from the cables. */
+export interface PanelSetup {
+  /** Id of a manufacturer's range in lib/enclosures, or 'custom'. */
+  range: string;
+  rows: number;
+  /** Modules per row. */
+  cols: number;
+  /** What the box starts from, as long as there is no build of the user's own: circuits are protected by RCDs, in groups. */
+  rcd: boolean;
+  /** floor: per floor, one RCD for all sockets and one for all lights and fans. boxes: one for every socket box with its lighting box. */
+  rcdBy: RcdBy;
+  /** Amperes; without it, the rating follows from the supply cable. */
+  mainRating?: number;
+  /** Choices per circuit, by the id of the element that its cable feeds, on whichever floor that is. */
+  circuits?: Record<string, CircuitSetup>;
+  /** Set once the user added, removed or connected something: replaces the automatic groups. */
+  build?: BoxBuild;
+  /** Set once a device was dragged; without it, devices are placed one after the other. Only positions: what is behind which RCD does not follow from them. */
+  places?: Places;
+}
+export interface CircuitSetup {
+  /** Amperes; without it, the rating follows from the thinnest cable. */
+  rating?: number;
+  /** Key of the RCD group, or null for no RCD; without it, the group follows from the type of circuit. */
+  rcd?: string | null;
+}
+
 export interface El {
   id: string;
   kind: ElKind;
@@ -72,6 +112,8 @@ export interface El {
   timer?: boolean;
   /** Switch only: ids of the lights and fans it controls. */
   controls?: string[];
+  /** Main box only. */
+  panel?: PanelSetup;
 }
 
 export type WireKind = 'entry' | 'feeder' | 'socket' | 'light' | 'fan' | 'switch';

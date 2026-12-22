@@ -1,9 +1,14 @@
+<script lang="ts">
+type Tab = 'item' | 'floor' | 'summary' | 'setup' | 'cables' | 'view';
+/** The tab of each stage to go back to from Item; kept until the page is reloaded. */
+const lastTab = reactive<{ plan: Tab; wiring: Tab }>({ plan: 'floor', wiring: 'summary' });
+</script>
 <script setup lang="ts">
 import { DEFAULT_SLAB, floorElevation } from '../lib/floors';
 import { groundFloor, linedUp, risersOf, sourceThrough, supplyFloor } from '../lib/risers';
 import { ROLE_LABEL, cableCores, groupOf, switchRole } from '../lib/switches';
 import DeleteFloorDialog from './DeleteFloorDialog.vue';
-import { computed, ref, watch } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { api } from '../api';
 import {
   KIND_LABEL,
@@ -28,7 +33,7 @@ import {
 import { dist } from '../lib/geometry';
 import { OPENING_DEFAULTS, doorFrame, openingHeight, openingSill, placeOpenings } from '../lib/walls/openings';
 import { useEditor } from '../stores/editor';
-import type { BoxType, CableType, El, Floor, Opening, Wall, WireKind, WiringSettings } from '../types';
+import type { BoxType, CableType, El, ElKind, Floor, Opening, Wall, WireKind, WiringSettings } from '../types';
 
 const ed = useEditor();
 const floor = computed(() => ed.floor!);
@@ -36,6 +41,33 @@ const design = computed(() => ed.design!);
 const w = computed(() => ed.wiring);
 const num = (e: Event) => Number((e.target as HTMLInputElement).value);
 const set = (patch: Partial<WiringSettings>) => ed.updateWiring(patch);
+
+// ---- tabs
+const TABS: Record<typeof ed.mode, [Tab, string][]> = {
+  plan: [['item', 'Item'], ['floor', 'Floor'], ['view', 'View']],
+  wiring: [['item', 'Item'], ['summary', 'Summary'], ['setup', 'Setup'], ['cables', 'Cables'], ['view', 'View']],
+};
+const side = ref<HTMLElement>();
+const TOOLS_WITH_OPTIONS = ['socket', 'light', 'fan', 'local_box'];
+const hasToolOptions = computed(() => ed.mode === 'wiring' && TOOLS_WITH_OPTIONS.includes(ed.tool));
+/** What the Item tab is about; null for nothing. */
+const itemKey = computed(() => (ed.selection ? `${ed.selection.type} ${ed.selection.id}` : hasToolOptions.value ? ed.tool : null));
+const onItem = ref(!!itemKey.value);
+const tab = computed<Tab>(() => (onItem.value ? 'item' : lastTab[ed.mode]));
+/** A value that is still being typed in counts, also when its tab goes away. */
+function finishTyping() {
+  const active = document.activeElement as HTMLElement | null;
+  if (!onItem.value && active && side.value?.contains(active)) active.blur();
+}
+watch(itemKey, (key) => {
+  finishTyping();
+  onItem.value = !!key;
+});
+watch(() => ed.mode, () => (onItem.value = !!itemKey.value));
+function openTab(t: Tab) {
+  onItem.value = t === 'item';
+  if (t !== 'item') lastTab[ed.mode] = t;
+}
 
 // ---- plan
 const planInput = ref<HTMLInputElement>();
@@ -95,7 +127,7 @@ function clearClick(scope: 'all' | 'wiring') {
   clearArmed.value = false;
   ed.clearFloor(scope);
 }
-watch(() => [ed.activeFloorId, ed.mode], () => (clearArmed.value = false));
+watch(() => [ed.activeFloorId, ed.mode, tab.value], () => (clearArmed.value = false));
 
 const deletingFloor = ref(false);
 
@@ -184,6 +216,8 @@ const perFloor = computed(() => (wholeHouse.value ? ed.floorSummaries : []));
 const sum = computed(() => (wholeHouse.value ? addSummaries(perFloor.value.map((f) => f.sum)) : summarize(ed.wired!, w.value, floor.value, ed.routes)));
 const unsupplied = computed(() => perFloor.value.filter((f) => f.sum.unconnected));
 const unscaled = computed(() => perFloor.value.filter((f) => !f.floor.scale && f.floor.design.elements.length));
+/** Things to look at, for the Summary tab. */
+const issues = computed(() => sum.value.unconnected + sum.value.unlinked + sum.value.clashing);
 /** The floor with the main box, when boxes here wait for a riser to it. */
 const riserTo = computed(() => {
   const supply = ed.project && supplyFloor(ed.project);
@@ -231,7 +265,14 @@ const LAYERS: [keyof typeof ed.view, string][] = [
 </script>
 
 <template>
-  <aside class="side">
+  <aside ref="side" class="side">
+    <div class="side-tabs" role="tablist">
+      <button v-for="[id, label] in TABS[ed.mode]" :key="id" type="button" role="tab" :aria-selected="tab === id" :class="{ active: tab === id }" @click="openTab(id)">
+        {{ label }}<b v-if="id === 'summary' && issues" class="badge" :title="`${issues} to look at`">{{ issues }}</b>
+      </button>
+    </div>
+    <div :key="ed.mode + tab" class="side-body" role="tabpanel">
+    <template v-if="tab === 'item'">
     <!-- selection -->
     <section v-if="el" class="panel">
       <h3>{{ elName }}</h3>
@@ -277,6 +318,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         <button class="btn small" :disabled="!controlled.length" :title="controlled.length ? 'To control the same lights and fans from one more place' : 'Link something to this switch first'" @click="ed.addTwin(el.id)">Add another switch for these</button>
         <button v-if="partners.length" class="btn small" title="Unlinks the lights and fans from this switch only" @click="ed.separateSwitch(el.id)">Separate from the others</button>
       </template>
+      <button v-if="el.kind === 'main_box' && ed.boxPanelId !== el.id" class="btn small" @click="ed.boxPanelId = el.id">Show breakers</button>
       <button class="btn small danger-ghost" @click="ed.removeSelection()">Delete</button>
     </section>
 
@@ -372,8 +414,24 @@ const LAYERS: [keyof typeof ed.view, string][] = [
       <button class="btn small danger-ghost" @click="ed.removeSelection()">Delete</button>
     </section>
 
+    <section v-if="hasToolOptions" class="panel">
+      <h3>{{ KIND_LABEL[ed.tool as ElKind] }} tool</h3>
+      <div v-if="ed.tool === 'local_box'" class="segmented">
+        <button v-for="t in (['sockets', 'lighting'] as BoxType[])" :key="t" type="button" :class="{ active: ed.toolOpts.boxType === t }" @click="ed.toolOpts.boxType = t">{{ t === 'sockets' ? 'For sockets' : 'For lighting' }}</button>
+      </div>
+      <template v-else>
+        <label class="check"><input v-model="ed.toolOpts.direct" type="checkbox" /> Feed directly from the main box</label>
+        <label v-if="ed.tool === 'socket'" class="field">
+          <span>Height, m</span>
+          <input type="text" inputmode="decimal" :value="ed.toolOpts.height ?? ''" :placeholder="`${w.socketHeight} (default)`" @change="(e) => { const raw = (e.target as HTMLInputElement).value.trim(); const v = Number(raw.replace(',', '.')); ed.toolOpts.height = raw === '' || !(v >= 0) ? null : v; }" />
+        </label>
+      </template>
+    </section>
+    <p v-if="!itemKey" class="panel muted">{{ ed.mode === 'plan' ? 'Click a wall, door, window or room name on the plan to see and change it here.' : 'Click a socket, light, switch, box or cable on the plan to see and change it here.' }}</p>
+    </template>
+
     <!-- plan stage -->
-    <template v-if="ed.mode === 'plan'">
+    <template v-else-if="tab === 'floor'">
       <section class="panel">
         <h3>Floor</h3>
         <label class="field">
@@ -425,23 +483,8 @@ const LAYERS: [keyof typeof ed.view, string][] = [
     </template>
 
     <!-- wiring stage -->
-    <template v-else>
-      <section v-if="ed.tool === 'socket' || ed.tool === 'light' || ed.tool === 'fan' || ed.tool === 'local_box'" class="panel">
-        <h3>{{ KIND_LABEL[ed.tool] }} tool</h3>
-        <div v-if="ed.tool === 'local_box'" class="segmented">
-          <button v-for="t in (['sockets', 'lighting'] as BoxType[])" :key="t" type="button" :class="{ active: ed.toolOpts.boxType === t }" @click="ed.toolOpts.boxType = t">{{ t === 'sockets' ? 'For sockets' : 'For lighting' }}</button>
-        </div>
-        <template v-else>
-          <label class="check"><input v-model="ed.toolOpts.direct" type="checkbox" /> Feed directly from the main box</label>
-          <label v-if="ed.tool === 'socket'" class="field">
-            <span>Height, m</span>
-            <input type="text" inputmode="decimal" :value="ed.toolOpts.height ?? ''" :placeholder="`${w.socketHeight} (default)`" @change="(e) => { const raw = (e.target as HTMLInputElement).value.trim(); const v = Number(raw.replace(',', '.')); ed.toolOpts.height = raw === '' || !(v >= 0) ? null : v; }" />
-          </label>
-        </template>
-      </section>
-
-      <details class="panel" open>
-        <summary>Summary — {{ wholeHouse ? wholeName : floor.name }}</summary>
+      <section v-else-if="tab === 'summary'" class="panel">
+        <h3>{{ wholeHouse ? wholeName : floor.name }}</h3>
         <div v-if="floors.length > 1" class="segmented">
           <button type="button" :class="{ active: !wholeHouse }" @click="scope = 'floor'">This floor</button>
           <button type="button" :class="{ active: wholeHouse }" @click="scope = 'house'">{{ wholeName }}</button>
@@ -481,10 +524,11 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         <button v-if="!wholeHouse" class="btn small" :class="clearArmed ? 'danger' : 'danger-ghost'" :disabled="!hasWiring" title="Removes all wiring elements and cables on this floor. Walls stay." @click="clearClick('wiring')">
           {{ clearArmed ? 'Click again to clear' : 'Clear wiring' }}
         </button>
-      </details>
+      </section>
 
-      <details class="panel" open>
-        <summary>Wiring setup</summary>
+    <template v-else-if="tab === 'setup'">
+      <section class="panel">
+        <h3>Connections</h3>
         <div class="field">
           <span>Sockets</span>
           <div class="segmented">
@@ -507,12 +551,21 @@ const LAYERS: [keyof typeof ed.view, string][] = [
           </div>
         </div>
         <p class="muted small">Applies to elements you place from now on; existing links stay as they are.</p>
+      </section>
+      <section class="panel">
+        <h3>Default heights</h3>
         <div class="grid2">
           <label class="field"><span>Socket height, m</span><input type="number" min="0" step="0.05" :value="w.socketHeight" @change="(e) => set({ socketHeight: num(e) })" /></label>
           <label class="field"><span>Switch height, m</span><input type="number" min="0" step="0.05" :value="w.switchHeight" @change="(e) => set({ switchHeight: num(e) })" /></label>
           <label class="field"><span>Main box height, m</span><input type="number" min="0" step="0.05" :value="w.mainBoxHeight" @change="(e) => set({ mainBoxHeight: num(e) })" /></label>
           <label class="field"><span>Box below ceiling, m</span><input type="number" min="0" step="0.05" :value="w.boxCeilingOffset" @change="(e) => set({ boxCeilingOffset: num(e) })" /></label>
         </div>
+      </section>
+    </template>
+
+    <template v-else-if="tab === 'cables'">
+      <section class="panel">
+        <h3>Route</h3>
         <div class="field">
           <span>Cables run along</span>
           <div class="segmented">
@@ -540,8 +593,10 @@ const LAYERS: [keyof typeof ed.view, string][] = [
           <input type="number" min="0" max="15" step="1" :value="w.straightenBelow" @change="(e) => set({ straightenBelow: Math.min(15, Math.max(0, num(e))) })" />
         </label>
         <label class="field"><span>Slack, %</span><input type="number" min="0" max="100" step="1" :value="w.slackPercent" @change="(e) => set({ slackPercent: num(e) })" /></label>
+      </section>
+      <section class="panel">
+        <h3>Default sizes, mm²</h3>
         <div class="field">
-          <span>Cable sizes, mm²</span>
           <label v-for="k in CABLE_TYPES" :key="k" class="cable-size">
             <i :style="{ background: cableColor(k, w), height: cableWidth(w.cuts[k]) + 'px' }"></i>
             <span>{{ CABLE_LABEL[k] }}</span>
@@ -557,23 +612,26 @@ const LAYERS: [keyof typeof ed.view, string][] = [
             </select>
           </label>
         </div>
+      </section>
+      <section class="panel">
+        <h3>Colors</h3>
         <div class="field">
-          <span>Drawing colors</span>
+          <span>On the plan</span>
           <div class="colors">
             <label v-for="[k, label] in COLORS" :key="k"><input type="color" :value="w.colors[k]" @change="(e) => set({ colors: { ...w.colors, [k]: (e.target as HTMLInputElement).value } })" />{{ label }}</label>
           </div>
         </div>
         <div class="field">
-          <span>Conductor colors</span>
+          <span>Wires inside the cable</span>
           <div class="colors">
             <label v-for="k in (['phase', 'neutral', 'earth'] as const)" :key="k"><input type="color" :value="w.conductors[k]" @change="(e) => set({ conductors: { ...w.conductors, [k]: (e.target as HTMLInputElement).value } })" />{{ k[0].toUpperCase() + k.slice(1) }}</label>
           </div>
         </div>
-      </details>
+      </section>
     </template>
 
-    <details class="panel" open>
-      <summary>View</summary>
+    <section v-else class="panel">
+      <h3>Show on the plan</h3>
       <label class="check"><input v-model="ed.view.plan" type="checkbox" /> Plan image</label>
       <label class="field inline"><span>Opacity</span><input v-model.number="ed.view.planOpacity" type="range" min="0.05" max="1" step="0.05" /></label>
       <label v-for="[key, label] in LAYERS" :key="key" class="check"><input v-model="ed.view[key] as boolean" type="checkbox" /> {{ label }}</label>
@@ -586,6 +644,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         </template>
       </template>
       <label class="field inline"><span>Symbol size</span><input v-model.number="ed.view.symbolScale" type="range" min="0.4" max="3" step="0.1" /></label>
-    </details>
+    </section>
+    </div>
   </aside>
 </template>

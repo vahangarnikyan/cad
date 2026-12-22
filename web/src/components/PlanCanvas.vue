@@ -92,6 +92,12 @@ onMounted(() => {
     vb.h = height * scale;
     vb.x = cx - vb.w / 2;
     vb.y = cy - vb.h / 2;
+    // The panel of a main box takes space from the drawing: keep that box in view.
+    const box = ed.boxPanelId && byId(design.value, ed.boxPanelId);
+    if (!box) return;
+    const margin = Math.min(sym.value * 1.5, vb.h / 2, vb.w / 2);
+    vb.x = Math.min(Math.max(vb.x, box.x + margin - vb.w), box.x - margin);
+    vb.y = Math.min(Math.max(vb.y, box.y + margin - vb.h), box.y - margin);
   });
   observer.observe(wrap.value!);
   window.addEventListener('keydown', onKeyDown);
@@ -191,8 +197,17 @@ function wireAt(e: MouseEvent, hit: Wire) {
   return best;
 }
 const orphans = computed(() => new Set(design.value.elements.filter((e) => needsSupply(e) && !isSupplied(ed.wired!, e.id)).map((e) => e.id)));
-/** What gets a ring because it belongs to the selected switch or local box. */
+/** What gets a ring because it belongs to the selected switch, local box or breaker. */
 const linked = computed(() => {
+  if (ed.boxPanelId && ed.circuitId) {
+    if (byId(design.value, ed.circuitId)) return connectedTo(design.value, ed.circuitId).add(ed.circuitId);
+    // On another floor: the riser it goes through.
+    const legs = ed.wired!.wires.filter((w) => {
+      const leg = w.to === ed.boxPanelId ? w.through?.leg : undefined;
+      return leg && ed.project!.floors.find((f) => f.id === leg.floor)?.design.wires.some((x) => x.id === leg.wire && x.from === ed.circuitId);
+    });
+    return new Set(legs.map((w) => w.from));
+  }
   if (!ed.linkingSwitchId && ed.selectedElement?.kind === 'local_box') return connectedTo(design.value, ed.selectedElement.id);
   const id = ed.linkingSwitchId ?? (ed.selectedElement?.kind === 'switch' ? ed.selectedElement.id : null);
   const sw = id && byId(design.value, id);
@@ -412,7 +427,9 @@ function onMove(e: PointerEvent) {
   }
 }
 
-function onUp() {
+function onUp(e?: PointerEvent) {
+  // A click on a main box, not a drag, opens it. Opening it on press would move the drawing under the pointer.
+  if (e?.type === 'pointerup' && drag?.type === 'el' && !drag.started && byId(design.value, drag.id)?.kind === 'main_box') ed.boxPanelId = drag.id;
   if (drag?.type === 'wall') wallDrag.end();
   else if (drag?.type === 'opening') openingDrag.end();
   drag = null;
@@ -511,7 +528,11 @@ function onKeyDown(e: KeyboardEvent) {
     else if (ed.connectFromId) ed.connectFromId = null;
     else if (ed.tool !== 'select') ed.setTool('select');
     else ed.selection = null;
-  } else if (e.key === 'Delete' || e.key === 'Backspace') ed.removeSelection();
+  } else if (e.key === 'Delete' || e.key === 'Backspace') {
+    // The box is the selection here, but the breaker is what looks selected.
+    if (ed.circuitId) ed.flash('Breakers follow the cables: disconnect the cable, or delete what it feeds.');
+    else ed.removeSelection();
+  }
   else if (key === 'f') fit();
   else if (key === 'g') {
     if (ed.below) ed.view.below = !ed.view.below;

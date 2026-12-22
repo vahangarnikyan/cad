@@ -112,9 +112,14 @@ input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px s
 .toolbar .glyph { font-size: 18px; line-height: 22px; }
 
 /* side panel */
-.side { width: 300px; flex: none; background: #fff; border-left: 1px solid var(--line); overflow-y: auto; }
+.side { width: 300px; flex: none; background: #fff; border-left: 1px solid var(--line); display: flex; flex-direction: column; }
+.side-tabs { flex: none; display: flex; padding: 0 4px; border-bottom: 1px solid var(--line); }
+.side-tabs button { flex: 1 1 auto; height: 40px; padding: 2px 6px 0; border: 0; border-bottom: 2px solid transparent; background: transparent; font: inherit; font-size: 13px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.side-tabs button:hover { color: var(--text); }
+.side-tabs button.active { border-bottom-color: var(--accent); color: var(--accent); font-weight: 600; }
+.badge { display: inline-block; min-width: 16px; margin-left: 4px; padding: 0 4px; border-radius: 8px; background: var(--danger); color: #fff; font-size: 10.5px; line-height: 16px; font-weight: 600; text-align: center; }
+.side-body { flex: 1; min-height: 0; overflow-y: auto; }
 .panel { padding: 14px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
-details.panel:not([open]) { gap: 0; }
 .kv { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
 .kv span { color: var(--muted); flex: none; }
 .kv strong { text-align: right; overflow-wrap: anywhere; font-weight: 600; }
@@ -204,6 +209,56 @@ svg .ghost { opacity: 0.55; pointer-events: none; }
 .hud.scalebar { right: 12px; bottom: 12px; padding: 6px 10px; display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
 .hud.scalebar span { height: 6px; border: 1.5px solid var(--text); border-top: 0; display: block; }
 .hud.scalebar.rough { color: var(--warn-text); }
+
+/* main box */
+.plan-col { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.plan-col .canvas-wrap { min-height: 0; }
+.box-panel { flex: none; max-height: 55%; background: #fff; border-top: 1px solid var(--line); display: flex; flex-direction: column; }
+.box-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+.box-head select { width: auto; }
+.box-num { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+.box-num input[type='number'] { width: 62px; }
+.box-body { display: flex; min-height: 0; overflow: auto; }
+.box-main { flex: 1; min-width: 0; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+.box-side { width: 220px; flex: none; padding: 12px 14px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
+.board { overflow-x: auto; padding-bottom: 4px; }
+.board-in { display: flex; flex-direction: column; gap: 10px; }
+.board-in.wired { position: relative; }
+.board-row { display: grid; width: max-content; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: linear-gradient(#cbd2dc, #cbd2dc) center / 100% 12px no-repeat #eef1f5; }
+.board-row.over { border: 1px dashed var(--danger); background: none; }
+.device { height: 92px; min-width: 0; padding: 4px 3px; border: 1px solid #b8c0cc; border-top: 4px solid var(--c); border-radius: 3px; background: #fff; font: inherit; color: var(--text); display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
+.device strong { font-size: 12px; white-space: nowrap; }
+.device span { font-size: 10.5px; line-height: 1.15; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.device .lever { width: 12px; height: 16px; flex: none; border-radius: 2px; background: var(--c); }
+.device.rcd { background: #eefaf7; }
+.device.isolator { background: #f1f5f9; }
+.device em { margin-top: auto; padding: 0 4px; border-radius: 4px; background: var(--accent); color: #fff; font-size: 9.5px; font-style: normal; }
+.device.ticking .lever { visibility: hidden; }
+.tick { grid-row: 1; z-index: 2; align-self: start; justify-self: center; width: 18px; height: 18px; margin: 24px 0 0; cursor: pointer; }
+.device.free { border: 1px dashed #b8c0cc; background: rgba(255, 255, 255, 0.55); }
+.board .device, .drop { grid-row: 1; }
+.board .device:not(.free) { cursor: grab; touch-action: none; user-select: none; }
+.device.dragged { opacity: 0.35; }
+.device.ghost { opacity: 0.75; position: fixed; z-index: 50; pointer-events: none; box-shadow: 0 6px 16px rgba(16, 24, 40, 0.25); }
+.drop { z-index: 1; border-radius: 3px; border: 2px solid #15803d; background: rgba(21, 128, 61, 0.18); pointer-events: none; }
+.drop.no { border-color: var(--danger); background: rgba(185, 28, 28, 0.15); }
+button.device:hover { background: #f4f6fa; }
+button.device.active { outline: 2px solid var(--accent); outline-offset: -1px; background: var(--accent-soft); }
+.device.bad strong { color: var(--danger); }
+
+.box-wires { position: absolute; inset: 0; pointer-events: none; }
+.box-wires polyline { fill: none; stroke-linejoin: round; stroke-linecap: round; }
+/* Earth is green, as set, with yellow. */
+.box-wires .stripes { stroke: #facc15; stroke-dasharray: 3 3; stroke-linecap: butt; }
+.box-wires text { font-size: 10.5px; fill: var(--muted); }
+.box-wires.faded { opacity: 0.2; }
+.box-wires .dim { opacity: 0.12; }
+.cable { position: absolute; padding: 3px 2px; border: 1px solid #b8c0cc; border-radius: 6px; background: #f8f9fb; font: inherit; color: var(--text); display: flex; flex-direction: column; align-items: center; justify-content: space-between; text-align: center; }
+button.cable { cursor: pointer; }
+.cable span { font-size: 10px; line-height: 1.1; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.cable strong { font-size: 10px; white-space: nowrap; }
+.cable.dim { opacity: 0.35; }
+.cable.active { outline: 2px solid var(--accent); outline-offset: -1px; background: var(--accent-soft); }
 
 /* plot */
 .plot { flex: 1; min-height: 0; display: flex; flex-direction: column; }

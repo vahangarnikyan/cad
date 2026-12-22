@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { onBeforeRouteLeave } from 'vue-router';
 import AddFloorDialog from '../components/AddFloorDialog.vue';
+import BoxPanel from '../components/BoxPanel.vue';
 import PlanCanvas from '../components/PlanCanvas.vue';
 import SettingsDialog from '../components/SettingsDialog.vue';
 import SidePanel from '../components/SidePanel.vue';
@@ -123,7 +124,10 @@ async function onPlotFile(e: Event) {
           <span>{{ t.label }}</span>
         </button>
       </nav>
-      <PlanCanvas :key="ed.floor.id" />
+      <div class="plan-col">
+        <PlanCanvas :key="ed.floor.id" />
+        <BoxPanel v-if="ed.boxPanelId && ed.selectedElement?.id === ed.boxPanelId" :key="ed.boxPanelId" :box="ed.selectedElement" />
+      </div>
       <SidePanel />
     </div>
 
