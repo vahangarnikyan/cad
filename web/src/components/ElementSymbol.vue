@@ -52,6 +52,12 @@ const shape = computed(() => shapeOf(props.el.kind, props.role));
       <rect x="-0.3" y="-0.3" width="0.6" height="0.6" fill="#ccfbf1" />
       <path d="M0,-0.21 V0.21 M-0.1,-0.11 L0,-0.21 L0.1,-0.11 M-0.1,0.11 L0,0.21 L0.1,0.11" />
     </template>
+    <template v-else-if="el.kind === 'roller_motor'">
+      <circle cx="0.16" cy="0" r="0.16" fill="#fdf2f8" />
+      <g :transform="`translate(0.16 0) rotate(${-el.rot})`">
+        <text class="glyph" :fill="color" stroke="none" font-size="0.2" text-anchor="middle" dominant-baseline="central">M</text>
+      </g>
+    </template>
     <template v-else>
       <circle cx="0.5" cy="0" r="0.5" fill="#fef9c3" />
       <g :transform="`translate(0.5 0) rotate(${-el.rot})`">

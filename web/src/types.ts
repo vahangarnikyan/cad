@@ -26,10 +26,10 @@ export interface WallSeg {
   b: Pt;
   thickness: number;
 }
-/** A door or window in one segment of a wall. It has no position of its own, so it always follows the wall. */
+/** A door, window or roller door in one segment of a wall. It has no position of its own, so it always follows the wall. */
 export interface Opening {
   id: string;
-  type: 'door' | 'window';
+  type: 'door' | 'window' | 'roller';
   wall: string;
   seg: number;
   /** Distance from the segment's start to the middle of the opening, in plan units. */
@@ -42,9 +42,11 @@ export interface Opening {
   sill?: number | null;
   /** Doors: width of the frame at each side, inside the opening, in meters; null/undefined uses the default. */
   frame?: number | null;
-  /** Doors: opens to the other side of the wall / is hinged at the other edge. */
+  /** Doors: opens to the other side of the wall / is hinged at the other edge. Roller doors: the same for where the motor is. */
   flipSide?: boolean;
   flipHinge?: boolean;
+  /** Roller doors: moved by hand, so there is no motor to connect. */
+  manual?: boolean;
 }
 /** A line that divides an open space into areas. It is no part of the building: only areas know about it. */
 export interface Separator {
@@ -70,20 +72,25 @@ export interface Room {
   y: number;
 }
 
+/** roller_motor: belongs to an automatic roller door and follows it, see lib/walls/motors. */
 /** riser: where cables pass through the slab. Every floor has the same risers, with the same ids, in the same place. */
-export type ElKind = 'power_entry' | 'main_box' | 'local_box' | 'socket' | 'light' | 'fan' | 'switch' | 'riser';
+export type ElKind = 'power_entry' | 'main_box' | 'local_box' | 'socket' | 'light' | 'fan' | 'switch' | 'riser' | 'roller_motor';
 export type BoxType = 'sockets' | 'lighting';
 
 /** Where devices sit in a main box: row and first module, both from 0. The keys are those of placeKey in lib/panel. */
 export type Places = Record<string, { row: number; at: number }>;
 /**
  * Isolators and RCDs of a main box, and what feeds what: main breaker, isolators, RCDs, breakers, where any step in
- * between may be left out. The ids of isolators and RCDs are unique together; null is the main breaker.
+ * between may be left out. The ids of isolators, RCDs and the distribution blocks are unique together; null is the main breaker.
  */
 export interface BoxBuild {
-  isolators: { id: string; name?: string }[];
-  rcds: { id: string; name?: string; isolator: string | null }[];
-  /** Per circuit: the RCD or isolator that its breaker is connected to. */
+  /** feeder: the distribution blocks, if it is connected to that instead of the main breaker. */
+  isolators: { id: string; name?: string; feeder?: string }[];
+  /** Two distribution blocks, one for phase and one for neutral. They hand on what comes from the main breaker, without protecting or switching it: other devices can be connected to them instead. */
+  cross?: { id: string; name?: string; rating?: number };
+  /** rating: amperes; without it, the rating follows from the breakers behind the RCD and the one before it. */
+  rcds: { id: string; name?: string; isolator: string | null; rating?: number }[];
+  /** Per circuit: the RCD, isolator or distribution blocks that its breaker is connected to. */
   feeds: Record<string, string | null>;
 }
 export type RcdBy = 'floor' | 'boxes';
@@ -100,6 +107,10 @@ export interface PanelSetup {
   rcdBy: RcdBy;
   /** Amperes; without it, the rating follows from the supply cable. */
   mainRating?: number;
+  /** No main breaker: the one that feeds this box from another main box does its work. Ignored for a box fed from elsewhere. */
+  noMain?: boolean;
+  /** Neighbours that share a feed are joined by busbars instead of wires. */
+  bus?: boolean;
   /** Choices per circuit, by the id of the element that its cable feeds, on whichever floor that is. */
   circuits?: Record<string, CircuitSetup>;
   /** Set once the user added, removed or connected something: replaces the automatic groups. */
@@ -129,13 +140,15 @@ export interface El {
   timer?: boolean;
   /** Switch only: ids of the lights and fans it controls. */
   controls?: string[];
+  /** Roller door motor only: id of its door. */
+  opening?: string;
   /** Main box only. */
   panel?: PanelSetup;
 }
 
-export type WireKind = 'entry' | 'feeder' | 'socket' | 'light' | 'fan' | 'switch';
+export type WireKind = 'entry' | 'feeder' | 'socket' | 'light' | 'fan' | 'switch' | 'motor';
 /** What a cable is for: its kind, with feeders split by the type of box they go to. */
-export type CableType = 'entry' | 'socket_feeder' | 'light_feeder' | 'socket' | 'light' | 'fan' | 'switch';
+export type CableType = 'entry' | 'socket_feeder' | 'light_feeder' | 'socket' | 'motor' | 'light' | 'fan' | 'switch';
 
 /** A cable run from a downstream element to the element that feeds it, or to the riser that leads to it on another floor. */
 export interface Wire {

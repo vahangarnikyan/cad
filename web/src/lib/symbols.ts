@@ -21,6 +21,7 @@ const SHAPES: Record<ElKind, SymbolShape> = {
   local_box: { x: 0, y: -0.36, w: 0.72, h: 0.72 },
   main_box: { x: 0, y: -0.8, w: 0.6, h: 1.6 },
   riser: { x: -0.3, y: -0.3, w: 0.6, h: 0.6 },
+  roller_motor: { x: 0, y: -0.16, w: 0.32, h: 0.32, round: true },
   power_entry: { x: 0, y: -0.5, w: 1, h: 1, round: true },
 };
 

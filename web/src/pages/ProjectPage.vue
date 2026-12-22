@@ -37,6 +37,7 @@ const TOOLS: Record<'plan' | 'wiring', { id: Tool; label: string; key: string; g
     { id: 'separator', label: 'Separator', key: 'S', glyph: '┆' },
     { id: 'door', label: 'Door', key: 'D', glyph: '🚪' },
     { id: 'window', label: 'Window', key: 'N', glyph: '🪟' },
+    { id: 'roller', label: 'Roller door', key: 'O', glyph: '▤' },
     { id: 'room', label: 'Label', key: 'T', glyph: 'T' },
     { id: 'calibrate', label: 'Scale', key: 'C', glyph: '↔' },
     { id: 'ruler', label: 'Ruler', key: 'R', glyph: '📏' },

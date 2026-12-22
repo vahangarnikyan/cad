@@ -2,7 +2,7 @@ import type { BoxBuild, CableType, El, Floor, PanelSetup, Places, Project, Pt, R
 import { areaReport, type Area, type AreaReport } from './areas';
 import { dist } from './geometry';
 import { sizesOf, type BoardSize } from './enclosures';
-import { wiredDesign } from './risers';
+import { sourceThrough, wiredDesign } from './risers';
 import { byId, cableCut, cableType, connectedTo, elementName, supplyWire } from './wiring';
 
 /** What a main box contains: planning defaults for a single-phase board, not a check against any regulations. */
@@ -17,13 +17,28 @@ export const usualRating = (cut: number) => row(cut)[1];
 export const maxRating = (cut: number) => row(cut)[2];
 export const BREAKER_RATINGS = [6, 10, 16, 20, 25, 32, 40, 50, 63];
 export const MAIN_RATINGS = [10, 16, 20, 25, 32, 40, 50, 63, 80, 100];
-const RCD_RATINGS = [40, 63, 80, 100];
+export const RCD_RATINGS = [25, 40, 63, 80, 100];
+const ISOLATOR_RATINGS = [40, 63, 80, 100];
+const BUS_RATINGS = [63, 80, 100];
+/**
+ * Distribution blocks for one conductor, smallest first. Only the outputs that take the wires to the devices count: those are
+ * as thick as the supply cable, as nothing but the main breaker protects them. The widths, in modules, are estimates.
+ */
+export const blockSizes = (supply: number): { rating: number; outputs: number; width: number }[] => [
+  { rating: 80, outputs: supply > 6 ? 2 : 6, width: 2 }, // 2 × 16 + 4 × 6 mm²
+  { rating: 125, outputs: 6, width: 2 }, // 6 × 16 mm²
+  { rating: 250, outputs: supply > 10 ? 7 : 11, width: 3 }, // 2 × 35 + 5 × 16 + 4 × 10 mm²
+];
+/** The smallest size that is enough, or the largest there is. */
+const sizeFor = (sizes: number[], amps: number) => sizes.find((r) => r >= amps) ?? sizes[sizes.length - 1];
+/** What can be chosen for a cable: nothing above what it can carry. One that was chosen for a thicker cable stays in the list. */
+export const ratingsFor = (all: number[], cut: number, chosen?: number) => all.filter((r) => r <= maxRating(cut) || r === chosen);
 
 // ---- circuits
 export interface Circuit {
   /** The element its cable feeds, which may be on another floor. */
   id: string;
-  /** After the areas it serves, such as "Kitchen sockets", unless its element has a label of its own. */
+  /** After the areas it serves, such as "Kitchen sockets", unless its element is another main box or has a label of its own. */
   name: string;
   /** The same for narrow places: only the areas. */
   short: string;
@@ -32,7 +47,7 @@ export interface Circuit {
   /** Where its sockets, lights and fans are, those with the most first. */
   areas: { name: string; count: number }[];
   type: CableType;
-  /** The thinnest cable anywhere on the circuit, in mm²: that is the one the breaker has to protect. */
+  /** The thinnest cable that the breaker has to protect, in mm²: anywhere on the circuit, but not behind another main box, which has breakers of its own. */
   cut: number;
   /** The cable that leaves the box, in mm². */
   cable: number;
@@ -41,14 +56,19 @@ export interface Circuit {
   /** Position of the local box that it feeds, if it feeds one. */
   box?: Pt;
 }
-const TYPE_ORDER: CableType[] = ['socket_feeder', 'socket', 'light_feeder', 'light', 'fan'];
+const TYPE_ORDER: CableType[] = ['socket_feeder', 'socket', 'motor', 'light_feeder', 'light', 'fan'];
 export const isSocketCircuit = (c: Circuit) => c.type === 'socket_feeder' || c.type === 'socket';
+/** Roller doors share the RCD of the sockets, so that a fault in one does not turn off the lights. */
+const isPowerCircuit = (c: Circuit) => isSocketCircuit(c) || c.type === 'motor';
+/** Feeds another main box, which has RCDs of its own: one here would turn off everything behind that box at once. */
+const isBoxCircuit = (c: Circuit) => c.type === 'entry';
+const whatOf = (c: Circuit) => (isBoxCircuit(c) ? 'Main boxes' : isSocketCircuit(c) ? 'Sockets' : c.type === 'motor' ? 'Roller doors' : 'Lights');
 
 const OUTSIDE = 'Outside';
 const plural = (word: string, n: number) => (n === 1 ? word : word + 's');
 /** Where the sockets, lights and fans of a circuit are, and what to call it for that; without a labeled area it has no such name. */
 function servedAreas(els: El[], report: AreaReport) {
-  const used = els.filter((e) => e.kind === 'socket' || e.kind === 'light' || e.kind === 'fan');
+  const used = els.filter((e) => e.kind === 'socket' || e.kind === 'light' || e.kind === 'fan' || e.kind === 'roller_motor');
   const ids = new Set(used.map((e) => e.id));
   const count = (list: El[]) => list.filter((e) => ids.has(e.id)).length;
   const found = report.areas.map(({ area, elements }) => ({ name: area.name, labeled: area.labels.length > 0, count: count(elements) }));
@@ -58,8 +78,8 @@ function servedAreas(els: El[], report: AreaReport) {
   // Two rooms of the same name are named once.
   const names = [...new Set(areas.map((a) => a.name))];
   const of = (kind: El['kind']) => used.filter((e) => e.kind === kind).length;
-  const [sockets, lights, fans] = [of('socket'), of('light'), of('fan')];
-  const what = [sockets && plural('socket', sockets), lights ? plural('light', lights + fans) : fans && plural('fan', fans)].filter(Boolean).join(' + ');
+  const [sockets, motors, lights, fans] = [of('socket'), of('roller_motor'), of('light'), of('fan')];
+  const what = [sockets && plural('socket', sockets), motors && plural('roller door', motors), lights ? plural('light', lights + fans) : fans && plural('fan', fans)].filter(Boolean).join(' + ');
   return { areas, short: names.length > 2 ? `${names[0]} + ${names.length - 1} more` : names.join(' + '), what };
 }
 
@@ -93,13 +113,14 @@ export function circuitsOf(project: Project, floor: Floor, boxId: string, settin
       fed: ownName + onFloor,
       areas,
       type: cableType(d, own),
-      cut: Math.min(...cables.map((w) => cableCut(d, w, settings))),
+      cut: fed.kind === 'main_box' ? cableCut(d, own, settings) : Math.min(...cables.map((w) => cableCut(d, w, settings))),
       cable: cableCut(d, own, settings),
       floor: { id: home.id, idx: home.idx, name: home.name },
       box: fed.kind === 'local_box' ? { x: fed.x, y: fed.y } : undefined,
     };
     circuits.push(circuit);
-    if (fed.label || !short || !what) continue;
+    // Another main box serves too much to be named after it.
+    if (fed.label || fed.kind === 'main_box' || !short || !what) continue;
     circuit.short = short;
     byArea.set(circuit, { what, on: onFloor });
   }
@@ -123,7 +144,7 @@ export function circuitsOf(project: Project, floor: Floor, boxId: string, settin
     });
   }
   // The same on another floor: only then the narrow places need the floor as well.
-  const shorts = circuits.map((c) => c.short + isSocketCircuit(c));
+  const shorts = circuits.map((c) => c.short + whatOf(c));
   circuits.forEach((c, i) => {
     if (byArea.has(c) && shorts.indexOf(shorts[i]) !== shorts.lastIndexOf(shorts[i])) c.short += byArea.get(c)!.on;
   });
@@ -148,20 +169,29 @@ export function circuitWith(circuits: Circuit[], project: Project, floor: Floor,
 }
 export const supplyCut = (floor: Floor, boxId: string, settings: WiringSettings) => supplyWire(floor.design, boxId)?.cut ?? settings.cuts.entry;
 
+/** The breaker in another main box that feeds this one; null for a box fed from a power entry or not at all. */
+export function feedOf(project: Project, floor: Floor, box: El, settings: WiringSettings): { box: El; floor: Floor; rating: number } | null {
+  const wire = supplyWire(floor.design, box.id);
+  const riser = wire && byId(floor.design, wire.to);
+  const src = riser?.kind === 'riser' ? sourceThrough(project, floor, box, riser.id) : null;
+  if (src?.el.kind !== 'main_box') return null;
+  return { box: src.el, floor: src.floor, rating: panelOf(src.el).circuits?.[box.id]?.rating ?? usualRating(supplyCut(floor, box.id, settings)) };
+}
+
 // ---- devices
 export interface Device {
-  /** isolator: a switch-disconnector, to turn off everything behind it by hand. */
-  kind: 'main' | 'isolator' | 'rcd' | 'breaker';
-  /** Of a breaker: its circuit's id. Of an isolator or RCD: its id in the build. */
+  /** isolator: a switch-disconnector, to turn off everything behind it by hand. block: a distribution block, for one conductor. */
+  kind: 'main' | 'block' | 'isolator' | 'rcd' | 'breaker';
+  /** Of a breaker: its circuit's id. Of the others: its id in the build. */
   id: string;
   /** Modules. */
   width: number;
   rating: number;
   /** Each kind is numbered from 1. */
   no: number;
-  /** Given by the user, to isolators and RCDs. */
+  /** Given by the user, but not to breakers. */
   name?: string;
-  /** Id of the isolator or RCD that it is connected to; none for the main breaker. */
+  /** Id of the distribution blocks (that of the one for phase), isolator or RCD that it is connected to; none for the main breaker, or the supply cable in a box without one. */
   feeder?: string;
   /** Of a breaker: came with a new cable, and nothing was chosen for it yet. */
   fresh?: boolean;
@@ -172,8 +202,18 @@ export interface Device {
   group?: string;
   /** The rating is more than the cable can carry. */
   tooHigh?: boolean;
+  /** Of an RCD or distribution block, which does not limit the current itself: the most that can flow through it, in amperes. */
+  load?: number;
+  /** The rating is less than that. */
+  tooLow?: boolean;
+  /** Of a distribution block: its conductor, how many outputs it has, and how many are needed. */
+  pole?: 'phase' | 'neutral';
+  outputs?: number;
+  needed?: number;
+  /** Of the block for neutral: the id of the one for phase, which stands for both. */
+  pair?: string;
 }
-const floorKey = (c: Circuit) => `${isSocketCircuit(c) ? 'sockets' : 'lighting'}@${c.floor.id}`;
+const floorKey = (c: Circuit) => `${isPowerCircuit(c) ? 'sockets' : 'lighting'}@${c.floor.id}`;
 const isExtra = (key: string) => key.startsWith('extra');
 
 /** Every socket box with a lighting box of its floor, the closest ones first; each box is in one pair at most. */
@@ -192,11 +232,11 @@ function boxPairs(circuits: Circuit[]): [sockets: Circuit, lighting: Circuit][] 
   }
   return pairs;
 }
-/** The RCD group of every circuit when nothing is chosen by hand, in the order of the groups in the box: floor by floor. */
+/** The RCD group of every circuit that gets one when nothing is chosen by hand, in the order of the groups in the box: floor by floor. */
 function autoGroups(circuits: Circuit[], by: RcdBy): Map<string, string> {
   const partner = new Map(by === 'boxes' ? boxPairs(circuits).map(([s, l]) => [l.id, s.id]) : []);
   const ownBox = (c: Circuit) => by === 'boxes' && !!c.box;
-  const sorted = [...circuits].sort((a, b) => a.floor.idx - b.floor.idx || Number(ownBox(b)) - Number(ownBox(a)));
+  const sorted = circuits.filter((c) => !isBoxCircuit(c)).sort((a, b) => a.floor.idx - b.floor.idx || Number(ownBox(b)) - Number(ownBox(a)));
   return new Map(sorted.map((c) => [c.id, ownBox(c) ? `box@${partner.get(c.id) ?? c.id}` : floorKey(c)]));
 }
 /** The RCD group of every circuit; null for none. A chosen group that the current way of grouping does not have is ignored. */
@@ -207,7 +247,7 @@ export function rcdGroups(circuits: Circuit[], setup: PanelSetup): Map<string, s
   return new Map(
     circuits.map((c) => {
       const chosen = setup.circuits?.[c.id]?.rcd;
-      return [c.id, chosen === null || (chosen && (isExtra(chosen) || known.has(chosen))) ? chosen : auto.get(c.id)!];
+      return [c.id, chosen === null || (chosen && (isExtra(chosen) || known.has(chosen))) ? chosen : (auto.get(c.id) ?? null)];
     }),
   );
 }
@@ -236,25 +276,28 @@ function resolveBuild(circuits: Circuit[], setup: PanelSetup): Resolved {
     return { isolators: [{ id: isolator }], rcds: keys.map((id) => ({ id, isolator })), feeds: new Map(circuits.map((c) => [c.id, groups.get(c.id) ?? isolator])), fresh };
   }
   const rcds = new Set(own.rcds.map((r) => r.id));
-  const known = new Set([...rcds, ...own.isolators.map((i) => i.id)]);
+  const known = new Set([...rcds, ...own.isolators.map((i) => i.id), ...(own.cross ? [own.cross.id] : [])]);
+  const first = own.isolators[0]?.id ?? own.cross?.id ?? null;
   const settled = (c: Circuit) => own.feeds[c.id] === null || known.has(own.feeds[c.id]!);
   const feeds = new Map(
     circuits.map((c) => {
       if (settled(c)) return [c.id, own.feeds[c.id]];
+      if (isBoxCircuit(c)) return [c.id, own.cross?.id ?? first];
       // A new cable: with the others of its kind on its floor, if those have an RCD.
-      const like = circuits.find((o) => o.floor.id === c.floor.id && isSocketCircuit(o) === isSocketCircuit(c) && rcds.has(own.feeds[o.id]!));
+      const like = circuits.find((o) => !isBoxCircuit(o) && o.floor.id === c.floor.id && isPowerCircuit(o) === isPowerCircuit(c) && rcds.has(own.feeds[o.id]!));
       if (!like) fresh.add(c.id);
-      return [c.id, like ? own.feeds[like.id] : (own.isolators[0]?.id ?? null)];
+      return [c.id, like ? own.feeds[like.id] : first];
     }),
   );
-  return { isolators: own.isolators, rcds: own.rcds, feeds, fresh };
+  return { isolators: own.isolators, rcds: own.rcds, cross: own.cross, feeds, fresh };
 }
 /** The build of a box as it is now, with one change made to it, ready to be saved. */
 export function editBuild(circuits: Circuit[], setup: PanelSetup, change: (b: BoxBuild) => void): BoxBuild {
-  const { isolators, rcds, feeds, fresh } = resolveBuild(circuits, setup);
+  const { isolators, rcds, cross, feeds, fresh } = resolveBuild(circuits, setup);
   const build: BoxBuild = {
     isolators: isolators.map((i) => ({ ...i })),
     rcds: rcds.map((r) => ({ ...r })),
+    ...(cross && { cross: { ...cross } }),
     feeds: { ...setup.build?.feeds, ...Object.fromEntries([...feeds].filter(([id]) => !fresh.has(id))) },
   };
   change(build);
@@ -262,7 +305,20 @@ export function editBuild(circuits: Circuit[], setup: PanelSetup, change: (b: Bo
 }
 export function addIsolator(b: BoxBuild) {
   const id = newId('isolator', b.isolators.map((i) => i.id));
-  b.isolators.push({ id });
+  b.isolators.push({ id, ...(b.cross && { feeder: b.cross.id }) });
+  return id;
+}
+/**
+ * Adds the distribution blocks, and connects to them what was straight on the main breaker. Breakers for other main boxes come along
+ * from behind an isolator: they are what the blocks are there for.
+ */
+export function addBlocks(b: BoxBuild, circuits: Circuit[]) {
+  if (b.cross) return b.cross.id;
+  const { id } = (b.cross = { id: 'cross:1' });
+  for (const i of b.isolators) i.feeder = id;
+  for (const r of b.rcds) r.isolator ??= id;
+  for (const [circuit, feed] of Object.entries(b.feeds)) b.feeds[circuit] = feed ?? id;
+  for (const c of circuits) if (isBoxCircuit(c) && b.isolators.some((i) => i.id === b.feeds[c.id])) b.feeds[c.id] = id;
   return id;
 }
 export function addRcd(b: BoxBuild, isolator: string | null = b.isolators[0]?.id ?? null) {
@@ -270,17 +326,21 @@ export function addRcd(b: BoxBuild, isolator: string | null = b.isolators[0]?.id
   b.rcds.push({ id, isolator });
   return id;
 }
-/** Connects a circuit to an RCD or isolator, or an RCD to an isolator; null for the main breaker. */
+/** Connects a circuit to an RCD, isolator or the distribution blocks, an RCD to one of the last two, or an isolator to the blocks; null for the main breaker. */
 export function connectTo(b: BoxBuild, id: string, to: string | null) {
   const rcd = b.rcds.find((r) => r.id === id);
+  const isolator = b.isolators.find((i) => i.id === id);
   if (rcd) rcd.isolator = to;
+  else if (isolator) isolator.feeder = to ?? undefined;
   else b.feeds[id] = to;
 }
-/** Removes an isolator or RCD; what it fed is then fed by what fed it. */
+/** Removes an isolator, RCD or the distribution blocks; what it fed is then fed by what fed it. */
 export function removeGroup(b: BoxBuild, id: string) {
-  const up = b.rcds.find((r) => r.id === id)?.isolator ?? null;
+  const up = b.rcds.find((r) => r.id === id)?.isolator ?? b.isolators.find((i) => i.id === id)?.feeder ?? null;
+  if (b.cross?.id === id) delete b.cross;
   b.isolators = b.isolators.filter((i) => i.id !== id);
   b.rcds = b.rcds.filter((r) => r.id !== id);
+  for (const i of b.isolators) if (i.feeder === id) delete i.feeder;
   for (const r of b.rcds) if (r.isolator === id) r.isolator = up;
   for (const [circuit, feed] of Object.entries(b.feeds)) if (feed === id) b.feeds[circuit] = up;
 }
@@ -300,41 +360,63 @@ export function moveBehind(b: BoxBuild, circuit: string, isolator: string | null
 function rcdLabel(key: string, circuits: Circuit[], all: Circuit[]) {
   if (!circuits.length) return 'empty';
   const [base] = key.split('@');
-  const kinds = new Set(circuits.map(isSocketCircuit));
+  const kinds = ['Main boxes', 'Sockets', 'Roller doors', 'Lights'].filter((k) => circuits.some((c) => whatOf(c) === k));
   const floors = new Set(circuits.map((c) => c.floor.id));
-  const whole = kinds.size === 1 && base === (kinds.has(true) ? 'sockets' : 'lighting');
+  const whole = kinds.length === 1 && ((base === 'sockets' && kinds[0] === 'Sockets') || (base === 'lighting' && kinds[0] === 'Lights'));
   if (circuits.length <= 2 && !whole) return circuits.map((c) => c.name).join(' + ');
-  const what = kinds.size > 1 ? 'Sockets + lights' : kinds.has(true) ? 'Sockets' : 'Lights';
+  const what = kinds.map((k, i) => (i ? k.toLowerCase() : k)).join(' + ');
   return what + (floors.size === 1 && all.some((c) => !floors.has(c.floor.id)) ? ` (${circuits[0].floor.name})` : '');
 }
-export const deviceName = (d: Device) => d.name ?? (d.kind === 'main' ? 'Main breaker' : d.kind === 'isolator' ? `Isolator ${d.no}` : d.kind === 'rcd' ? `RCD ${d.no}` : d.circuit!.name);
+export const deviceName = (d: Device): string => (d.kind === 'block' ? `${d.name ?? 'Distribution block'} ${d.pole === 'phase' ? 'L' : 'N'}` : ownName(d));
+const ownName = (d: Device) => d.name ?? (d.kind === 'main' ? 'Main breaker' : d.kind === 'isolator' ? `Isolator ${d.no}` : d.kind === 'rcd' ? `RCD ${d.no}` : d.circuit!.name);
 
-/** Everything in the box in its order: each device is followed by what it feeds, breakers first. */
-export function panelDevices(circuits: Circuit[], setup: PanelSetup, supply: number): Device[] {
-  const mainRating = setup.mainRating ?? usualRating(supply);
-  const groupRating = RCD_RATINGS.find((r) => r >= mainRating) ?? RCD_RATINGS[RCD_RATINGS.length - 1];
-  const devices: Device[] = [{ kind: 'main', id: 'main', width: 2, rating: mainRating, no: 1, tooHigh: mainRating > maxRating(supply) }];
+/**
+ * Everything in the box in its order: each device is followed by what it feeds, breakers first. With busbars, RCDs that
+ * share a feed come right after each other, and what they feed after them.
+ * feed: the rating of the breaker in another main box that feeds this one, if one does. Only then the main breaker can be left out.
+ */
+export function panelDevices(circuits: Circuit[], setup: PanelSetup, supply: number, feed?: number): Device[] {
+  const own = !setup.noMain || feed === undefined;
+  const mainRating = own ? setup.mainRating ?? usualRating(supply) : feed;
+  const devices: Device[] = own ? [{ kind: 'main', id: 'main', width: 2, rating: mainRating, no: 1, tooHigh: mainRating > maxRating(supply) }] : [];
   const build = resolveBuild(circuits, setup);
   let no = 0;
+  const ratingOf = (c: Circuit) => setup.circuits?.[c.id]?.rating ?? usualRating(c.cut);
   const addBreakers = (feeder: string | null, rcd?: string) => {
     for (const circuit of circuits) {
       if (build.feeds.get(circuit.id) !== feeder) continue;
-      const rating = setup.circuits?.[circuit.id]?.rating ?? usualRating(circuit.cut);
+      const rating = ratingOf(circuit);
       devices.push({ kind: 'breaker', id: circuit.id, width: 1, rating, no: ++no, circuit, feeder: feeder ?? undefined, group: rcd, fresh: build.fresh.has(circuit.id), tooHigh: rating > maxRating(circuit.cut) });
     }
   };
   const addFed = (feeder: string | null) => {
     addBreakers(feeder);
-    build.rcds.forEach(({ id, name, isolator }, i) => {
+    const later: string[] = [];
+    build.rcds.forEach(({ id, name, isolator, rating: chosen }, i) => {
       if (isolator !== feeder) return;
-      const label = rcdLabel(id, circuits.filter((c) => build.feeds.get(c.id) === id), circuits);
-      devices.push({ kind: 'rcd', id, name, width: 2, rating: groupRating, no: i + 1, feeder: feeder ?? undefined, label });
-      addBreakers(id, id);
+      const behind = circuits.filter((c) => build.feeds.get(c.id) === id);
+      // Protected from both sides: by the breaker before it, and by those behind it together.
+      const load = Math.min(mainRating, behind.reduce((sum, c) => sum + ratingOf(c), 0));
+      const rating = chosen ?? sizeFor(RCD_RATINGS, load);
+      devices.push({ kind: 'rcd', id, name, width: 2, rating, no: i + 1, feeder: feeder ?? undefined, label: rcdLabel(id, behind, circuits), load, tooLow: rating < load });
+      if (setup.bus) later.push(id);
+      else addBreakers(id, id);
     });
+    for (const id of later) addBreakers(id, id);
   };
   addFed(null);
-  build.isolators.forEach(({ id, name }, i) => {
-    devices.push({ kind: 'isolator', id, name, width: 2, rating: groupRating, no: i + 1 });
+  const cross = build.cross;
+  if (cross) {
+    const on = [...build.feeds.values(), ...build.rcds.map((r) => r.isolator), ...build.isolators.map((i) => i.feeder)];
+    const needed = on.filter((id) => id === cross.id).length;
+    const sizes = blockSizes(supply);
+    const size = sizes.find((s) => s.rating === cross.rating) ?? sizes.find((s) => s.rating >= mainRating && s.outputs >= needed) ?? sizes[sizes.length - 1];
+    const block = { kind: 'block', name: cross.name, ...size, needed, load: mainRating, tooLow: size.rating < mainRating } as const;
+    devices.push({ ...block, id: cross.id, no: 1, pole: 'phase' }, { ...block, id: `${cross.id}:n`, no: 2, pole: 'neutral', pair: cross.id });
+    addFed(cross.id);
+  }
+  build.isolators.forEach(({ id, name, feeder }, i) => {
+    devices.push({ kind: 'isolator', id, name, width: 2, rating: sizeFor(ISOLATOR_RATINGS, mainRating), no: i + 1, feeder: feeder && feeder === cross?.id ? feeder : undefined });
     addFed(id);
   });
   return devices;
@@ -352,7 +434,7 @@ export interface Layout {
   overflow: Device[];
 }
 /** Names a device in PanelSetup.places. */
-export const placeKey = (d: Pick<Device, 'kind' | 'id'>) => (d.kind === 'main' ? 'main' : `${d.kind}:${d.id}`);
+export const placeKey = (d: Pick<Device, 'kind' | 'id'>) => (d.kind === 'main' ? 'main' : `${d.kind === 'block' ? 'cross' : d.kind}:${d.id}`);
 const overlaps = (at: number, width: number, s: Slot) => at < s.at + s.device.width && s.at < at + width;
 
 /**
@@ -420,6 +502,45 @@ export function moveDevice(layout: Layout, device: Device, row: number, at: numb
   for (const s of inTheWay) places[placeKey(s.device)] = { row: from.row, at: s.at + shift };
   places[key] = { row, at };
   return { at, places };
+}
+/** A comb busbar along the inputs of neighbours: one wire to the first of them feeds all. */
+export interface Busbar {
+  row: number;
+  /** First module, from 0. */
+  at: number;
+  /** Modules. */
+  width: number;
+  /** 2: phase and neutral, for RCDs. 1: only the phase, for breakers. */
+  poles: 1 | 2;
+  rating: number;
+  devices: Device[];
+}
+/** The busbars of a box that has them: along RCDs or breakers with the same feed and no gap between them. On distribution blocks, everything has outputs of its own instead. */
+export function busesOf(layout: Layout, setup: PanelSetup): Busbar[] {
+  if (!setup.bus) return [];
+  const all = [...layout.rows.flat().map((s) => s.device), ...layout.overflow];
+  const cross = all.find((d) => d.kind === 'block' && !d.pair)?.id;
+  const runs: { row: number; slots: Slot[] }[] = [];
+  layout.rows.forEach((slots, row) => {
+    let last: Slot | undefined;
+    for (const s of slots) {
+      const { kind, feeder, width } = s.device;
+      if ((kind !== 'rcd' && kind !== 'breaker') || (cross && feeder === cross)) {
+        last = undefined;
+        continue;
+      }
+      if (last && last.device.kind === kind && last.device.feeder === feeder && last.at + width === s.at) runs[runs.length - 1].slots.push(s);
+      else runs.push({ row, slots: [s] });
+      last = s;
+    }
+  });
+  return runs.filter((r) => r.slots.length > 1).map(({ row, slots }) => {
+    const devices = slots.map((s) => s.device);
+    const [{ kind, feeder }] = devices;
+    const source = all.find((d) => (feeder ? d.kind !== 'breaker' && d.id === feeder : d.kind === 'main'));
+    const load = Math.min(source?.load ?? source?.rating ?? Infinity, devices.reduce((sum, d) => sum + (d.load ?? d.rating), 0));
+    return { row, at: slots[0].at, width: modulesOf(devices), poles: kind === 'rcd' ? 2 : 1, rating: sizeFor(BUS_RATINGS, load), devices };
+  });
 }
 export const modulesOf = (devices: Device[]) => devices.reduce((n, d) => n + d.width, 0);
 /** The smallest size of a range that holds everything; null when none does. */

@@ -3,6 +3,7 @@ import { dist, uid } from './geometry';
 import { clippedLength, planRoutes, type Routes } from './routing';
 import { cableCores, clashingSwitches, groupRuns, switchGroups, switchRole } from './switches';
 import { wallCrossings } from './walls/model';
+import { OPENING_DEFAULTS, openingHeight } from './walls/openings';
 
 export const DEFAULT_WIRING: WiringSettings = {
   socketMode: 'local_box',
@@ -19,8 +20,8 @@ export const DEFAULT_WIRING: WiringSettings = {
   groupExtraPercent: 25,
   straightenBelow: 5,
   wallDistance: 0.3,
-  colors: { entry: '#111827', feeder: '#2563eb', socket: '#dc2626', light: '#d97706', fan: '#0891b2', switch: '#7c3aed' },
-  cuts: { entry: 10, socket_feeder: 2.5, light_feeder: 2.5, socket: 2.5, light: 1.5, fan: 1.5, switch: 1.5 },
+  colors: { entry: '#111827', feeder: '#2563eb', socket: '#dc2626', light: '#d97706', fan: '#0891b2', switch: '#7c3aed', motor: '#be185d' },
+  cuts: { entry: 10, socket_feeder: 2.5, light_feeder: 2.5, socket: 2.5, motor: 2.5, light: 1.5, fan: 1.5, switch: 1.5 },
   switchCores: { two_way: 4, intermediate: 5 },
   conductors: { phase: '#dc2626', neutral: '#1d4ed8', earth: '#65a30d' },
 };
@@ -45,12 +46,14 @@ export const KIND_LABEL: Record<ElKind, string> = {
   fan: 'Fan',
   switch: 'Switch',
   riser: 'Riser',
+  roller_motor: 'Roller door',
 };
 export const CABLE_LABEL: Record<CableType, string> = {
   entry: 'Supply',
   socket_feeder: 'Main box → socket box',
   light_feeder: 'Main box → lighting box',
   socket: 'Sockets',
+  motor: 'Roller doors',
   light: 'Lights',
   fan: 'Fans',
   switch: 'Switch runs',
@@ -58,7 +61,7 @@ export const CABLE_LABEL: Record<CableType, string> = {
 export const CABLE_TYPES = Object.keys(CABLE_LABEL) as CableType[];
 
 /** Elements mounted on a wall face; the rest (lights) are placed freely. */
-export const WALL_MOUNTED: ElKind[] = ['power_entry', 'main_box', 'local_box', 'socket', 'fan', 'switch'];
+export const WALL_MOUNTED: ElKind[] = ['power_entry', 'main_box', 'local_box', 'socket', 'fan', 'switch', 'roller_motor'];
 /** What a switch can control. */
 export const isSwitched = (el: El | undefined) => el?.kind === 'light' || el?.kind === 'fan';
 /** A fan sits this far below the ceiling unless told otherwise, in meters. */
@@ -73,6 +76,7 @@ const WIRE_KIND: Record<ElKind, WireKind | null> = {
   fan: 'fan',
   switch: 'switch',
   riser: null,
+  roller_motor: 'motor',
 };
 
 export const byId = (design: FloorDesign, id: string) => design.elements.find((e) => e.id === id);
@@ -86,7 +90,7 @@ export function cableType(design: FloorDesign, wire: Wire): CableType {
   if (wire.kind !== 'feeder') return wire.kind;
   return byId(design, wire.from)?.boxType === 'lighting' ? 'light_feeder' : 'socket_feeder';
 }
-const COLOR_OF: Record<CableType, WireKind> = { entry: 'entry', socket_feeder: 'socket', light_feeder: 'light', socket: 'socket', light: 'light', fan: 'fan', switch: 'switch' };
+const COLOR_OF: Record<CableType, WireKind> = { entry: 'entry', socket_feeder: 'socket', light_feeder: 'light', socket: 'socket', motor: 'motor', light: 'light', fan: 'fan', switch: 'switch' };
 export const cableColor = (type: CableType, settings: WiringSettings) => settings.colors[COLOR_OF[type]];
 
 /** Conductor cross-sections on offer, in mm², and the width each is drawn with, in screen pixels. */
@@ -122,6 +126,8 @@ export function allowedSource(child: El, src: El) {
       return src.kind === 'main_box';
     case 'socket':
       return src.kind === 'main_box' || src.kind === 'socket' || (src.kind === 'local_box' && src.boxType === 'sockets');
+    case 'roller_motor':
+      return src.kind === 'main_box' || (src.kind === 'local_box' && src.boxType === 'sockets');
     case 'light':
     case 'fan':
       return src.kind === 'main_box' || src.kind === 'light' || (src.kind === 'local_box' && src.boxType === 'lighting');
@@ -182,6 +188,7 @@ export function pickSource(design: FloorDesign, settings: WiringSettings, el: El
     case 'main_box':
       return nearest(design, el, of('power_entry')) ?? riser();
     case 'local_box':
+    case 'roller_motor':
       return main() ?? riser();
     case 'socket':
     case 'light': {
@@ -315,6 +322,11 @@ export function elementHeight(el: El, settings: WiringSettings, floor: Floor) {
       return Math.max(floor.ceiling_height - FAN_BELOW_CEILING, 0);
     case 'riser':
       return routeHeight(settings, floor);
+    case 'roller_motor': {
+      // At the top of its door.
+      const door = floor.design.openings.find((o) => o.id === el.opening);
+      return door ? openingHeight(door) : OPENING_DEFAULTS.roller.height;
+    }
   }
 }
 
@@ -385,7 +397,7 @@ export function summarize(design: FloorDesign, settings: WiringSettings, floor: 
     const key = el.kind === 'local_box' ? `local_box:${el.boxType}` : role !== 'single' ? `switch:${role}` : el.kind;
     counts[key] = (counts[key] ?? 0) + 1;
   }
-  const lengths: Record<CableType, number> = { entry: 0, socket_feeder: 0, light_feeder: 0, socket: 0, light: 0, fan: 0, switch: 0 };
+  const lengths: Record<CableType, number> = { entry: 0, socket_feeder: 0, light_feeder: 0, socket: 0, motor: 0, light: 0, fan: 0, switch: 0 };
   const sizes = new Sizes();
   for (const w of design.wires) {
     const length = wireLength(design, w, settings, floor, routes);
@@ -403,7 +415,7 @@ export type Summary = ReturnType<typeof summarize>;
 /** The totals of several floors. */
 export function addSummaries(list: Summary[]): Summary {
   const counts: Record<string, number> = {};
-  const lengths: Record<CableType, number> = { entry: 0, socket_feeder: 0, light_feeder: 0, socket: 0, light: 0, fan: 0, switch: 0 };
+  const lengths: Record<CableType, number> = { entry: 0, socket_feeder: 0, light_feeder: 0, socket: 0, motor: 0, light: 0, fan: 0, switch: 0 };
   const sizes = new Sizes();
   for (const s of list) {
     // Every floor has the same risers.

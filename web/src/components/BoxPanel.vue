@@ -5,10 +5,10 @@ const showWires = ref(true);
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { CUSTOM, CUSTOM_LIMITS, RANGES, sizesOf } from '../lib/enclosures';
-import { addIsolator, addRcd, circuitWith, BREAKER_RATINGS, MAIN_RATINGS, circuitsOf, connectTo, deviceName as nameOf, editBuild, isSocketCircuit, layoutPanel, maxRating, modulesOf, moveBehind, moveDevice, panelDevices, panelOf, placeKey, placesOf, removeGroup, smallestFit, supplyCut, usualRating, type Circuit, type Device } from '../lib/panel';
+import { addBlocks, addIsolator, addRcd, blockSizes, busesOf, circuitWith, BREAKER_RATINGS, MAIN_RATINGS, circuitsOf, connectTo, deviceName, editBuild, feedOf, isSocketCircuit, layoutPanel, maxRating, modulesOf, moveBehind, moveDevice, panelDevices, panelOf, placeKey, placesOf, RCD_RATINGS, ratingsFor, removeGroup, smallestFit, supplyCut, usualRating, type Circuit, type Device } from '../lib/panel';
 import { BAR_HEIGHT, boxWiring, CABLE_HEIGHT, CABLE_WIDTH, MODULE, PAD, wireWidth, type BoxWire } from '../lib/boxWiring';
 import { partsOf, partsText } from '../lib/parts';
-import { cableColor, cutLabel } from '../lib/wiring';
+import { cableColor, cutLabel, elementName } from '../lib/wiring';
 import { useEditor } from '../stores/editor';
 import type { BoxBuild, El, RcdBy } from '../types';
 
@@ -20,8 +20,22 @@ const ed = useEditor();
 const setup = computed(() => panelOf(props.box));
 const circuits = computed(() => circuitsOf(ed.project!, ed.floor!, props.box.id, ed.wiring, ed.areasOf));
 const supply = computed(() => supplyCut(ed.floor!, props.box.id, ed.wiring));
-const devices = computed(() => panelDevices(circuits.value, setup.value, supply.value));
+/** The breaker in another main box that feeds this one, if one does. */
+const feed = computed(() => feedOf(ed.project!, ed.floor!, props.box, ed.wiring));
+const devices = computed(() => panelDevices(circuits.value, setup.value, supply.value, feed.value?.rating));
+const hasMain = computed(() => devices.value.some((d) => d.kind === 'main'));
+/** The distribution blocks: the one for phase stands for both. */
+const blocks = computed(() => devices.value.find((d) => d.kind === 'block' && !d.pair));
+const idOf = (d: Device) => d.pair ?? d.id;
+const nameOf = (d: Device) => (d.kind === 'block' ? (d.name ?? 'Distribution blocks') : deviceName(d));
+/** Without a main breaker, only isolators can turn things off by hand. */
+const noSwitch = computed(() => (hasMain.value ? 0 : devices.value.filter((d) => d.kind !== 'isolator' && d.kind !== 'block' && (!d.feeder || d.feeder === blocks.value?.id)).length));
+function setMain(on: boolean) {
+  if (ed.circuitId === 'main') ed.pickInBox(null);
+  ed.updatePanel(props.box.id, { noMain: !on || undefined });
+}
 const layout = computed(() => layoutPanel(devices.value, [setup.value.rows, setup.value.cols], setup.value.places));
+const buses = computed(() => busesOf(layout.value, setup.value));
 const total = computed(() => setup.value.rows * setup.value.cols);
 const used = computed(() => modulesOf(layout.value.rows.flat().map((s) => s.device)));
 const missing = computed(() => modulesOf(layout.value.overflow));
@@ -30,7 +44,7 @@ const openSockets = computed(() => devices.value.filter((d) => d.circuit && isSo
 
 // ---- parts list
 const view = ref<'box' | 'parts'>('box');
-const parts = computed(() => partsOf(devices.value, setup.value));
+const parts = computed(() => partsOf(devices.value, setup.value, buses.value));
 function show(v: 'box' | 'parts') {
   ed.circuitId = ed.groupId = null;
   view.value = v;
@@ -68,7 +82,7 @@ const selected = computed(() => devices.value.find((d) => (d.kind === 'main' || 
 const rcds = computed(() => devices.value.filter((d) => d.kind === 'rcd').sort((a, b) => a.no - b.no));
 const isolators = computed(() => devices.value.filter((d) => d.kind === 'isolator'));
 const cut = computed(() => selected.value?.circuit?.cut ?? supply.value);
-const ratings = computed(() => (selected.value?.kind === 'main' ? MAIN_RATINGS : BREAKER_RATINGS));
+const ratings = computed(() => ratingsFor(selected.value?.kind === 'main' ? MAIN_RATINGS : BREAKER_RATINGS, cut.value, chosen.value?.rating));
 const chosen = computed(() => (selected.value?.circuit ? setup.value.circuits?.[selected.value.id] : { rating: setup.value.mainRating }));
 function setRating(e: Event) {
   const rating = Number((e.target as HTMLSelectElement).value) || undefined;
@@ -77,7 +91,7 @@ function setRating(e: Event) {
 }
 
 // ---- isolators, RCDs and what is connected to them
-/** The selected isolator or RCD. */
+/** The selected isolator, RCD or distribution blocks. */
 const groupId = computed(() => ed.groupId);
 /** What is clicked on the plan lights up its breaker here. */
 watch(
@@ -89,12 +103,16 @@ watch(
   },
   { immediate: true },
 );
-const group = computed(() => [...isolators.value, ...rcds.value].find((d) => d.id === groupId.value));
+const group = computed(() => [...(blocks.value ? [blocks.value] : []), ...isolators.value, ...rcds.value].find((d) => d.id === groupId.value));
 const rcdOf = (d: Device) => rcds.value.find((r) => r.id === d.group);
-/** The isolator that a breaker or RCD is behind, also through its RCD; null for none. */
-const isolatorOf = (d: Device) => (d.group ? rcdOf(d)?.feeder : d.feeder) ?? null;
-/** The breakers behind an isolator or RCD. */
-const behind = (g: Device) => devices.value.filter((d) => d.kind === 'breaker' && (g.kind === 'rcd' ? d.group === g.id : isolatorOf(d) === g.id));
+/** The isolator or distribution blocks that a device is connected to, a breaker also through its RCD; null for none. */
+const sourceOf = (d: Device) => (d.group ? rcdOf(d)?.feeder : d.feeder) ?? null;
+/** The breakers behind a device, also through others. */
+const behind = (g: Device) => {
+  const leadsTo = (d?: Device): boolean => !!d?.feeder && (d.feeder === idOf(g) || leadsTo(devices.value.find((x) => x.kind !== 'breaker' && x.id === d.feeder)));
+  return devices.value.filter((d) => d.kind === 'breaker' && leadsTo(d));
+};
+const isEmpty = (g: Device) => !devices.value.some((d) => d.feeder === g.id);
 /** Everything stays where it is, so that nothing jumps away while things are being connected. */
 function change<T>(edit: (b: BoxBuild) => T): T {
   let result: T;
@@ -112,26 +130,50 @@ function remove() {
 function rename(e: Event) {
   const name = (e.target as HTMLInputElement).value.trim() || undefined;
   const id = group.value!.id;
-  if (name !== group.value!.name) change((b) => [...b.isolators, ...b.rcds].forEach((x) => x.id === id && (x.name = name)));
+  if (name !== group.value!.name) change((b) => [...b.isolators, ...b.rcds, ...(b.cross ? [b.cross] : [])].forEach((x) => x.id === id && (x.name = name)));
 }
-/** With an RCD selected, breakers can be ticked; with an isolator, RCDs and the breakers that have none. */
-const canTick = (d: Device) => !!group.value && (d.kind === 'breaker' ? group.value.kind === 'rcd' || !d.group : d.kind === 'rcd' && group.value.kind === 'isolator');
+/** The rating chosen for the selected RCD or distribution blocks, if any. */
+const groupRating = computed(() => {
+  const b = setup.value.build;
+  return [...(b?.rcds ?? []), ...(b?.cross ? [b.cross] : [])].find((x) => x.id === groupId.value)?.rating;
+});
+/** What is large enough, and what was chosen. */
+const groupRatings = computed(() => {
+  const g = group.value;
+  if (!g) return [];
+  const all = g.kind === 'block' ? blockSizes(supply.value).filter((s) => s.outputs >= (g.needed ?? 0)).map((s) => s.rating) : RCD_RATINGS;
+  const fit = all.filter((r) => r >= (g.load ?? 0));
+  const own = groupRating.value;
+  return own && !fit.includes(own) ? [own, ...fit].sort((a, b) => a - b) : fit;
+});
+function setGroupRating(e: Event) {
+  const rating = Number((e.target as HTMLSelectElement).value) || undefined;
+  const id = group.value!.id;
+  change((b) => [...b.rcds, ...(b.cross ? [b.cross] : [])].forEach((x) => x.id === id && (x.rating = rating)));
+}
+/** With an RCD selected, breakers can be ticked; with an isolator, RCDs and the breakers that have none; with the distribution blocks, also isolators. */
+const canTick = (d: Device) => {
+  const by = group.value?.kind;
+  if (!by) return false;
+  if (d.kind === 'breaker') return by === 'rcd' || !d.group;
+  return (d.kind === 'rcd' && by !== 'rcd') || (d.kind === 'isolator' && by === 'block');
+};
 function tick(d: Device, on: boolean) {
   const g = group.value!;
-  change((b) => connectTo(b, d.id, on ? g.id : g.kind === 'rcd' ? (g.feeder ?? null) : null));
+  change((b) => connectTo(b, d.id, on ? g.id : (g.feeder ?? null)));
 }
 function setRcd(e: Event) {
   const v = (e.target as HTMLSelectElement).value;
   const d = selected.value!;
-  const isolator = isolatorOf(d);
-  change((b) => connectTo(b, d.id, v === 'none' ? isolator : v === 'new' ? addRcd(b, isolator) : v));
+  const source = sourceOf(d);
+  change((b) => connectTo(b, d.id, v === 'none' ? source : v === 'new' ? addRcd(b, source) : v));
 }
-function setIsolator(e: Event) {
+function setSource(e: Event) {
   const v = (e.target as HTMLSelectElement).value;
   const d = (group.value ?? selected.value)!;
   change((b) => {
     const to = v === 'none' ? null : v === 'new' ? addIsolator(b) : v;
-    if (d.kind === 'rcd') connectTo(b, d.id, to);
+    if (d.kind !== 'breaker') connectTo(b, d.id, to);
     else moveBehind(b, d.id, to, circuits.value);
   });
 }
@@ -155,21 +197,26 @@ function onGroupKey(e: KeyboardEvent) {
 onMounted(() => window.addEventListener('keydown', onGroupKey, true));
 onBeforeUnmount(() => window.removeEventListener('keydown', onGroupKey, true));
 
-const captionOf = (d: Device) => (d.kind === 'rcd' && !d.name ? `${nameOf(d)}: ${d.label}` : nameOf(d));
+const captionOf = (d: Device) => (d.kind === 'rcd' && !d.name ? `${nameOf(d)}: ${d.label}` : deviceName(d));
 /** On the device itself, which is narrow. */
 const shortOf = (d: Device) => d.circuit?.short ?? captionOf(d);
 const areasText = (c: Circuit) => c.areas.map((a) => `${a.name}: ${a.count}`).join(' · ');
+const isFull = (d: Device) => (d.needed ?? 0) > (d.outputs ?? 0);
 const titleOf = (d: Device) =>
   [
     captionOf(d),
     `${d.rating} A`,
+    d.kind === 'block' && `${d.pole}, ${d.outputs} outputs`,
+    d.kind === 'block' && 'feeds',
     d.kind === 'rcd' && '30 mA, type A',
     d.kind === 'isolator' && 'switches off',
-    (d.kind === 'rcd' || d.kind === 'isolator') && (behind(d).map(nameOf).join(', ') || 'nothing connected'),
+    (d.kind === 'rcd' || d.kind === 'isolator' || d.kind === 'block') && (behind(d).map(nameOf).join(', ') || 'nothing connected'),
     d.group && `behind ${nameOf(rcdOf(d)!)}`,
     d.tooHigh && 'too high for the cable',
+    d.tooLow && (d.kind === 'block' ? 'too small for the main breaker' : 'too small for its breakers'),
+    isFull(d) && 'too few outputs',
   ].filter(Boolean).join(' · ');
-const colorOf = (d: Device) => (d.circuit ? cableColor(d.circuit.type, ed.wiring) : d.kind === 'main' ? ed.wiring.colors.entry : d.kind === 'isolator' ? '#64748b' : '#0f766e');
+const colorOf = (d: Device) => (d.circuit ? cableColor(d.circuit.type, ed.wiring) : d.kind === 'main' ? ed.wiring.colors.entry : d.pole ? ed.wiring.conductors[d.pole] : d.kind === 'isolator' ? '#64748b' : '#0f766e');
 /** Rows as drawn; what does not fit goes into one more, below the box. */
 const drawn = computed(() => {
   let at = 0;
@@ -246,12 +293,12 @@ onBeforeUnmount(endDrag);
 function onClick(d: Device) {
   if (dragged) return;
   if (d.kind === 'main' || d.kind === 'breaker') return select(d.id);
-  selectGroup(groupId.value === d.id ? null : d.id);
+  selectGroup(groupId.value === idOf(d) ? null : idOf(d));
 }
 const select = (id: string) => ed.pickInBox(ed.circuitId === id && !ed.selection ? null : id);
 
 // ---- wiring
-const wiring = computed(() => (showWires.value && circuits.value.length ? boxWiring(layout.value, setup.value.cols, supply.value) : null));
+const wiring = computed(() => (showWires.value && circuits.value.length ? boxWiring(layout.value, setup.value.cols, supply.value, buses.value) : null));
 // In steps, so that small changes in the wiring do not move the sidebar.
 const needed = computed(() => Math.ceil(((wiring.value?.width ?? setup.value.cols * MODULE + 2 * PAD) + 46) / 40) * 40);
 watch(needed, (w) => emit('need', w), { immediate: true });
@@ -263,7 +310,9 @@ const lit = computed(() => {
 const isLit = (ids: string[]) => !lit.value || ids.some((id) => lit.value!.has(id));
 /** Highlighted wires last, so that they are on top. */
 const wires = computed(() => [...(wiring.value?.wires ?? [])].sort((a, b) => Number(isLit(a.circuits)) - Number(isLit(b.circuits))));
-const wireStyle = (w: BoxWire) => ({ stroke: ed.wiring.conductors[w.conductor], strokeWidth: wireWidth(w.cut) + (w.conductor === 'earth' ? 1.2 : 0) });
+/** Behind devices, wires only shimmer through, unless they are highlighted. */
+const passes = computed(() => (wiring.value?.passes ?? []).map((p) => ({ ...p, on: !!lit.value && isLit(p.circuits) })).sort((a, b) => Number(a.on) - Number(b.on)));
+const wireStyle = (w: Pick<BoxWire, 'conductor' | 'cut'>) => ({ stroke: ed.wiring.conductors[w.conductor], strokeWidth: wireWidth(w.cut) + (w.conductor === 'earth' ? 1.2 : 0) });
 const rowStyle = (i: number, over: boolean) => {
   const w = wiring.value;
   if (!w) return {};
@@ -299,8 +348,18 @@ const rowStyle = (i: number, over: boolean) => {
           <option value="off">No RCDs</option>
         </select>
       </label>
+      <template v-if="feed">
+        <label class="check" title="The breaker in the other main box already protects this cable, so this box may be able to start with an isolator. Ask your electrician whether that is allowed.">
+          <input type="checkbox" :checked="hasMain" @change="(e) => setMain((e.target as HTMLInputElement).checked)" /> Main breaker
+        </label>
+        <span class="muted small">Fed by {{ feed.rating }} A in {{ elementName(feed.floor.design, feed.box) }} ({{ feed.floor.name }})</span>
+      </template>
       <button v-if="view === 'box'" class="btn small" title="Add a switch-disconnector, to turn off everything behind it by hand" @click="add(addIsolator)">+ Isolator</button>
       <button v-if="view === 'box'" class="btn small" title="Add a 30 mA residual current device, to protect a group of circuits" @click="add((b) => addRcd(b))">+ RCD</button>
+      <button v-if="view === 'box'" class="btn small" :disabled="!!blocks" :title="blocks ? 'This box has them already' : 'Add two distribution blocks after the main breaker, one for phase and one for neutral: what is straight on the main breaker moves to them, and so do breakers for other main boxes'" @click="add((b) => addBlocks(b, circuits))">+ Distribution blocks</button>
+      <label class="check" title="Join RCDs, and breakers, that sit side by side and share a feed with a busbar, instead of a wire to each">
+        <input type="checkbox" :checked="!!setup.bus" @change="(e) => ed.updatePanel(box.id, { bus: (e.target as HTMLInputElement).checked || undefined })" /> Busbars
+      </label>
       <label v-if="view === 'box'" class="check"><input v-model="showWires" type="checkbox" /> Show wiring</label>
       <span class="muted small">{{ used }} of {{ total }} modules used</span>
       <div class="spacer"></div>
@@ -316,6 +375,8 @@ const rowStyle = (i: number, over: boolean) => {
           <span v-else>No size in this range is large enough.</span>
         </div>
         <p v-if="openSockets" class="callout warn small">{{ openSockets }} socket circuit{{ openSockets === 1 ? ' has' : 's have' }} no RCD.</p>
+        <p v-if="noSwitch" class="callout warn small">{{ noSwitch }} device{{ noSwitch === 1 ? ' is' : 's are' }} not behind an isolator. Without a main breaker, nothing in this box can switch {{ noSwitch === 1 ? 'it' : 'them' }} off from the supply.</p>
+        <p v-if="setup.bus && !buses.length && circuits.length" class="callout small">No busbars yet: they need RCDs, or breakers, side by side with the same feed{{ setup.places ? '. Move them together, or use Reset layout' : '' }}.</p>
         <p v-if="!circuits.length" class="muted small">No cables leave this box yet. Each one gets its own breaker here.</p>
         <template v-if="view === 'parts'">
           <table class="table parts">
@@ -324,7 +385,7 @@ const rowStyle = (i: number, over: boolean) => {
               <tr v-for="p in parts" :key="p.part + p.spec"><td>{{ p.part }}</td><td>{{ p.spec }}</td><td>{{ p.count }}</td><td>{{ p.use }}</td></tr>
             </tbody>
           </table>
-          <p class="muted small">Many enclosures come with an earth and a neutral bar: check before buying more. Ask your electrician which breaker curve (B or C) you need, and have the list checked against local rules.</p>
+          <p class="muted small">Many enclosures come with an earth and a neutral bar: check before buying more.{{ buses.length ? ' Busbars are sold in fixed lengths and cut to size; take the make of your devices, and check the order of phase and neutral.' : '' }} Ask your electrician which breaker curve (B or C) you need, and have the list checked against local rules.</p>
         </template>
         <div v-else ref="board" class="board">
          <div class="board-in" :class="{ wired: wiring }" :style="wiring ? { width: `${wiring.width}px`, height: `${wiring.height + (missing ? 120 : 0)}px` } : {}">
@@ -333,7 +394,7 @@ const rowStyle = (i: number, over: boolean) => {
               v-for="s in r.slots"
               :key="s.device.kind + s.device.id"
               class="device"
-              :class="[s.device.kind, { active: s.device.id === (groupId ?? ed.circuitId), bad: s.device.tooHigh, ticking: canTick(s.device), dragged: drag?.moving && placeKey(drag.device) === placeKey(s.device) }]"
+              :class="[s.device.kind, { active: idOf(s.device) === (groupId ?? ed.circuitId), bad: s.device.tooHigh || s.device.tooLow || isFull(s.device), ticking: canTick(s.device), dragged: drag?.moving && placeKey(drag.device) === placeKey(s.device) }]"
               :style="{ gridColumn: `${s.at + 1} / span ${s.device.width}`, '--c': colorOf(s.device) }"
               :title="titleOf(s.device)"
               @pointerdown="onDown($event, s.device)"
@@ -355,9 +416,16 @@ const rowStyle = (i: number, over: boolean) => {
           </div>
           <template v-if="wiring">
             <svg class="box-wires" :class="{ faded: drag?.moving }" :width="wiring.width" :height="wiring.height" aria-hidden="true">
-              <polyline v-for="(w, i) in wires" :key="i" :points="w.points.map((p) => `${p.x},${p.y}`).join(' ')" :style="wireStyle(w)" :class="{ dim: !isLit(w.circuits) }" />
+              <line v-for="(p, i) in passes" :key="'p' + i" class="pass" :class="{ on: p.on, dim: !isLit(p.circuits) }" :x1="p.x" :x2="p.x" :y1="p.y1" :y2="p.y2" :style="p.on ? wireStyle(p) : { stroke: ed.wiring.conductors[p.conductor] }" />
+              <template v-for="(w, i) in wires" :key="i">
+                <polyline v-for="(piece, k) in w.visible" :key="k" :points="piece.map((p) => `${p.x},${p.y}`).join(' ')" :style="wireStyle(w)" :class="{ dim: !isLit(w.circuits) }" />
+              </template>
               <polyline v-for="(w, i) in wires.filter((x) => x.conductor === 'earth')" :key="'s' + i" class="stripes" :points="w.points.map((p) => `${p.x},${p.y}`).join(' ')" :style="{ strokeWidth: wireStyle(w).strokeWidth }" :class="{ dim: !isLit(w.circuits) }" />
               <circle v-for="(j, i) in wiring.joints" :key="'j' + i" :cx="j.x" :cy="j.y" r="2" :fill="ed.wiring.conductors[j.conductor]" :class="{ dim: lit }" />
+              <g v-for="(b, i) in wiring.buses" :key="'b' + i" class="bus" :class="{ dim: !isLit(b.circuits) }" :fill="ed.wiring.conductors[b.conductor]">
+                <rect :x="b.x" :y="b.y" :width="b.width" :height="b.height" />
+                <rect v-for="x in b.teeth" :key="x" :x="x - 1.5" :y="b.y" width="3" :height="b.bottom - b.y" />
+              </g>
               <g v-for="b in [wiring.earth, ...wiring.neutral]" :key="b.key" :class="{ dim: !isLit(b.circuits) }">
                 <rect :x="b.x" :y="b.y" :width="b.width" :height="BAR_HEIGHT" rx="2" :fill="ed.wiring.conductors[b.key === 'earth' ? 'earth' : 'neutral']" />
                 <circle v-for="x in b.terminals" :key="x" :cx="x" :cy="b.y + BAR_HEIGHT / 2" r="2.6" fill="#fff" />
@@ -389,7 +457,7 @@ const rowStyle = (i: number, over: boolean) => {
             <span>Rating</span>
             <select :value="chosen?.rating ?? ''" @change="setRating">
               <option value="">Auto ({{ usualRating(cut) }} A)</option>
-              <option v-for="a in ratings" :key="a" :value="a">{{ a }} A</option>
+              <option v-for="a in ratings" :key="a" :value="a" :disabled="a > maxRating(cut)">{{ a }} A</option>
             </select>
           </label>
           <template v-if="selected.circuit">
@@ -401,12 +469,13 @@ const rowStyle = (i: number, over: boolean) => {
                 <option value="none">Without RCD</option>
               </select>
             </label>
-            <label class="field" title="Behind another isolator, a breaker needs another RCD: it joins one there or gets a new one.">
-              <span>Isolator</span>
-              <select :key="selected.id + isolatorOf(selected)" :value="isolatorOf(selected) ?? 'none'" @change="setIsolator">
+            <label class="field" title="A breaker with an RCD needs another one there: it joins one or gets a new one.">
+              <span>{{ selected.group ? 'Behind' : 'Connected to' }}</span>
+              <select :key="selected.id + sourceOf(selected)" :value="sourceOf(selected) ?? 'none'" @change="setSource">
+                <option v-if="blocks" :value="blocks.id">{{ nameOf(blocks) }}</option>
                 <option v-for="d in isolators" :key="d.id" :value="d.id">{{ nameOf(d) }}</option>
                 <option value="new">New isolator</option>
-                <option value="none">None: straight from the main breaker</option>
+                <option value="none">{{ hasMain ? 'Main breaker' : 'Supply cable' }}</option>
               </select>
             </label>
             <div v-if="selected.fresh" class="callout small">
@@ -427,19 +496,38 @@ const rowStyle = (i: number, over: boolean) => {
             <span>Name</span>
             <input :key="group.id" type="text" maxlength="24" :value="group.name ?? ''" :placeholder="nameOf(group)" @change="rename" />
           </label>
-          <label v-if="group.kind === 'rcd'" class="field">
-            <span>Isolator</span>
-            <select :key="group.id + group.feeder" :value="group.feeder ?? 'none'" @change="setIsolator">
-              <option v-for="d in isolators" :key="d.id" :value="d.id">{{ nameOf(d) }}</option>
-              <option value="new">New isolator</option>
-              <option value="none">None: straight from the main breaker</option>
+          <label v-if="group.kind !== 'isolator'" class="field" :title="group.kind === 'rcd' ? 'Automatic: the smallest size that carries what the breakers behind it let through together, or the breaker before it if that is less.' : 'Automatic: the smallest size for the main breaker that has an output for every device, thick enough for the wires.'">
+            <span>Rating</span>
+            <select :key="group.id + groupRating" :value="groupRating ?? ''" @change="setGroupRating">
+              <option value="">Auto{{ groupRating ? '' : ` (${group.rating} A)` }}</option>
+              <option v-for="a in groupRatings" :key="a" :value="a">{{ a }} A</option>
             </select>
           </label>
-          <p class="small">{{ group.kind === 'rcd' ? 'Tick the breakers that this RCD protects.' : 'Tick the RCDs and breakers that this isolator switches off.' }}</p>
-          <p v-if="!behind(group).length" class="callout warn small">Nothing is connected to it yet.</p>
-          <button class="btn small danger-ghost" title="Delete. What is connected to it moves one step up." @click="remove">Delete {{ group.kind === 'rcd' ? 'RCD' : 'isolator' }}</button>
+          <template v-if="group.kind === 'rcd'">
+            <div class="kv"><span>Has to carry</span><strong>{{ group.load }} A</strong></div>
+            <p v-if="group.tooLow" class="callout warn small">Too small: up to {{ group.load }} A can flow through it.</p>
+          </template>
+          <template v-if="group.kind === 'block'">
+            <div class="kv" title="On each of the two blocks, of those that take the wires"><span>Outputs used</span><strong>{{ group.needed }} of {{ group.outputs }}</strong></div>
+            <p v-if="isFull(group)" class="callout warn small">Too few outputs: each block needs {{ group.needed }}, and this one has {{ group.outputs }} that take the wires.</p>
+            <p v-if="group.tooLow" class="callout warn small">Too small: the main breaker lets through {{ group.load }} A.</p>
+          </template>
+          <label v-if="group.kind === 'rcd' || (group.kind === 'isolator' && blocks)" class="field">
+            <span>Connected to</span>
+            <select :key="group.id + group.feeder" :value="group.feeder ?? 'none'" @change="setSource">
+              <option v-if="blocks" :value="blocks.id">{{ nameOf(blocks) }}</option>
+              <template v-if="group.kind === 'rcd'">
+                <option v-for="d in isolators" :key="d.id" :value="d.id">{{ nameOf(d) }}</option>
+                <option value="new">New isolator</option>
+              </template>
+              <option value="none">{{ hasMain ? 'Main breaker' : 'Supply cable' }}</option>
+            </select>
+          </label>
+          <p class="small">{{ group.kind === 'rcd' ? 'Tick the breakers that this RCD protects.' : group.kind === 'block' ? 'Tick what is connected to them. They only distribute: they protect and switch off nothing.' : 'Tick the RCDs and breakers that this isolator switches off.' }}</p>
+          <p v-if="isEmpty(group)" class="callout warn small">Nothing is connected to {{ group.kind === 'block' ? 'them' : 'it' }} yet.</p>
+          <button class="btn small danger-ghost" title="Delete. What is connected moves one step up." @click="remove">Delete {{ group.kind === 'rcd' ? 'RCD' : group.kind === 'block' ? 'both blocks' : 'isolator' }}</button>
         </template>
-        <p v-else class="muted small">Click a breaker to see its circuit on the plan and change it. Click an RCD or isolator to choose what is behind it.</p>
+        <p v-else class="muted small">Click a breaker to see its circuit on the plan and change it. Click an RCD, isolator or distribution block to choose what is behind it.</p>
         <p class="muted small">Single-phase planning defaults. Have an electrician check them against local rules.</p>
       </aside>
     </div>

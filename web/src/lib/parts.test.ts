@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PanelSetup } from '../types';
-import { addIsolator, connectTo, editBuild, panelDevices, type Circuit } from './panel';
+import { addBlocks, addIsolator, busesOf, connectTo, editBuild, layoutPanel, panelDevices, type Circuit } from './panel';
 import { partsOf, partsText } from './parts';
 
 const circuit = (id: string, type: Circuit['type'], cut = 2.5): Circuit => ({ id, name: id, short: id, fed: id, areas: [], type, cut, cable: 2.5, floor: { id: 'f', idx: 0, name: 'F' } });
@@ -14,7 +14,8 @@ describe('parts of a main box', () => {
       ['Enclosure', 'ABB Mistral41F, 2 × 12 modules', 1, ''],
       ['Main breaker', '2-pole, 50 A', 1, ''],
       ['Isolator', '2-pole, 63 A', 1, 'Isolator 1'],
-      ['RCD', '2-pole, 63 A, 30 mA, type A', 2, 'RCD 1, RCD 2'],
+      ['RCD', '2-pole, 40 A, 30 mA, type A', 1, 'RCD 1'],
+      ['RCD', '2-pole, 25 A, 30 mA, type A', 1, 'RCD 2'],
       ['Circuit breaker', '1-pole, 16 A', 2, 'Oven, Fridge'],
       ['Circuit breaker', '1-pole, 10 A', 1, 'Hall'],
       ['Neutral bar', 'at least 3 terminals', 1, 'RCD 1'],
@@ -35,6 +36,30 @@ describe('parts of a main box', () => {
     expect(all).toContainEqual(['Isolator', '2-pole, 63 A', 2, 'Main, Isolator 2']);
     expect(all).toContainEqual(['Neutral bar', 'at least 2 terminals', 3, 'without isolator, Isolator 2, RCD 1']);
     expect(all.some(([part]) => part === 'Blank cover')).toBe(false);
+  });
+  it('leaves out the main breaker of a box that has none', () => {
+    const s = setup({ noMain: true });
+    s.build = editBuild(circuits, s, (b) => connectTo(b, 'Hall', null));
+    const all = partsOf(panelDevices(circuits, s, 10, 50), s);
+    expect(all.some((p) => p.part === 'Main breaker')).toBe(false);
+    expect(all).toContainEqual({ part: 'Neutral bar', spec: 'at least 2 terminals', count: 1, use: 'without isolator' });
+  });
+  it('has both distribution blocks; the one for neutral takes the neutrals of what is on it', () => {
+    const s = setup();
+    s.build = editBuild(circuits, s, (b) => (connectTo(b, 'Hall', null), addBlocks(b, circuits)));
+    const all = lines(s);
+    expect(all).toContainEqual(['Distribution block', '1-pole, 80 A, at least 2 outputs', 2, 'phase, neutral']);
+    expect(all.filter(([part]) => part === 'Neutral bar')).toEqual([['Neutral bar', 'at least 3 terminals', 1, 'RCD 1']]);
+  });
+  it('has the busbars', () => {
+    const s = setup({ bus: true });
+    const devices = panelDevices(circuits, s, 10);
+    const all = partsOf(devices, s, busesOf(layoutPanel(devices, [2, 12]), s)).filter((p) => p.part === 'Busbar');
+    expect(all).toEqual([
+      { part: 'Busbar', spec: '2-pole, 4 modules, at least 63 A', count: 1, use: '2 RCDs behind Isolator 1' },
+      { part: 'Busbar', spec: '1-pole, 2 modules, at least 63 A', count: 1, use: '2 breakers behind RCD 1' },
+    ]);
+    expect(lines(setup()).some(([part]) => part === 'Busbar')).toBe(false);
   });
   it('copies as a table', () => {
     expect(partsText([{ part: 'RCD', spec: '2-pole', count: 2, use: 'A,\tB' }])).toBe('Part\tType\tQty\tFor\nRCD\t2-pole\t2\tA, B');

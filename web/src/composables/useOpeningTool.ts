@@ -5,12 +5,12 @@ import { useEditor } from '../stores/editor';
 import type { Opening, Pt } from '../types';
 
 /**
- * The Door and Window tools: each click puts one in the wall under the cursor.
+ * The Door, Window and Roller door tools: each click puts one in the wall under the cursor.
  * scale: meters per plan unit. reach: snap distance in plan units.
  */
 export function useOpeningTool(o: { hover: Ref<Pt | null>; scale: Ref<number>; reach: Ref<number> }) {
   const ed = useEditor();
-  const type = computed(() => (ed.tool === 'door' || ed.tool === 'window' ? ed.tool : null));
+  const type = computed(() => (ed.tool === 'door' || ed.tool === 'window' || ed.tool === 'roller' ? ed.tool : null));
 
   function spot(p: Pt): Omit<Opening, 'id'> | null {
     const d = ed.design;
@@ -19,7 +19,7 @@ export function useOpeningTool(o: { hover: Ref<Pt | null>; scale: Ref<number>; r
     if (!on) return null;
     const width = OPENING_DEFAULTS[type.value].width / o.scale.value;
     const pos = findRoom(on.seg, d.walls, d.openings, positionOn(on.seg, p), width);
-    return pos === null ? null : { type: type.value, wall: on.seg.wall.id, seg: on.seg.index, pos, width };
+    return pos === null ? null : ed.facingIn({ type: type.value, wall: on.seg.wall.id, seg: on.seg.index, pos, width });
   }
 
   const preview = computed(() => {

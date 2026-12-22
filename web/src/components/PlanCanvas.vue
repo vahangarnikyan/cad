@@ -169,7 +169,7 @@ const silhouette = computed(() => {
   };
 });
 
-const KIND_LAYER: Record<ElKind, 'sockets' | 'lights' | 'fans' | 'switches' | 'boxes'> = {
+const KIND_LAYER: Record<ElKind, 'sockets' | 'lights' | 'fans' | 'switches' | 'motors' | 'boxes'> = {
   socket: 'sockets',
   light: 'lights',
   fan: 'fans',
@@ -178,6 +178,7 @@ const KIND_LAYER: Record<ElKind, 'sockets' | 'lights' | 'fans' | 'switches' | 'b
   main_box: 'boxes',
   power_entry: 'boxes',
   riser: 'boxes',
+  roller_motor: 'motors',
 };
 const showWiring = computed(() => ed.mode === 'wiring');
 const elements = computed(() => (showWiring.value ? design.value.elements.filter((e) => ed.view[KIND_LAYER[e.kind]]) : []));
@@ -251,6 +252,8 @@ function elColor(el: El) {
       return el.boxType === 'lighting' ? c.light : c.socket;
     case 'main_box':
       return c.feeder;
+    case 'roller_motor':
+      return c.motor;
     case 'riser':
       return '#0f766e';
     default:
@@ -469,6 +472,8 @@ function onItemDown(e: PointerEvent, type: 'element' | 'wall' | 'wire' | 'openin
   e.stopPropagation();
   svg.value!.setPointerCapture(e.pointerId);
   ed.selection = seg == null ? { type, id } : { type, id, seg };
+  // The motor of a roller door is where its door is.
+  if (type === 'element' && byId(design.value, id)?.kind === 'roller_motor') return;
   if (type === 'element') drag = { type: 'el', id, sx: e.clientX, sy: e.clientY, started: false };
   else if (type === 'room') drag = { type: 'room', id, started: false };
   else if (type === 'opening' && openingDrag.start(id, toWorld(e), e)) drag = { type: 'opening' };
@@ -617,7 +622,7 @@ watch(
 
 // ---- keyboard
 const SHORTCUTS: Record<'plan' | 'wiring', Record<string, Tool>> = {
-  plan: { v: 'select', w: 'wall', s: 'separator', d: 'door', n: 'window', t: 'room', c: 'calibrate', r: 'ruler', l: 'dimension', m: 'anchor' },
+  plan: { v: 'select', w: 'wall', s: 'separator', d: 'door', n: 'window', o: 'roller', t: 'room', c: 'calibrate', r: 'ruler', l: 'dimension', m: 'anchor' },
   wiring: { v: 'select', e: 'power_entry', m: 'main_box', b: 'local_box', s: 'socket', l: 'light', a: 'fan', k: 'switch', c: 'connect', r: 'ruler', u: 'riser' },
 };
 function onKeyDown(e: KeyboardEvent) {
@@ -700,7 +705,7 @@ const hint = computed(() => {
     if (!more.length) return `Move ${only === 'x' ? 'up or down' : 'left or right'} and click to place the number · Esc to cancel`;
     return 'Straight above or below: horizontal · beside: vertical · square to the points, or between them: diagonal · Shift keeps the direction · click to place';
   }
-  if (openingTool.type.value) return `Click a wall to place a ${openingTool.type.value} · Esc when done`;
+  if (openingTool.type.value) return `Click a wall to place a ${openingTool.type.value === 'roller' ? 'roller door' : openingTool.type.value} · Esc when done`;
   if (ed.tool === 'ruler') return ruler.a && !ruler.b ? 'Click the second point · hold Shift for a straight line · Esc to clear' : ruler.b ? 'Click to measure again · Esc to clear' : 'Click two points to measure the distance';
   if (ed.tool === 'calibrate') return calib.b ? 'Enter the real distance between the two points' : calib.a ? 'Click the second point' : 'Click two points a known distance apart';
   if (ed.tool === 'anchor') return 'Click a point that is the same on every floor, such as an outer corner of the house';

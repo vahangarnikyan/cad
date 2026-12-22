@@ -22,7 +22,7 @@ function boxes(html: string): Box[] {
 }
 
 describe('symbol highlight', () => {
-  const cases: [ElKind, SwitchRole?][] = [['socket'], ['light'], ['fan'], ['switch'], ['switch', 'two_way'], ['switch', 'intermediate'], ['local_box'], ['main_box'], ['riser'], ['power_entry']];
+  const cases: [ElKind, SwitchRole?][] = [['socket'], ['light'], ['fan'], ['switch'], ['switch', 'two_way'], ['switch', 'intermediate'], ['local_box'], ['main_box'], ['riser'], ['roller_motor'], ['power_entry']];
   it.each(cases)('runs at the same distance all around: %s %s', async (kind, role) => {
     const el = { id: 'e', kind, x: 70, y: 30, rot: 90 } as El;
     const html = await renderToString(createSSRApp(ElementSymbol, { el, role, size: 10, color: 'red', ring: 'sel', gap: 5 }));

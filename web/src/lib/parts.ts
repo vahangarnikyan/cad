@@ -1,6 +1,6 @@
 import type { PanelSetup } from '../types';
 import { RANGES } from './enclosures';
-import { deviceName, modulesOf, type Device } from './panel';
+import { deviceName, modulesOf, type Busbar, type Device } from './panel';
 
 /** One line of the parts list of a main box. */
 export interface Part {
@@ -12,7 +12,7 @@ export interface Part {
 }
 
 /** Everything to buy for a main box, also what does not fit in it. Parts that are the same share a line. */
-export function partsOf(devices: Device[], setup: PanelSetup): Part[] {
+export function partsOf(devices: Device[], setup: PanelSetup, buses: Busbar[] = []): Part[] {
   const parts: Part[] = [];
   const add = (part: string, spec: string, use = '', count = 1) => {
     const same = parts.find((p) => p.part === part && p.spec === spec);
@@ -25,15 +25,20 @@ export function partsOf(devices: Device[], setup: PanelSetup): Part[] {
 
   const of = (kind: Device['kind']) => devices.filter((d) => d.kind === kind);
   const breakers = of('breaker');
-  const feeders = [...of('main'), ...of('isolator'), ...of('rcd')];
   for (const d of of('main')) add('Main breaker', `2-pole, ${d.rating} A`);
+  for (const d of of('block')) add('Distribution block', `1-pole, ${d.rating} A, at least ${d.outputs} outputs`, d.pole);
   for (const d of of('isolator')) add('Isolator', `2-pole, ${d.rating} A`, deviceName(d));
   for (const d of of('rcd')) add('RCD', `2-pole, ${d.rating} A, 30 mA, type A`, deviceName(d));
   for (const d of [...breakers].sort((a, b) => b.rating - a.rating)) add('Circuit breaker', `1-pole, ${d.rating} A`, deviceName(d));
 
+  for (const b of [...buses].sort((x, y) => y.poles - x.poles || y.width - x.width)) {
+    const source = devices.find((d) => d.kind !== 'breaker' && d.id === b.devices[0].feeder);
+    add('Busbar', `${b.poles}-pole, ${b.width} modules, at least ${b.rating} A`, `${b.devices.length} ${b.poles === 2 ? 'RCDs' : 'breakers'}${source ? ` behind ${deviceName(source)}` : ''}`);
+  }
   // As in the wiring: a neutral bar for each device that feeds breakers itself, with one more terminal for its own wire.
-  const bars = feeders
-    .map((f) => ({ name: f.kind === 'main' ? 'without isolator' : deviceName(f), wires: breakers.filter((b) => b.feeder === (f.kind === 'main' ? undefined : f.id)).length }))
+  // The first one is for breakers right behind the main breaker, or the supply cable in a box without one. Those on distribution blocks use the one for neutral.
+  const bars = [undefined, ...of('isolator'), ...of('rcd')]
+    .map((f) => ({ name: f ? deviceName(f) : 'without isolator', wires: breakers.filter((b) => b.feeder === f?.id).length }))
     .filter((b) => b.wires);
   for (const b of bars.sort((x, y) => y.wires - x.wires)) add('Neutral bar', `at least ${b.wires + 1} terminals`, b.name);
   if (breakers.length) add('Earth bar', `at least ${breakers.length + 1} terminals`);

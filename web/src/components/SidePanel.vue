@@ -127,7 +127,7 @@ function setSlab(v: number | null) {
 // ---- clear floor (two clicks: the first arms the button for a few seconds)
 const clearArmed = ref(false);
 let clearTimer = 0;
-const hasWiring = computed(() => design.value.elements.some((e) => e.kind !== 'riser') || design.value.wires.length > 0);
+const hasWiring = computed(() => design.value.elements.some((e) => e.kind !== 'riser' && e.kind !== 'roller_motor') || design.value.wires.length > 0);
 const hasDrawing = computed(() => hasWiring.value || design.value.walls.length + design.value.openings.length + design.value.rooms.length + (design.value.separators?.length ?? 0) + (design.value.dimensions?.length ?? 0) > 0);
 function clearClick(scope: 'all' | 'wiring') {
   clearTimeout(clearTimer);
@@ -194,6 +194,7 @@ const openingGaps = computed(() => {
   const at = openingAt.value;
   return at ? [at.from, dist(at.seg.a, at.seg.b) - at.to].map((d) => len(d * scale.value)).join(' / ') : '';
 });
+const OPENING_LABEL: Record<Opening['type'], string> = { door: 'Door', window: 'Window', roller: 'Roller door' };
 const editOpening = (patch: Partial<Opening>) => ed.updateOpening(selOpening.value!.id, patch);
 function setOpeningWidth(m: number | null) {
   if (m !== null && m >= 0.2) ed.setOpeningWidth(selOpening.value!.id, m / scale.value);
@@ -253,7 +254,7 @@ const issues = computed(() => sum.value.unconnected + sum.value.unlinked + sum.v
 /** The floor with the main box, when boxes here wait for a riser to it. */
 const riserTo = computed(() => {
   const supply = ed.project && supplyFloor(ed.project);
-  const waiting = supply && supply.id !== floor.value.id && !risersOf(design.value).length && design.value.elements.some((e) => e.kind === 'local_box' && !supplyWire(design.value, e.id));
+  const waiting = supply && supply.id !== floor.value.id && !risersOf(design.value).length && design.value.elements.some((e) => (e.kind === 'local_box' || e.kind === 'roller_motor') && !supplyWire(design.value, e.id));
   return waiting ? supply : null;
 });
 
@@ -266,6 +267,7 @@ const COUNT_ROWS: [string, string][] = [
   ['socket', 'Sockets'],
   ['light', 'Lights'],
   ['fan', 'Fans'],
+  ['roller_motor', 'Automatic roller doors'],
   ['switch', 'Switches'],
   ['switch:two_way', 'Two-way switches'],
   ['switch:intermediate', 'Intermediate switches'],
@@ -280,6 +282,7 @@ const COLORS: [WireKind, string][] = [
   ['socket', 'Sockets'],
   ['light', 'Lighting'],
   ['fan', 'Fans'],
+  ['motor', 'Roller doors'],
   ['switch', 'Switch runs'],
 ];
 const LAYERS: [keyof typeof ed.view, string][] = [
@@ -292,6 +295,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
   ['sockets', 'Sockets'],
   ['lights', 'Lights'],
   ['fans', 'Fans'],
+  ['motors', 'Roller door motors'],
   ['switches', 'Switches'],
   ['boxes', 'Boxes & entry'],
   ['labels', 'Labels & heights'],
@@ -333,11 +337,12 @@ const LAYERS: [keyof typeof ed.view, string][] = [
           <button v-for="t in (['sockets', 'lighting'] as BoxType[])" :key="t" type="button" :class="{ active: el.boxType === t }" @click="ed.setBoxType(el.id, t)">{{ t === 'sockets' ? 'Sockets' : 'Lighting' }}</button>
         </div>
       </div>
+      <p v-if="el.kind === 'roller_motor'" class="muted small">The motor of a roller door. It moves with the door: change its side and end in 1 · Plan. Deleting it makes the door a manual one.</p>
       <template v-if="needsSupply(el)">
         <div class="kv"><span>Fed from</span><strong :class="{ bad: !source }">{{ source ?? 'Not connected' }}</strong></div>
         <div class="row wrap">
           <button class="btn small" @click="startConnect">Change source</button>
-          <button v-if="el.kind === 'socket' || el.kind === 'light' || el.kind === 'fan'" class="btn small" @click="ed.directToMain(el.id)">Direct to main box</button>
+          <button v-if="el.kind === 'socket' || el.kind === 'light' || el.kind === 'fan' || el.kind === 'roller_motor'" class="btn small" @click="ed.directToMain(el.id)">Direct to main box</button>
         </div>
       </template>
       <template v-if="el.kind === 'switch'">
@@ -445,9 +450,9 @@ const LAYERS: [keyof typeof ed.view, string][] = [
     </section>
 
     <section v-else-if="selOpening" class="panel">
-      <h3>{{ selOpening.type === 'door' ? 'Door' : 'Window' }}</h3>
+      <h3>{{ OPENING_LABEL[selOpening.type] }}</h3>
       <div class="segmented">
-        <button v-for="t in (['door', 'window'] as const)" :key="t" type="button" :class="{ active: selOpening.type === t }" @click="selOpening.type !== t && editOpening({ type: t, height: null, sill: null })">{{ t === 'door' ? 'Door' : 'Window' }}</button>
+        <button v-for="(label, t) in OPENING_LABEL" :key="t" type="button" :class="{ active: selOpening.type === t }" @click="ed.setOpeningType(selOpening.id, t)">{{ label }}</button>
       </div>
       <div class="grid2">
         <label class="field">
@@ -474,6 +479,15 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         <button class="btn small" @click="editOpening({ flipSide: !selOpening.flipSide })">Flip side</button>
         <button v-if="selOpening.width * scale <= 1.4" class="btn small" @click="editOpening({ flipHinge: !selOpening.flipHinge })">Flip hinge</button>
       </div>
+      <template v-if="selOpening.type === 'roller'">
+        <label class="check" title="Has a motor, which gets its own cable from the main box.">
+          <input type="checkbox" :checked="!selOpening.manual" @change="(e) => editOpening({ manual: !(e.target as HTMLInputElement).checked || undefined })" /> Automatic (needs power)
+        </label>
+        <div class="row wrap">
+          <button class="btn small" @click="editOpening({ flipSide: !selOpening.flipSide })">Flip side</button>
+          <button v-if="!selOpening.manual" class="btn small" @click="editOpening({ flipHinge: !selOpening.flipHinge })">Motor at other end</button>
+        </div>
+      </template>
       <p class="muted small">Drag it along the wall or onto another wall; drag an edge to resize.</p>
       <button class="btn small danger-ghost" @click="ed.removeSelection()">Delete</button>
     </section>
@@ -572,7 +586,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
           <p v-if="unscaled.length" class="callout warn small">No scale set on {{ unscaled.map((f) => f.floor.name).join(', ') }}, so the lengths are rough.</p>
         </template>
         <p v-else-if="sum.unconnected" class="callout warn small">{{ sum.unconnected }} element{{ sum.unconnected === 1 ? ' has' : 's have' }} no supply (red ring).</p>
-        <p v-if="riserTo && !wholeHouse" class="callout warn small">The main box is on {{ riserTo.name }}. Place a riser to connect the boxes here to it.</p>
+        <p v-if="riserTo && !wholeHouse" class="callout warn small">The main box is on {{ riserTo.name }}. Place a riser to connect this floor to it.</p>
         <p v-if="sum.unlinked" class="callout warn small">{{ sum.unlinked }} switch{{ sum.unlinked === 1 ? ' controls' : 'es control' }} nothing.</p>
         <p v-if="sum.clashing" class="callout warn small">{{ sum.clashing }} switches share only some of their lights or fans. That cannot be wired: link them to exactly the same ones, or to different ones.</p>
         <table class="table">

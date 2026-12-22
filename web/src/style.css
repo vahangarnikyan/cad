@@ -180,6 +180,10 @@ input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px s
 .opening .leaf { fill: none; pointer-events: none; }
 .opening.door { stroke: #b45309; }
 .opening.window { stroke: #0284c7; }
+.opening.roller { stroke: #be185d; }
+.opening .curtain { stroke-dasharray: 6 4; pointer-events: none; }
+.opening .roll { fill: #fdf2f8; stroke-width: 1; pointer-events: none; }
+.opening .motor { fill: #be185d; stroke: none; pointer-events: none; }
 .opening.editable { cursor: move; }
 .opening.selected { stroke: var(--accent); stroke-width: 2.5; }
 .opening.selected .cut { fill: var(--accent-soft); }
@@ -286,6 +290,9 @@ svg .ghost { opacity: 0.55; pointer-events: none; }
 .device.breaker span { font-size: 9.5px; }
 .device.rcd { background: #eefaf7; }
 .device.isolator { background: #f1f5f9; }
+.device.block { background: #e5e7eb; }
+/* The blue cover of a distribution block, with its terminals. */
+.device.block .lever { width: 84%; height: 24px; background: radial-gradient(circle, #f8fafc 0 2.6px, #1e4e6b 3px 3.8px, transparent 4.3px) center / 13px 12px, #3b9cc9; }
 .device em { margin-top: auto; padding: 0 4px; border-radius: 4px; background: var(--accent); color: #fff; font-size: 9.5px; font-style: normal; }
 .device.ticking .lever { visibility: hidden; }
 .tick { grid-row: 1; z-index: 2; align-self: start; justify-self: center; width: 18px; height: 18px; margin: 24px 0 0; cursor: pointer; }
@@ -306,7 +313,10 @@ button.device.active { outline: 2px solid var(--accent); outline-offset: -1px; b
 .box-wires .stripes { stroke: #facc15; stroke-dasharray: 3 3; stroke-linecap: butt; }
 .box-wires text { font-size: 10.5px; fill: var(--muted); }
 .box-wires.faded { opacity: 0.2; }
+.box-wires .pass { stroke-width: 1; opacity: 0.3; }
+.box-wires .pass.on { opacity: 0.75; }
 .box-wires .dim { opacity: 0.12; }
+.box-wires .pass.dim { opacity: 0.08; }
 .cable { position: absolute; padding: 3px 2px; border: 1px solid #b8c0cc; border-radius: 6px; background: #f8f9fb; font: inherit; color: var(--text); display: flex; flex-direction: column; align-items: center; justify-content: space-between; text-align: center; }
 button.cable { cursor: pointer; }
 .cable span { font-size: 10px; line-height: 1.1; overflow: hidden; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }

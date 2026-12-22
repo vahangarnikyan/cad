@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BoxBuild, El, Floor, PanelSetup, Project } from '../types';
 import { RANGES } from './enclosures';
-import { addIsolator, addRcd, circuitWith, circuitsOf, connectTo, deviceName, editBuild, layoutPanel, moveBehind, moveDevice, panelDevices, panelOf, rcdGroups, removeGroup, smallestFit, supplyCut, type Circuit } from './panel';
+import { addBlocks, addIsolator, addRcd, busesOf, circuitWith, circuitsOf, connectTo, deviceName, editBuild, feedOf, MAIN_RATINGS, ratingsFor, layoutPanel, moveBehind, moveDevice, panelDevices, panelOf, rcdGroups, removeGroup, smallestFit, supplyCut, type Circuit } from './panel';
 import { rebuildSwitchWires, resolveWiring, setSource } from './wiring';
 
 const settings = resolveWiring();
@@ -46,6 +46,189 @@ describe('circuits', () => {
     // The light itself on a thick cable: its switch run is still thin.
     p.floors[0].design.wires.find((w) => w.from === 'l')!.cut = 2.5;
     expect(cut('L')).toBe(1.5);
+  });
+  it('to another main box go by its supply cable, as the box protects what is behind it', () => {
+    const p = house();
+    const [g, u] = p.floors;
+    u.design.elements.push(el('m2', 'main_box'), el('L2', 'local_box', { boxType: 'lighting' }), el('l2', 'light'));
+    for (const [child, source] of [['m2', 'r'], ['S2', 'm2'], ['L2', 'm2'], ['l2', 'L2']]) expect(setSource(u.design, child, source)).toBeNull();
+    const rating = () => panelDevices(circuits(p), panelOf(g.design.elements.find((e) => e.id === 'm')!), 16).find((d) => d.id === 'm2')!.rating;
+    expect(circuits(p).find((c) => c.id === 'm2')).toMatchObject({ cut: 10, cable: 10 });
+    expect(rating()).toBe(50);
+    u.design.wires.find((w) => w.from === 'm2')!.cut = 6;
+    expect(rating()).toBe(32);
+  });
+});
+
+describe('the rating of an RCD', () => {
+  const rcds = (c: Circuit[], more: Partial<PanelSetup> = {}, supply = 16) => panelDevices(c, setup(more), supply).filter((d) => d.kind === 'rcd');
+  const ratings = (...args: Parameters<typeof rcds>) => rcds(...args).map((d) => d.rating);
+  it('follows the breakers behind it', () => {
+    expect([1, 2, 3, 4, 5].map((n) => ratings(many(n))[0])).toEqual([25, 40, 63, 63, 63]);
+    // 16 + 10 A is more than 25 A; 10 + 10 A is not.
+    const chosen = (a: number, b: number) => ratings(many(2), { circuits: { socket0: { rating: a }, socket1: { rating: b } } })[0];
+    expect([chosen(16, 10), chosen(10, 10), chosen(16, 25)]).toEqual([40, 25, 63]);
+  });
+  it('needs no more than the breaker before it lets through', () => {
+    expect(ratings(many(5), { mainRating: 40 })).toEqual([40]);
+    expect(ratings(many(5), { mainRating: 25 })).toEqual([25]);
+    expect(panelDevices(many(5), setup({ noMain: true }), 16, 40).map((d) => d.rating).slice(0, 2)).toEqual([40, 40]);
+  });
+  it('changes when a breaker moves to another RCD', () => {
+    const c = many(3);
+    const build = editBuild(c, setup(), (b) => connectTo(b, 'socket0', addRcd(b)));
+    expect(ratings(c, { build })).toEqual([40, 25]);
+  });
+  it('can be chosen, and says when it is too small', () => {
+    const c = many(3);
+    const pick = (rating?: number) => rcds(c, { build: editBuild(c, setup(), (b) => (b.rcds[0].rating = rating)) })[0];
+    expect(pick(80)).toMatchObject({ rating: 80, load: 48, tooLow: false });
+    expect(pick(40)).toMatchObject({ rating: 40, load: 48, tooLow: true });
+    expect(pick()).toMatchObject({ rating: 63, tooLow: false });
+  });
+});
+
+describe('distribution blocks', () => {
+  const sub: Circuit = { ...many(1)[0], id: 'm2', name: 'Main box 1', type: 'entry', cut: 10, cable: 10 };
+  const c = [...many(2), sub];
+  const feeders = (s: PanelSetup, list = c) => Object.fromEntries(panelDevices(list, s, 16).map((d) => [d.id, d.feeder]));
+  const add = (before: (b: BoxBuild) => void = () => {}, list = c) => setup({ build: editBuild(list, setup(), (b) => (before(b), addBlocks(b, list))) });
+  const edit = (s: PanelSetup, change: (b: BoxBuild) => void, list = c) => ({ ...s, build: editBuild(list, s, change) });
+  it('takes over what was on the main breaker, and breakers for other main boxes', () => {
+    expect(feeders(setup())).toMatchObject({ 'isolator:1': undefined, m2: 'isolator:1' });
+    expect(feeders(add())).toEqual({ main: undefined, 'cross:1': undefined, 'cross:1:n': undefined, 'isolator:1': 'cross:1', m2: 'cross:1', 'sockets@f0': 'isolator:1', socket0: 'sockets@f0', socket1: 'sockets@f0' });
+    expect(feeders(add((b) => (connectTo(b, 'sockets@f0', null), connectTo(b, 'socket0', null))))).toMatchObject({ 'sockets@f0': 'cross:1', socket0: 'cross:1', socket1: 'sockets@f0' });
+    // Behind an RCD by choice: that stays.
+    expect(feeders(add((b) => connectTo(b, 'm2', 'sockets@f0')))).toMatchObject({ m2: 'sockets@f0' });
+    expect(panelDevices(c, add(), 16).map((d) => d.kind)).toEqual(['main', 'block', 'block', 'breaker', 'isolator', 'rcd', 'breaker', 'breaker']);
+  });
+  it('gives back what is on it when it is deleted', () => {
+    const s = edit(add((b) => connectTo(b, 'socket0', null)), (b) => removeGroup(b, 'cross:1'));
+    expect(s.build!.cross).toBeUndefined();
+    expect(feeders(s)).toMatchObject({ 'isolator:1': undefined, m2: undefined, socket0: undefined });
+  });
+  it('is where later isolators and cables to main boxes go, and what an isolator leaves behind', () => {
+    expect(feeders(edit(add(), addIsolator))).toMatchObject({ 'isolator:2': 'cross:1' });
+    expect(feeders(add(undefined, many(2)))).toMatchObject({ m2: 'cross:1' });
+    expect(feeders(edit(add(), (b) => removeGroup(b, 'isolator:1')))).toMatchObject({ 'sockets@f0': 'cross:1' });
+    expect(feeders(edit(add(), (b) => connectTo(b, 'isolator:1', null)))).toMatchObject({ 'isolator:1': undefined, m2: 'cross:1' });
+  });
+  it('is as large as it needs to be', () => {
+    const size = (n: number, supply = 16, more: Partial<PanelSetup> = {}) => {
+      const list = many(n);
+      const [d, other] = panelDevices(list, { ...add((b) => (removeGroup(b, 'sockets@f0'), removeGroup(b, 'isolator:1')), list), ...more }, supply).filter((x) => x.kind === 'block');
+      expect([d.pole, other.pole, other.outputs, other.width, other.pair]).toEqual(['phase', 'neutral', d.outputs, d.width, d.id]);
+      return [d.outputs, d.width, d.rating, d.needed];
+    };
+    expect([2, 3, 6, 7, 8].map((n) => size(n))).toEqual([[2, 2, 80, 2], [6, 2, 125, 3], [6, 2, 125, 6], [7, 3, 250, 7], [7, 3, 250, 8]]);
+    // Thinner wires fit more outputs.
+    expect([size(11, 10), size(6, 6)]).toEqual([[11, 3, 250, 11], [6, 2, 80, 6]]);
+    expect(size(2, 16, { mainRating: 100 })).toEqual([6, 2, 125, 2]);
+  });
+  it('can be chosen larger, and say when they are too small', () => {
+    const block = (rating: number, more: Partial<PanelSetup> = {}) => panelDevices(c, { ...edit(add(), (b) => (b.cross!.rating = rating)), ...more }, 16).find((d) => d.kind === 'block')!;
+    expect(block(250)).toMatchObject({ rating: 250, width: 3, tooLow: false });
+    expect(block(80, { mainRating: 100 })).toMatchObject({ rating: 80, load: 100, tooLow: true });
+  });
+  it('are where the cross module was, in a box that was saved with one', () => {
+    const at = (n: number) => ({ row: 0, at: n });
+    const s = { ...add(), cols: 18, places: { main: at(0), 'cross:cross:1': at(2), 'isolator:isolator:1': at(6) } };
+    const l = layoutPanel(panelDevices(c, s, 16), [s.rows, s.cols], s.places);
+    expect(l.rows[0].slice(0, 4).map((x) => [deviceName(x.device), x.at])).toEqual([['Main breaker', 0], ['Distribution block L', 2], ['Distribution block N', 4], ['Isolator 1', 6]]);
+  });
+  it('does not change the size of an RCD', () => {
+    const sizes = (s: PanelSetup) => panelDevices(c, s, 16).filter((d) => d.kind === 'rcd').map((d) => d.rating);
+    expect(sizes(add())).toEqual(sizes(setup()));
+  });
+});
+
+describe('busbars', () => {
+  const c = [...many(3), ...many(2, 'light')];
+  const layoutOf = (s: PanelSetup, list = c) => layoutPanel(panelDevices(list, s, 16), [s.rows, s.cols], s.places);
+  const buses = (s: PanelSetup, list = c) => busesOf(layoutOf(s, list), s).map((b) => [b.row, b.at, b.width, b.poles, b.rating, b.devices.map((d) => d.id).join(' ')]);
+  const on = (more: Partial<PanelSetup> = {}) => setup({ bus: true, cols: 18, ...more });
+  const rcds = 'sockets@f0 lighting@f0';
+  it('join RCDs, and the breakers of each', () => {
+    expect(buses(setup())).toEqual([]);
+    expect(buses(on())).toEqual([[0, 4, 4, 2, 63, rcds], [0, 8, 3, 1, 63, 'socket0 socket1 socket2'], [0, 11, 2, 1, 63, 'light0 light1']]);
+  });
+  it('need the RCDs next to each other, which the automatic order sees to', () => {
+    expect(order(c, on())).toEqual(['main', 'sockets@f0', 'lighting@f0', 'socket0', 'socket1', 'socket2', 'light0', 'light1']);
+    expect(order(c, setup())).toEqual(['main', 'sockets@f0', 'socket0', 'socket1', 'socket2', 'lighting@f0', 'light0', 'light1']);
+  });
+  it('end at a gap, at the end of a row and at another feed', () => {
+    const at = (row: number, n: number) => ({ row, at: n });
+    const places = { main: at(0, 0), 'isolator:isolator:1': at(0, 2), 'rcd:sockets@f0': at(0, 4), 'rcd:lighting@f0': at(0, 7), 'breaker:socket0': at(0, 16), 'breaker:socket1': at(0, 17), 'breaker:socket2': at(1, 0), 'breaker:light0': at(1, 1), 'breaker:light1': at(1, 3) };
+    expect(buses(on({ places }))).toEqual([[0, 16, 2, 1, 63, 'socket0 socket1']]);
+    const s = on();
+    s.build = editBuild(c, s, (b) => connectTo(b, 'lighting@f0', addIsolator(b)));
+    expect(buses(s).filter((b) => b[3] === 2)).toEqual([]);
+  });
+  it('are not for what has outputs on distribution blocks', () => {
+    const s = on();
+    s.build = editBuild(c, s, (b) => (removeGroup(b, 'isolator:1'), addBlocks(b, c)));
+    expect(buses(s).map((b) => b[3])).toEqual([1, 1]);
+  });
+  it('carry what the devices let through, but no more than comes in', () => {
+    const list = [...many(9), ...many(9, 'light')];
+    const s = (mainRating: number) => on({ cols: 40, mainRating });
+    const rating = (n: number) => buses(s(n), list).find((b) => b[3] === 2)![4];
+    expect([rating(63), rating(80), rating(100)]).toEqual([63, 80, 100]);
+  });
+});
+
+describe('ratings to choose from', () => {
+  it('end at what the cable can carry', () => {
+    expect(ratingsFor(MAIN_RATINGS, 10)).toEqual([10, 16, 20, 25, 32, 40, 50]);
+    expect(ratingsFor(MAIN_RATINGS, 16).pop()).toBe(63);
+  });
+  it('keep one that was chosen for a thicker cable', () => {
+    expect(ratingsFor(MAIN_RATINGS, 10, 63).pop()).toBe(63);
+  });
+});
+
+describe('a box fed from another main box', () => {
+  const nested = () => {
+    const p = house();
+    const u = p.floors[1];
+    u.design.elements.push(el('m2', 'main_box'));
+    for (const [child, source] of [['m2', 'r'], ['S2', 'm2']]) expect(setSource(u.design, child, source)).toBeNull();
+    const at = (floor: number, id: string) => p.floors[floor].design.elements.find((e) => e.id === id)!;
+    const feed = () => feedOf(p, u, at(1, 'm2'), settings);
+    const kinds = (more: Partial<PanelSetup> = {}) => panelDevices(circuitsOf(p, u, 'm2', settings), { ...panelOf(at(1, 'm2')), ...more }, 10, feed()?.rating).map((d) => [d.kind, d.rating]);
+    return { p, u, at, feed, kinds };
+  };
+  it('knows the breaker that feeds it', () => {
+    const { p, u, at, feed } = nested();
+    expect(feed()).toMatchObject({ box: { id: 'm' }, floor: { id: 'Ground' }, rating: 50 });
+    expect(feedOf(p, p.floors[0], at(0, 'm'), settings)).toBeNull();
+    at(0, 'm').panel = setup({ circuits: { m2: { rating: 40 } } });
+    expect(feed()!.rating).toBe(40);
+    u.design.wires = u.design.wires.filter((w) => w.from !== 'm2');
+    expect(feed()).toBeNull();
+  });
+  it('can do without a main breaker, and sizes the rest by the one that feeds it', () => {
+    const { at, kinds } = nested();
+    expect(kinds()).toEqual([['main', 50], ['isolator', 63], ['rcd', 25], ['breaker', 16]]);
+    // What was chosen for the main breaker no longer counts.
+    expect(kinds({ noMain: true, mainRating: 25 })).toEqual([['isolator', 63], ['rcd', 25], ['breaker', 16]]);
+    at(0, 'm').panel = setup({ circuits: { m2: { rating: 40 } } });
+    expect(kinds({ noMain: true })).toEqual([['isolator', 40], ['rcd', 25], ['breaker', 16]]);
+  });
+  it('has no RCD before it unless one is chosen', () => {
+    const { p } = nested();
+    const group = (more: Partial<PanelSetup> = {}) => panelDevices(circuits(p), setup(more), 16).find((d) => d.id === 'm2')!;
+    for (const rcdBy of ['floor', 'boxes'] as const) expect(group({ rcdBy })).toMatchObject({ feeder: 'isolator:1', group: undefined });
+    expect(circuits(p).filter((c) => c.id !== 'm2').every((c) => panelDevices(circuits(p), setup(), 16).find((d) => d.id === c.id)!.group)).toBe(true);
+    // In a box of the user's own, where it came later.
+    const others = circuits(p).filter((c) => c.id !== 'm2');
+    const build = editBuild(others, setup(), () => {});
+    expect(group({ build })).toMatchObject({ feeder: 'isolator:1', group: undefined, fresh: false });
+    const own = editBuild(circuits(p), setup(), (b) => connectTo(b, 'm2', addRcd(b)));
+    expect(group({ build: own }).group).toBe('extra:1');
+  });
+  it('is the only one that can', () => {
+    expect(panelDevices(many(1), setup({ noMain: true }), 10)).toEqual(panelDevices(many(1), setup(), 10));
   });
 });
 
@@ -105,6 +288,17 @@ describe('names of circuits', () => {
     expect([c.name, c.short, c.fed]).toEqual(['Kitchen + 2 more lights', 'Kitchen + 2 more', 'Lighting box 1']);
     expect(c.areas).toEqual([{ name: 'Kitchen', count: 2 }, { name: 'Hall', count: 1 }, { name: 'Bath', count: 1 }]);
   });
+  it('are those of the box itself for another main box', () => {
+    const p = home(['Kitchen'], []);
+    const u = withRooms(floor('Upstairs', 1, [el('r', 'riser'), el('m2', 'main_box'), el('s', 'socket', inRoom(0))]), ['Office']);
+    p.floors[0].design.elements.push(el('r', 'riser'));
+    p.floors.push(u);
+    for (const [child, source] of [['m2', 'r'], ['s', 'm2']]) expect(setSource(u.design, child, source)).toBeNull();
+    const [c] = circuits(p);
+    expect([c.name, c.short]).toEqual(['Main box 1 (Upstairs)', 'Main box 1 (Upstairs)']);
+    u.design.elements.find((e) => e.id === 'm2')!.label = 'Offices';
+    expect(names(p)).toEqual(['Offices (Upstairs)']);
+  });
   it('join the labels of one area', () => {
     const p = home(['Kitchen'], [{ box: 'sockets', feeds: [['socket', 0], ['socket', 0]] }]);
     p.floors[0].design.rooms.push({ id: 'l', name: 'Living Room', x: 100, y: 200 });
@@ -159,7 +353,7 @@ describe('devices', () => {
   it('are rated by the cables, unless chosen by hand', () => {
     const p = house();
     const rating = (s: PanelSetup) => Object.fromEntries(panelDevices(circuits(p), s, supplyCut(p.floors[0], 'm', settings)).map((d) => [d.id, [d.rating, !!d.tooHigh]]));
-    expect(rating(setup())).toEqual({ main: [50, false], 'isolator:1': [63, false], 'sockets@Ground': [63, false], 'lighting@Ground': [63, false], 'sockets@Upstairs': [63, false], S: [16, false], S2: [16, false], cooker: [16, false], L: [10, false] });
+    expect(rating(setup())).toEqual({ main: [50, false], 'isolator:1': [63, false], 'sockets@Ground': [40, false], 'lighting@Ground': [25, false], 'sockets@Upstairs': [25, false], S: [16, false], S2: [16, false], cooker: [16, false], L: [10, false] });
     expect(rating(setup({ mainRating: 63, circuits: { L: { rating: 16 }, S: { rating: 25 } } }))).toMatchObject({ main: [63, true], L: [16, false], S: [25, true] });
   });
   it('are grouped behind RCDs, with sockets apart from lights', () => {

@@ -24,6 +24,14 @@ const leaves = computed(() => {
   if (w.value * props.scale > 1.4) return [leaf(-1, clear / 2), leaf(1, clear / 2)];
   return [leaf(o.flipHinge ? 1 : -1, clear)];
 });
+
+/** Roller doors: the box with the rolled-up curtain, on the side of the motor, and the end that the motor is at. */
+const roll = computed(() => {
+  const o = props.at.opening;
+  if (o.type !== 'roller') return null;
+  const depth = Math.min(0.3 / props.scale, w.value / 4);
+  return { y: o.flipSide ? -t.value / 2 - depth : t.value / 2, depth, motor: o.manual ? null : o.flipHinge ? w.value / 2 - depth : -w.value / 2 };
+});
 </script>
 
 <template>
@@ -38,6 +46,11 @@ const leaves = computed(() => {
     <template v-if="frame">
       <rect class="frame" :x="-w / 2" :y="-t / 2" :width="frame" :height="t" />
       <rect class="frame" :x="w / 2 - frame" :y="-t / 2" :width="frame" :height="t" />
+    </template>
+    <template v-if="roll">
+      <line class="curtain" :x1="-w / 2" y1="0" :x2="w / 2" y2="0" />
+      <rect class="roll" :x="-w / 2" :y="roll.y" :width="w" :height="roll.depth" />
+      <rect v-if="roll.motor !== null" class="motor" :x="roll.motor" :y="roll.y" :width="roll.depth" :height="roll.depth" />
     </template>
     <path v-for="(d, i) in leaves" :key="i" class="leaf" :d="d" />
   </g>

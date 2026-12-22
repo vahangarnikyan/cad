@@ -8,9 +8,10 @@ import { wallSegments } from './model';
 export const OPENING_DEFAULTS = {
   door: { width: 0.9, height: 2.1, sill: 0, frame: 0.05 },
   window: { width: 1.2, height: 1.4, sill: 0.9 },
+  roller: { width: 2.5, height: 2.2, sill: 0 },
 };
 export const openingHeight = (o: Opening) => o.height ?? OPENING_DEFAULTS[o.type].height;
-export const openingSill = (o: Opening) => (o.type === 'door' ? 0 : o.sill ?? OPENING_DEFAULTS.window.sill);
+export const openingSill = (o: Opening) => (o.type !== 'window' ? 0 : o.sill ?? OPENING_DEFAULTS.window.sill);
 /**
  * Width of the frame at each side of a door, in plan units; at most a quarter of the opening, so that a leaf is left.
  * scale: meters per plan unit. width: the opening as drawn, if that differs.
@@ -96,7 +97,7 @@ export function carryOpenings(openings: Opening[], before: Wall[], after: Wall[]
     const pos = o.width >= len ? len / 2 : clamp(at.pos, o.width / 2, len - o.width / 2);
     const next: Opening = { ...o, wall: at.seg.wall.id, seg: at.seg.index, pos };
     // Seen along a reversed wall, both sides have swapped: flip the door so that it looks the same.
-    if (at.flipped && o.type === 'door') Object.assign(next, { flipSide: !o.flipSide, flipHinge: !o.flipHinge });
+    if (at.flipped && o.type !== 'window') Object.assign(next, { flipSide: !o.flipSide, flipHinge: !o.flipHinge });
     return [next];
   });
 }

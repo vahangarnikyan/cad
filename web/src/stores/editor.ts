@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia';
 import { computed, reactive, ref, watch } from 'vue';
 import { api } from '../api';
-import { areaShapes, findAreas, nameAreas, type Area } from '../lib/areas';
+import { areaOfElement, areaShapes, findAreas, nameAreas, type Area } from '../lib/areas';
 import { copyOutline, floorBelow } from '../lib/floors';
 import { groundFloor, linedUp, mapRisers, putRisers, risersOf, sourceThrough, viaRiser, wiredDesign } from '../lib/risers';
 import { uid } from '../lib/geometry';
@@ -9,8 +9,9 @@ import { panelOf } from '../lib/panel';
 import { toImageFile } from '../lib/pdf';
 import { groupOf } from '../lib/switches';
 import * as wallEdit from '../lib/walls/edit';
-import { isClosed, isLegacyWalls, normalizeWalls, type Vertex } from '../lib/walls/model';
+import { isClosed, isLegacyWalls, normalizeWalls, wallSegments, type Vertex } from '../lib/walls/model';
 import { carryElements, reseatElements } from '../lib/walls/mounts';
+import { motorInside, syncMotors } from '../lib/walls/motors';
 import { attachOpenings, carryOpenings, findRoom, isLoose, placeOpenings } from '../lib/walls/openings';
 import { carryDimensions } from '../lib/dimensions';
 import { UNITS, type Unit } from '../lib/units';
@@ -59,6 +60,7 @@ const defaultView = {
   sockets: true,
   lights: true,
   fans: true,
+  motors: true,
   switches: true,
   boxes: true,
   labels: false,
@@ -120,7 +122,7 @@ export const useEditor = defineStore('editor', () => {
   const connectFromId = ref<string | null>(null);
   /** The breaker selected in the main box in front: the id of the element its circuit feeds, or 'main'. */
   const circuitId = ref<string | null>(null);
-  /** The isolator or RCD selected there. */
+  /** The isolator, RCD or pair of distribution blocks selected there. */
   const groupId = ref<string | null>(null);
   /** Selects something in the main box, or nothing. What is selected on the plan makes way, so that Delete has one meaning. */
   function pickInBox(circuit: string | null, group: string | null = null) {
@@ -318,6 +320,15 @@ export const useEditor = defineStore('editor', () => {
   const undo = () => activeFloorId.value && !gestureFloor && restore(stacks().undo, stacks().redo);
   const redo = () => activeFloorId.value && !gestureFloor && restore(stacks().redo, stacks().undo);
 
+  /** Brings the motors of a floor in line with its roller doors, and connects new ones. Returns whether there were any. */
+  function updateMotors(f: Floor) {
+    const added = syncMotors(f.design);
+    for (const motor of added) {
+      const src = pickSource(f.design, wiring.value, motor, { viaRiser: viaRiser(project.value!, f) });
+      if (src) setSource(f.design, motor.id, src.id);
+    }
+    return added.length > 0;
+  }
   /** One undoable change to the active floor's design. */
   function mutate(fn: (d: FloorDesign) => void) {
     if (!design.value) return;
@@ -325,6 +336,7 @@ export const useEditor = defineStore('editor', () => {
     const risers = riserKey();
     fn(design.value);
     shareRisers(risers);
+    updateMotors(floor.value!);
     touch();
   }
   /**
@@ -343,6 +355,7 @@ export const useEditor = defineStore('editor', () => {
     touch(gestureFloor);
     if (gestureFloor === activeFloorId.value) {
       shareRisers(gestureRisers);
+      updateMotors(floor.value!);
       // Moving a switch can change which one of its group comes next.
       rebuildSwitchWires(design.value!, wiring.value);
     }
@@ -602,14 +615,19 @@ export const useEditor = defineStore('editor', () => {
       if (!w) return flash('This cable comes from another floor: disconnect it there.', 'error');
       if (w?.kind === 'switch') return flash('Switch runs follow the switch: unlink the lights or fans on the switch instead.', 'error');
     }
+    const motor = selectedElement.value?.kind === 'roller_motor';
     mutate((d) => {
-      if (sel.type === 'element') removeElement(d, wiring.value, sel.id);
+      const door = sel.type === 'element' && d.openings.find((o) => o.id === byId(d, sel.id)?.opening);
+      // Without its motor, a roller door is one that is moved by hand.
+      if (door) door.manual = true;
+      else if (sel.type === 'element') removeElement(d, wiring.value, sel.id);
       else if (sel.type === 'opening') d.openings = d.openings.filter((o) => o.id !== sel.id);
       else if (sel.type === 'room') d.rooms = d.rooms.filter((r) => r.id !== sel.id);
       else if (sel.type === 'separator') d.separators = d.separators?.filter((s) => s.id !== sel.id);
       else if (sel.type === 'dimension') d.dimensions = d.dimensions?.filter((x) => x.id !== sel.id);
       else if (sel.type === 'wire') d.wires = d.wires.filter((w) => w.id !== sel.id);
     });
+    if (motor) flash('The roller door is now moved by hand. Set it to automatic again in 1 · Plan.');
     selection.value = null;
     linkingSwitchId.value = null;
   }
@@ -690,6 +708,17 @@ export const useEditor = defineStore('editor', () => {
   }
 
   // ---- doors and windows
+  /** A roller door with its motor indoors, where that is clear; anything else as it is. */
+  function facingIn<T extends Omit<Opening, 'id'>>(opening: T): T {
+    const walls = design.value!.walls;
+    return opening.type === 'roller' ? motorInside(opening, walls, (el) => !!areaOfElement(areas.value, el, wallSegments(walls))) : opening;
+  }
+  function setOpeningType(id: string, type: Opening['type']) {
+    const o = design.value?.openings.find((x) => x.id === id);
+    if (!o || o.type === type) return;
+    const { flipSide } = facingIn({ ...o, type });
+    updateOpening(id, { type, flipSide, height: null, sill: null });
+  }
   function addOpening(opening: Omit<Opening, 'id'>) {
     mutate((d) => d.openings.push({ id: uid(), ...opening }));
   }
@@ -721,7 +750,8 @@ export const useEditor = defineStore('editor', () => {
   /** Wipes the active floor's drawing ('all') or only its wiring; the plan image, scale and risers, which all floors share, are kept. */
   function clearFloor(scope: 'all' | 'wiring') {
     mutate((d) => {
-      d.elements = risersOf(d);
+      // Motors belong to their doors, and stay without a cable.
+      d.elements = d.elements.filter((e) => e.kind === 'riser' || (scope === 'wiring' && e.kind === 'roller_motor'));
       d.wires = [];
       if (scope === 'all') {
         d.walls = [];
@@ -778,6 +808,7 @@ export const useEditor = defineStore('editor', () => {
     // Through the project, so that later changes to the floor are noticed.
     const floorNow = p.floors[added.idx];
     if (putRisers(floorNow.design, mapRisers(groundFloor(p), floorNow))) touch(added.id);
+    if (updateMotors(floorNow)) touch(added.id);
     setFloor(added.id);
     setMode('plan');
   }
@@ -840,7 +871,7 @@ export const useEditor = defineStore('editor', () => {
     project, activeFloorId, showPlot, mode, tool, toolOpts, selection, linkingSwitchId, connectFromId, twinOfId, openPanels, frontPanel, frontBox, circuitId, groupId, notice, saveState, canUndo, canRedo, view, prefs,
     floor, design, areas, areasOf, selectedArea, below, wired, wiring, routes, floorSummaries, throughRiser, selectedElement,
     showPanel, openPanel, closePanel, pickInBox, flash, load, flush, setFloor, setTool, setMode, undo, redo, mutate, beginGesture, endGesture,
-    placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addSeparatorPiece, finishSeparatorDrag, addDimension, addOpening, updateOpening, setOpeningWidth, addRoom, clearFloor, updateWiring,
+    placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addSeparatorPiece, finishSeparatorDrag, addDimension, facingIn, setOpeningType, addOpening, updateOpening, setOpeningWidth, addRoom, clearFloor, updateWiring,
     setAnchor, addFloor, deleteFloor, patchFloor, uploadPlan, uploadPlot, applyDetection, supplyWire,
   };
 });

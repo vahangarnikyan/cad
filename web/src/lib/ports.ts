@@ -22,6 +22,7 @@ const EDGES: Record<Exclude<ElKind, 'light' | 'riser'>, { back: number; front: n
   power_entry: { back: 0, front: 1, side: [0.5, 0.5] },
   switch: { back: 0.005, front: 0.115, side: [0.06, 0.055] },
   fan: { back: 0, front: 0.24, side: [0.12, 0.12] },
+  roller_motor: { back: 0, front: 0.32, side: [0.16, 0.16] },
   // Half a circle on the wall: along the wall, its edge is the flat one.
   socket: { back: 0, front: 0.125, side: [0, 0] },
 };
