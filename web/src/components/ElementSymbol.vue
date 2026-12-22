@@ -1,21 +1,19 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import type { SwitchRole } from '../lib/switches';
+import { rectAround, shapeOf } from '../lib/symbols';
 import type { El } from '../types';
 
-defineProps<{ el: El; size: number; color: string; role?: SwitchRole }>();
+/** ring: the highlight around the symbol, if any. gap: how far from the symbol it runs, in plan units. */
+const props = withDefaults(defineProps<{ el: El; size: number; color: string; role?: SwitchRole; ring?: 'sel' | 'link' | 'warn' | null; gap?: number }>(), { gap: 0 });
+const shape = computed(() => shapeOf(props.el.kind, props.role));
 </script>
 
 <template>
   <g :transform="`translate(${el.x} ${el.y}) rotate(${el.kind === 'light' || el.kind === 'riser' ? 0 : el.rot}) scale(${size})`" class="symbol" :stroke="color">
+    <rect v-if="ring" class="ring" :class="ring" v-bind="rectAround(shape, gap / size)" />
     <!-- What can be clicked. The stroke adds 3 screen pixels around the symbol. -->
-    <rect v-if="el.kind === 'socket'" x="0" y="-0.155" width="0.2" height="0.31" fill="transparent" stroke="transparent" stroke-width="6" />
-    <circle v-else-if="el.kind === 'light'" r="0.12" fill="transparent" stroke="transparent" stroke-width="6" />
-    <circle v-else-if="el.kind === 'fan'" cx="0.12" r="0.12" fill="transparent" stroke="transparent" stroke-width="6" />
-    <rect v-else-if="el.kind === 'switch'" x="0" y="-0.1875" width="0.28" :height="role && role !== 'single' ? 0.375 : 0.2425" fill="transparent" stroke="transparent" stroke-width="6" />
-    <rect v-else-if="el.kind === 'local_box'" x="0" y="-0.36" width="0.72" height="0.72" fill="transparent" stroke="transparent" stroke-width="6" />
-    <rect v-else-if="el.kind === 'main_box'" x="0" y="-0.8" width="0.6" height="1.6" fill="transparent" stroke="transparent" stroke-width="6" />
-    <rect v-else-if="el.kind === 'riser'" x="-0.3" y="-0.3" width="0.6" height="0.6" fill="transparent" stroke="transparent" stroke-width="6" />
-    <circle v-else cx="0.5" r="0.5" fill="transparent" stroke="transparent" stroke-width="6" />
+    <rect v-bind="rectAround(shape)" fill="transparent" stroke="transparent" stroke-width="6" />
     <template v-if="el.kind === 'socket'">
       <path d="M0,-0.125 A0.125,0.125 0 0 1 0,0.125 Z" :fill="color" fill-opacity="0.22" />
       <line x1="0" y1="-0.155" x2="0" y2="0.155" />

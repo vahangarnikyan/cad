@@ -128,9 +128,8 @@ const design = computed(() => ed.design!);
 const floor = computed(() => ed.floor!);
 const scale = computed(() => effectiveScale(floor.value));
 const sym = computed(() => (0.42 / scale.value) * ed.view.symbolScale);
-/** Radius of the ring around an element; sockets, lights, fans and switches are drawn much smaller than the others. */
-const SMALL: ElKind[] = ['socket', 'light', 'fan', 'switch'];
-const ringOf = (el: El, k: number) => sym.value * k * (SMALL.includes(el.kind) ? 0.35 : 1);
+/** The highlight an element gets: selected, belonging to what is selected, or without supply. */
+const ringOf = (el: El) => (isSel('element', el.id) || ed.connectFromId === el.id ? 'sel' : linked.value.has(el.id) ? 'link' : orphans.value.has(el.id) ? 'warn' : null);
 const wallThickness = computed(() => {
   const t = design.value.walls.flatMap((w) => w.thickness).sort((a, b) => a - b);
   return t.length ? t[Math.floor(t.length / 2)] : 0.2 / scale.value;
@@ -775,10 +774,7 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
           :data-kind="el.kind"
           @pointerdown="onItemDown($event, 'element', el.id)"
         >
-          <circle v-if="isSel('element', el.id) || ed.connectFromId === el.id" class="ring sel" :cx="el.x" :cy="el.y" :r="ringOf(el, 1.3)" />
-          <circle v-else-if="linked.has(el.id)" class="ring link" :cx="el.x" :cy="el.y" :r="ringOf(el, 1.1)" />
-          <circle v-else-if="orphans.has(el.id)" class="ring warn" :cx="el.x" :cy="el.y" :r="ringOf(el, 1.1)" />
-          <ElementSymbol :el="el" :size="sym" :color="elColor(el)" :role="roles.get(el.id)" />
+          <ElementSymbol :el="el" :size="sym" :color="elColor(el)" :role="roles.get(el.id)" :ring="ringOf(el)" :gap="5 * upp" />
           <text v-if="ed.view.labels" class="el-label" :x="el.x" :y="el.y + sym * 1.5 + 10 * upp" :font-size="10.5 * upp" text-anchor="middle">{{ elLabel(el) }}</text>
         </g>
       </g>
