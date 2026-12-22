@@ -46,6 +46,11 @@ export interface Opening {
   flipSide?: boolean;
   flipHinge?: boolean;
 }
+/** A line that divides an open space into areas. It is no part of the building: only areas know about it. */
+export interface Separator {
+  id: string;
+  points: Pt[];
+}
 export interface Room {
   id: string;
   name: string;
@@ -148,6 +153,8 @@ export interface FloorDesign {
   walls: Wall[];
   openings: Opening[];
   rooms: Room[];
+  /** Floors saved before there were any have none. */
+  separators?: Separator[];
   elements: El[];
   wires: Wire[];
   /** A point that every floor has in the same place, such as a corner of the house; lines the floors up. */

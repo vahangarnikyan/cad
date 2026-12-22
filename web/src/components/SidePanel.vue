@@ -4,6 +4,7 @@ type Tab = 'item' | 'floor' | 'summary' | 'setup' | 'cables' | 'view';
 const lastTab = reactive<{ plan: Tab; wiring: Tab }>({ plan: 'floor', wiring: 'summary' });
 </script>
 <script setup lang="ts">
+import { areaOfElement, areaReport, separatorSides, sizeText, type Area } from '../lib/areas';
 import { DEFAULT_SLAB, floorElevation } from '../lib/floors';
 import { groundFloor, linedUp, risersOf, sourceThrough, supplyFloor } from '../lib/risers';
 import { ROLE_LABEL, cableCores, groupOf, switchRole } from '../lib/switches';
@@ -32,6 +33,7 @@ import {
 } from '../lib/wiring';
 import { dist } from '../lib/geometry';
 import { OPENING_DEFAULTS, doorFrame, openingHeight, openingSill, placeOpenings } from '../lib/walls/openings';
+import { wallSegments } from '../lib/walls/model';
 import { useEditor } from '../stores/editor';
 import type { BoxType, CableType, El, ElKind, Floor, Opening, Wall, WireKind, WiringSettings } from '../types';
 
@@ -116,7 +118,7 @@ function setSlab(v: number) {
 const clearArmed = ref(false);
 let clearTimer = 0;
 const hasWiring = computed(() => design.value.elements.some((e) => e.kind !== 'riser') || design.value.wires.length > 0);
-const hasDrawing = computed(() => hasWiring.value || design.value.walls.length + design.value.openings.length + design.value.rooms.length > 0);
+const hasDrawing = computed(() => hasWiring.value || design.value.walls.length + design.value.openings.length + design.value.rooms.length + (design.value.separators?.length ?? 0) > 0);
 function clearClick(scope: 'all' | 'wiring') {
   clearTimeout(clearTimer);
   if (!clearArmed.value) {
@@ -154,6 +156,23 @@ function setWallThickness(cm: number, whole: boolean) {
   if (selWall.value && cm > 0) ed.setWallThickness(selWall.value.id, whole ? 'all' : selSeg.value, cm / 100 / scale.value);
 }
 const selRoom = computed(() => (ed.selection?.type === 'room' ? design.value.rooms.find((x) => x.id === ed.selection!.id) : undefined));
+const selArea = computed(() => ed.selectedArea);
+const report = computed(() => areaReport(floor.value, ed.areas));
+const areaTotal = computed(() => ed.areas.reduce((s, a) => s + a.size, 0));
+/** What is in the selected area, by kind. */
+const areaContents = computed(() => {
+  const els = report.value.areas.find((x) => x.area.key === selArea.value?.key)?.elements ?? [];
+  return COUNT_ROWS.map(([key, label]) => ({ label, n: els.filter((e) => key === (e.kind === 'local_box' ? `local_box:${e.boxType ?? 'sockets'}` : e.kind)).length })).filter((r) => r.n);
+});
+const selSeparator = computed(() => (ed.selection?.type === 'separator' ? design.value.separators?.find((s) => s.id === ed.selection!.id) : undefined));
+const separated = computed(() => (selSeparator.value ? separatorSides(ed.areas, selSeparator.value) : null));
+const separatorLength = computed(() => (selSeparator.value?.points ?? []).reduce((sum, p, i, all) => (i ? sum + dist(all[i - 1], p) : 0), 0) * scale.value);
+const elArea = computed(() => (el.value ? areaOfElement(ed.areas, el.value, wallSegments(design.value.walls)) : undefined));
+/** Names an area that has no label yet. */
+function nameArea(area: Area, e: Event) {
+  const name = (e.target as HTMLInputElement).value.trim();
+  if (name) ed.selection = { type: 'room', id: ed.addRoom(name, area.at) };
+}
 const selOpening = computed(() => (ed.selection?.type === 'opening' ? design.value.openings.find((x) => x.id === ed.selection!.id) : undefined));
 const openingAt = computed(() => (selOpening.value ? placeOpenings([selOpening.value], design.value.walls)[0] : undefined));
 const openingGaps = computed(() => {
@@ -254,6 +273,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
   ['walls', 'Walls'],
   ['openings', 'Doors & windows'],
   ['rooms', 'Room names'],
+  ['areas', 'Areas'],
   ['wires', 'Wiring'],
   ['sockets', 'Sockets'],
   ['lights', 'Lights'],
@@ -265,7 +285,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
 </script>
 
 <template>
-  <aside ref="side" class="side">
+  <div ref="side" class="side-in">
     <div class="side-tabs" role="tablist">
       <button v-for="[id, label] in TABS[ed.mode]" :key="id" type="button" role="tab" :aria-selected="tab === id" :class="{ active: tab === id }" @click="openTab(id)">
         {{ label }}<b v-if="id === 'summary' && issues" class="badge" :title="`${issues} to look at`">{{ issues }}</b>
@@ -280,6 +300,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         <span>Label</span>
         <input type="text" :value="el.label ?? ''" :placeholder="elName" maxlength="40" @change="(e) => editEl((x) => (x.label = (e.target as HTMLInputElement).value.trim() || undefined))" />
       </label>
+      <div v-if="ed.areas.length" class="kv"><span>Area</span><strong>{{ elArea?.name ?? 'Outside' }}</strong></div>
       <template v-if="el.kind === 'riser'">
         <p class="muted small">Cables pass through the slab here. The riser is on every floor: moving or deleting it does the same on the others.</p>
         <div class="kv"><span>Cables through it</span><strong>{{ throughCount }}</strong></div>
@@ -318,7 +339,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         <button class="btn small" :disabled="!controlled.length" :title="controlled.length ? 'To control the same lights and fans from one more place' : 'Link something to this switch first'" @click="ed.addTwin(el.id)">Add another switch for these</button>
         <button v-if="partners.length" class="btn small" title="Unlinks the lights and fans from this switch only" @click="ed.separateSwitch(el.id)">Separate from the others</button>
       </template>
-      <button v-if="el.kind === 'main_box' && ed.boxPanelId !== el.id" class="btn small" @click="ed.boxPanelId = el.id">Show breakers</button>
+      <button v-if="el.kind === 'main_box'" class="btn small" @click="ed.openPanel('main_box', el.id)">Show breakers</button>
       <button class="btn small danger-ghost" @click="ed.removeSelection()">Delete</button>
     </section>
 
@@ -371,13 +392,35 @@ const LAYERS: [keyof typeof ed.view, string][] = [
       </template>
     </section>
 
-    <section v-else-if="selRoom" class="panel">
-      <h3>Room</h3>
-      <label class="field">
+    <section v-else-if="selSeparator && separated" class="panel">
+      <h3>Separator</h3>
+      <template v-if="separated.divides">
+        <div v-for="a in separated.areas" :key="a.key" class="kv"><span>{{ a.name }}</span><strong>{{ sizeText(a.size, floor) }}</strong></div>
+      </template>
+      <p v-else class="callout warn small">It does not divide anything: the same area is on both sides. Drag its ends onto walls or other separators.</p>
+      <div class="kv"><span>Length</span><strong>{{ floor.scale ? '' : '≈ ' }}{{ separatorLength.toFixed(2) }} m</strong></div>
+      <p class="muted small">Only divides areas. Cables, sockets and doors ignore it. Drag its points to change it.</p>
+      <button class="btn small danger-ghost" @click="ed.removeSelection()">Delete</button>
+    </section>
+
+    <section v-else-if="selRoom || selArea" class="panel">
+      <h3>{{ selRoom ? 'Room label' : 'Area' }}</h3>
+      <label v-if="selRoom" class="field">
         <span>Name</span>
         <input type="text" :value="selRoom.name" maxlength="60" @change="(e) => { const v = (e.target as HTMLInputElement).value.trim(); if (v) ed.mutate((d) => { const x = d.rooms.find((y) => y.id === selRoom!.id); if (x) x.name = v; }); }" />
       </label>
-      <button class="btn small danger-ghost" @click="ed.removeSelection()">Delete label</button>
+      <label v-else-if="selArea && !selArea.labels.length" class="field">
+        <span>Name</span>
+        <input :key="selArea.key" type="text" :placeholder="selArea.name" maxlength="60" @change="nameArea(selArea, $event)" />
+      </label>
+      <template v-if="selArea">
+        <div v-if="selArea.labels.length" class="kv"><span>Area</span><strong>{{ selArea.name }}</strong></div>
+        <div class="kv"><span>Size</span><strong>{{ sizeText(selArea.size, floor) }}</strong></div>
+        <div v-for="r in areaContents" :key="r.label" class="kv"><span>{{ r.label }}</span><strong>{{ r.n }}</strong></div>
+        <p v-if="!areaContents.length" class="muted small">No sockets, lights or other wiring in it yet.</p>
+      </template>
+      <p v-else-if="design.walls.length" class="callout warn small">Not in a closed area: the walls around it have a gap, or it is outside them.</p>
+      <button v-if="selRoom" class="btn small danger-ghost" @click="ed.removeSelection()">Delete label</button>
     </section>
 
     <section v-else-if="selOpening" class="panel">
@@ -427,7 +470,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         </label>
       </template>
     </section>
-    <p v-if="!itemKey" class="panel muted">{{ ed.mode === 'plan' ? 'Click a wall, door, window or room name on the plan to see and change it here.' : 'Click a socket, light, switch, box or cable on the plan to see and change it here.' }}</p>
+    <p v-if="!itemKey" class="panel muted">{{ ed.mode === 'plan' ? 'Click a wall, separator, door, window, area or room name on the plan to see and change it here.' : 'Click a socket, light, switch, box or cable on the plan to see and change it here.' }}</p>
     </template>
 
     <!-- plan stage -->
@@ -449,7 +492,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
           </label>
         </div>
         <div class="kv"><span>Floor level</span><strong>{{ elevation < 0 ? '−' : '+' }}{{ Math.abs(elevation).toFixed(2) }} m</strong></div>
-        <button class="btn small" :class="clearArmed ? 'danger' : 'danger-ghost'" :disabled="!hasDrawing" title="Removes walls, openings, room labels and wiring. The plan image and scale stay." @click="clearClick('all')">
+        <button class="btn small" :class="clearArmed ? 'danger' : 'danger-ghost'" :disabled="!hasDrawing" title="Removes walls, openings, separators, room labels and wiring. The plan image and scale stay." @click="clearClick('all')">
           {{ clearArmed ? 'Click again to clear' : 'Clear floor' }}
         </button>
         <button class="btn small danger-ghost" :disabled="(ed.project?.floors.length ?? 0) < 2" :title="(ed.project?.floors.length ?? 0) < 2 ? 'The last floor of a project cannot be deleted.' : 'Removes the whole floor from the project.'" @click="deletingFloor = true">Delete floor…</button>
@@ -472,6 +515,20 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         <div class="kv"><span>Current</span><strong :class="{ bad: !floor.scale }">{{ scaleText }}</strong></div>
         <p v-if="!floor.scale" class="muted small">Until calibrated, lengths assume the plan is about 15 m across.</p>
         <button class="btn block" :class="{ primary: ed.tool === 'calibrate' }" @click="ed.setTool('calibrate')">Calibrate: pick two points</button>
+      </section>
+
+      <section v-if="design.walls.length || design.rooms.length" class="panel">
+        <h3>Areas</h3>
+        <table v-if="ed.areas.length" class="table">
+          <tbody>
+            <tr v-for="a in ed.areas" :key="a.key" class="link" title="Show on the plan" @click="ed.setTool('select'), (ed.selection = { type: 'area', id: a.key })"><td>{{ a.name }}</td><td>{{ sizeText(a.size, floor) }}</td></tr>
+            <tr class="total"><td>Total</td><td>{{ sizeText(areaTotal, floor) }}</td></tr>
+          </tbody>
+        </table>
+        <p v-else class="muted small">None yet. An area needs walls or separators all around it, without gaps; doors and windows are fine.</p>
+        <p v-if="design.walls.length && report.outside.labels.length" class="callout warn small">Not in a closed area: {{ report.outside.labels.map((r) => r.name).join(', ') }}. The walls around {{ report.outside.labels.length === 1 ? 'it have a gap, or it is outside them' : 'them have a gap, or they are outside' }}.</p>
+        <button class="btn block" :class="{ primary: ed.tool === 'room' }" @click="ed.setTool('room')">Add room label</button>
+        <button class="btn block" :class="{ primary: ed.tool === 'separator' }" title="Divides an open space into areas, without a wall" @click="ed.setTool('separator')">Draw a separator</button>
       </section>
 
       <section v-if="others.length" class="panel">
@@ -646,5 +703,5 @@ const LAYERS: [keyof typeof ed.view, string][] = [
       <label class="field inline"><span>Symbol size</span><input v-model.number="ed.view.symbolScale" type="range" min="0.4" max="3" step="0.1" /></label>
     </section>
     </div>
-  </aside>
+  </div>
 </template>

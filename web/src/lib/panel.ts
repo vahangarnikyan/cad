@@ -1,4 +1,5 @@
 import type { BoxBuild, CableType, El, Floor, PanelSetup, Places, Project, Pt, RcdBy, WiringSettings } from '../types';
+import { areaReport, type Area, type AreaReport } from './areas';
 import { dist } from './geometry';
 import { sizesOf, type BoardSize } from './enclosures';
 import { wiredDesign } from './risers';
@@ -22,7 +23,14 @@ const RCD_RATINGS = [40, 63, 80, 100];
 export interface Circuit {
   /** The element its cable feeds, which may be on another floor. */
   id: string;
+  /** After the areas it serves, such as "Kitchen sockets", unless its element has a label of its own. */
   name: string;
+  /** The same for narrow places: only the areas. */
+  short: string;
+  /** The element's own name, as on the plan. */
+  fed: string;
+  /** Where its sockets, lights and fans are, those with the most first. */
+  areas: { name: string; count: number }[];
   type: CableType;
   /** The thinnest cable anywhere on the circuit, in mm²: that is the one the breaker has to protect. */
   cut: number;
@@ -36,9 +44,35 @@ export interface Circuit {
 const TYPE_ORDER: CableType[] = ['socket_feeder', 'socket', 'light_feeder', 'light', 'fan'];
 export const isSocketCircuit = (c: Circuit) => c.type === 'socket_feeder' || c.type === 'socket';
 
-/** One circuit for every cable that leaves the box, also through a riser. */
-export function circuitsOf(project: Project, floor: Floor, boxId: string, settings: WiringSettings): Circuit[] {
+const OUTSIDE = 'Outside';
+const plural = (word: string, n: number) => (n === 1 ? word : word + 's');
+/** Where the sockets, lights and fans of a circuit are, and what to call it for that; without a labeled area it has no such name. */
+function servedAreas(els: El[], report: AreaReport) {
+  const used = els.filter((e) => e.kind === 'socket' || e.kind === 'light' || e.kind === 'fan');
+  const ids = new Set(used.map((e) => e.id));
+  const count = (list: El[]) => list.filter((e) => ids.has(e.id)).length;
+  const found = report.areas.map(({ area, elements }) => ({ name: area.name, labeled: area.labels.length > 0, count: count(elements) }));
+  const all = [...found, { name: OUTSIDE, labeled: false, count: count(report.outside.elements) }].filter((a) => a.count).sort((a, b) => b.count - a.count);
+  const areas = all.map(({ name, count }) => ({ name, count }));
+  if (!all.some((a) => a.labeled)) return { areas };
+  // Two rooms of the same name are named once.
+  const names = [...new Set(areas.map((a) => a.name))];
+  const of = (kind: El['kind']) => used.filter((e) => e.kind === kind).length;
+  const [sockets, lights, fans] = [of('socket'), of('light'), of('fan')];
+  const what = [sockets && plural('socket', sockets), lights ? plural('light', lights + fans) : fans && plural('fan', fans)].filter(Boolean).join(' + ');
+  return { areas, short: names.length > 2 ? `${names[0]} + ${names.length - 1} more` : names.join(' + '), what };
+}
+
+/** One circuit for every cable that leaves the box, also through a riser. areasOf: the areas of a floor, if they are known already. */
+export function circuitsOf(project: Project, floor: Floor, boxId: string, settings: WiringSettings, areasOf?: (f: Floor) => Area[]): Circuit[] {
   const circuits: Circuit[] = [];
+  /** What the circuits named after their areas feed, and the floor to add. */
+  const byArea = new Map<Circuit, { what: string; on: string }>();
+  const reports = new Map<Floor, AreaReport>();
+  const reportOf = (f: Floor) => {
+    if (!reports.has(f)) reports.set(f, areaReport(f, areasOf?.(f)));
+    return reports.get(f)!;
+  };
   for (const wire of wiredDesign(project, floor, settings).wires) {
     if (wire.to !== boxId || wire.kind === 'switch') continue;
     const leg = wire.through?.leg;
@@ -48,18 +82,69 @@ export function circuitsOf(project: Project, floor: Floor, boxId: string, settin
     const fed = d && own && byId(d, own.from);
     if (!home || !d || !own || !fed) continue;
     const on = connectedTo(d, fed.id).add(fed.id);
+    const onFloor = leg ? ` (${home.name})` : '';
     const cables = d.wires.filter((w) => on.has(w.from) && (w.kind !== 'switch' || on.has(w.to)));
-    circuits.push({
+    const ownName = elementName(d, fed);
+    const { areas, short, what } = servedAreas(d.elements.filter((e) => on.has(e.id)), reportOf(home));
+    const circuit: Circuit = {
       id: fed.id,
-      name: elementName(d, fed) + (leg ? ` (${home.name})` : ''),
+      name: ownName + onFloor,
+      short: ownName + onFloor,
+      fed: ownName + onFloor,
+      areas,
       type: cableType(d, own),
       cut: Math.min(...cables.map((w) => cableCut(d, w, settings))),
       cable: cableCut(d, own, settings),
       floor: { id: home.id, idx: home.idx, name: home.name },
       box: fed.kind === 'local_box' ? { x: fed.x, y: fed.y } : undefined,
+    };
+    circuits.push(circuit);
+    if (fed.label || !short || !what) continue;
+    circuit.short = short;
+    byArea.set(circuit, { what, on: onFloor });
+  }
+  circuits.sort((a, b) => TYPE_ORDER.indexOf(a.type) - TYPE_ORDER.indexOf(b.type));
+  // Circuits that would have the same name are numbered.
+  const alike = new Map<string, Circuit[]>();
+  for (const [c, { what, on }] of byArea) c.name = `${c.short} ${what}${on}`;
+  for (const c of circuits) {
+    if (!byArea.has(c)) continue;
+    // One socket or several: on the device itself that looks the same.
+    const { what, on } = byArea.get(c)!;
+    const key = JSON.stringify([c.short, what.replace(/s\b/g, ''), on]);
+    alike.set(key, [...(alike.get(key) ?? []), c]);
+  }
+  for (const list of alike.values()) {
+    if (list.length < 2) continue;
+    list.forEach((c, i) => {
+      const { what, on } = byArea.get(c)!;
+      c.name = `${c.short} ${what} ${i + 1}${on}`;
+      c.short += ` ${i + 1}`;
     });
   }
-  return circuits.sort((a, b) => TYPE_ORDER.indexOf(a.type) - TYPE_ORDER.indexOf(b.type));
+  // The same on another floor: only then the narrow places need the floor as well.
+  const shorts = circuits.map((c) => c.short + isSocketCircuit(c));
+  circuits.forEach((c, i) => {
+    if (byArea.has(c) && shorts.indexOf(shorts[i]) !== shorts.lastIndexOf(shorts[i])) c.short += byArea.get(c)!.on;
+  });
+  return circuits;
+}
+/**
+ * The circuit that an element or cable on a floor belongs to: its id, 'main' for the supply cable, or null.
+ * A switch for lights on several circuits counts to the first of them.
+ */
+export function circuitWith(circuits: Circuit[], project: Project, floor: Floor, boxId: string, item: { type: string; id: string }): string | null {
+  let home = floor;
+  let id = item.id;
+  if (item.type === 'wire') {
+    // The part of a cable that comes out of a riser belongs to a cable on another floor.
+    const wire = [floor, ...project.floors].flatMap((f) => f.design.wires.map((w) => ({ f, w }))).find(({ f, w }) => (f === floor ? w.id : `${w.id}:leg`) === item.id);
+    if (!wire) return null;
+    if (wire.w.from === boxId) return 'main';
+    home = wire.f;
+    id = wire.w.from;
+  } else if (item.type !== 'element') return null;
+  return circuits.find((c) => c.floor.id === home.id && (c.id === id || connectedTo(home.design, c.id).has(id)))?.id ?? null;
 }
 export const supplyCut = (floor: Floor, boxId: string, settings: WiringSettings) => supplyWire(floor.design, boxId)?.cut ?? settings.cuts.entry;
 

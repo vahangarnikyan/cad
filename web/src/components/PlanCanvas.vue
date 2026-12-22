@@ -2,8 +2,10 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { useOpeningDrag } from '../composables/useOpeningDrag';
 import { useOpeningTool } from '../composables/useOpeningTool';
+import { useSeparatorDrag } from '../composables/useSeparatorDrag';
 import { useWallDrag } from '../composables/useWallDrag';
-import { useWallTool } from '../composables/useWallTool';
+import { snapToWalls, useWallTool } from '../composables/useWallTool';
+import { separatorSides, sizeText } from '../lib/areas';
 import { dist, nearestSegmentIndex, projectOnSegment, projectTopDown } from '../lib/geometry';
 import { spreadCables } from '../lib/lanes';
 import { placement } from '../lib/risers';
@@ -13,6 +15,7 @@ import { ROLE_LABEL, groupOf, switchRole } from '../lib/switches';
 import { buildJoints, wallOutlines } from '../lib/walls/joints';
 import { wallSegments } from '../lib/walls/model';
 import { placeOpenings } from '../lib/walls/openings';
+import { snapSeparator } from '../lib/walls/separators';
 import { snapToFace } from '../lib/walls/snapping';
 import { WALL_MOUNTED, byId, cableColor, cableCut, cableType, cableWidth, connectedTo, effectiveScale, elementHeight, elementName, isSupplied, isSwitched, needsSupply, wirePath3D } from '../lib/wiring';
 import { useEditor, type Tool } from '../stores/editor';
@@ -41,7 +44,7 @@ function wholeFloor() {
   if (!f || !size.w) return null;
   let b = { x: 0, y: 0, w: 2000, h: 1400 };
   // Everything drawn, and the plan image while it is shown.
-  const pts: Pt[] = [...f.design.elements, ...f.design.rooms];
+  const pts: Pt[] = [...f.design.elements, ...f.design.rooms, ...(f.design.separators ?? []).flatMap((s) => s.points)];
   for (const { a, b: end, thickness } of wallSegments(f.design.walls)) {
     const half = thickness / 2;
     for (const p of [a, end]) pts.push({ x: p.x - half, y: p.y - half }, { x: p.x + half, y: p.y + half });
@@ -102,7 +105,7 @@ onMounted(() => {
     vb.x = cx - vb.w / 2;
     vb.y = cy - vb.h / 2;
     // The panel of a main box takes space from the drawing: keep that box in view.
-    const box = ed.boxPanelId && byId(design.value, ed.boxPanelId);
+    const box = ed.frontBox;
     if (!box) return;
     const margin = Math.min(sym.value * 1.5, vb.h / 2, vb.w / 2);
     vb.x = Math.min(Math.max(vb.x, box.x + margin - vb.w), box.x - margin);
@@ -208,11 +211,11 @@ function wireAt(e: MouseEvent, hit: Wire) {
 const orphans = computed(() => new Set(design.value.elements.filter((e) => needsSupply(e) && !isSupplied(ed.wired!, e.id)).map((e) => e.id)));
 /** What gets a ring because it belongs to the selected switch, local box or breaker. */
 const linked = computed(() => {
-  if (ed.boxPanelId && ed.circuitId) {
+  if (ed.frontBox && ed.circuitId && !ed.linkingSwitchId && ed.selectedElement?.kind !== 'switch') {
     if (byId(design.value, ed.circuitId)) return connectedTo(design.value, ed.circuitId).add(ed.circuitId);
     // On another floor: the riser it goes through.
     const legs = ed.wired!.wires.filter((w) => {
-      const leg = w.to === ed.boxPanelId ? w.through?.leg : undefined;
+      const leg = w.to === ed.frontBox!.id ? w.through?.leg : undefined;
       return leg && ed.project!.floors.find((f) => f.id === leg.floor)?.design.wires.some((x) => x.id === leg.wire && x.from === ed.circuitId);
     });
     return new Set(legs.map((w) => w.from));
@@ -279,6 +282,7 @@ type Drag =
   | { type: 'room'; id: string; started: boolean }
   | { type: 'wall' }
   | { type: 'opening' }
+  | { type: 'separator' }
   | { type: 'waypoint'; id: string; idx: number; started: boolean };
 let drag: Drag | null = null;
 const panning = ref(false);
@@ -286,8 +290,15 @@ const panning = ref(false);
 /** Snap distance in plan units (the setting is in screen pixels). */
 const snapR = computed(() => ed.prefs.snapDistance * upp.value);
 
-const wallTool = useWallTool({ hover, shiftDown, upp, reach: snapR, thickness: wallThickness });
+const wallTool = useWallTool({ tool: 'wall', snapTo: (p, from, reach) => snapToWalls(p, from, design.value.walls, reach), add: (a, b) => ed.addWallSegment(a, b, wallThickness.value), hover, shiftDown, upp, reach: snapR });
 const { start: draftStart, preview: draftEnd } = wallTool;
+const separatorTool = useWallTool({ tool: 'separator', snapTo: (p, from, reach) => snapSeparator(p, design.value.walls, design.value.separators ?? [], from ? [from] : [], reach), add: ed.addSeparatorPiece, hover, shiftDown, upp, reach: snapR });
+const { start: separatorStart, preview: separatorEnd, target: separatorTarget } = separatorTool;
+const separatorDrag = useSeparatorDrag({ reach: snapR });
+const { handles: separatorHandles } = separatorDrag;
+const separators = computed(() =>
+  (design.value.separators ?? []).map((s) => ({ id: s.id, points: s.points.map((p) => p.x + ',' + p.y).join(' '), idle: !separatorSides(ed.areas, s).divides })),
+);
 const wallDrag = useWallDrag({ joints, upp, reach: snapR });
 const { handles: wallHandles, marks: wallMarks } = wallDrag;
 const openingTool = useOpeningTool({ hover, scale, reach: snapR });
@@ -307,6 +318,34 @@ const ghost = computed(() => {
   const m = mount(placeKind.value, hover.value);
   return { id: 'ghost', kind: placeKind.value, x: m.pt.x, y: m.pt.y, rot: m.rot, boxType: ed.toolOpts.boxType } as El;
 });
+
+// ---- room labels
+const ROOM_NAMES = ['Kitchen', 'Living Room', 'Dining Room', 'Bedroom', 'Bathroom', 'Toilet', 'Hall', 'Entrance', 'Office', 'Laundry', 'Storage', 'Wardrobe', 'Balcony', 'Garage', 'Stairs', 'Utility Room'];
+/** The label being typed in, and where it goes. */
+const newLabel = reactive({ at: null as Pt | null, name: '' });
+function finishLabel() {
+  const name = newLabel.name.trim();
+  if (newLabel.at && name) ed.addRoom(name, newLabel.at);
+  cancelLabel();
+}
+function cancelLabel() {
+  newLabel.at = null;
+  newLabel.name = '';
+}
+/** Labels in no enclosed area; without walls there is nothing to be in. */
+const strayLabels = computed(() => {
+  const inside = new Set(ed.areas.flatMap((a) => a.labels.map((r) => r.id)));
+  return new Set(design.value.walls.length ? design.value.rooms.filter((r) => !inside.has(r.id)).map((r) => r.id) : []);
+});
+const areaShapes = computed(() =>
+  ed.areas.map((a) => ({
+    area: a,
+    path: [a.outline, ...a.holes].map((ring) => 'M' + ring.map((p) => p.x + ' ' + p.y).join('L') + 'Z').join(''),
+    // The size goes under the first label, or under the number.
+    at: a.labels[0] ?? a.at,
+    size: sizeText(a.size, floor.value),
+  })),
+);
 
 /** Where the matching point goes: on a wall point nearby, else exactly where clicked. */
 function anchorAt(p: Pt): Pt {
@@ -333,6 +372,7 @@ function onDown(e: PointerEvent) {
     return;
   }
   if (ed.tool === 'wall') return wallTool.click(p);
+  if (ed.tool === 'separator') return separatorTool.click(p);
   if (openingTool.type.value) return openingTool.click(p);
   if (ed.tool === 'ruler') {
     if (!ruler.a || ruler.b) {
@@ -349,12 +389,18 @@ function onDown(e: PointerEvent) {
     return;
   }
   if (ed.tool === 'anchor') return ed.setAnchor(anchorAt(p));
+  if (ed.tool === 'room') {
+    // A name still being typed in counts.
+    finishLabel();
+    newLabel.at = p;
+    return;
+  }
   if (ed.tool === 'connect') ed.connectFromId = null;
-  else ed.selection = null;
+  else ed.pickInBox(null);
   startPan(e);
 }
 
-function onItemDown(e: PointerEvent, type: 'element' | 'wall' | 'wire' | 'opening' | 'room', id: string, seg?: number) {
+function onItemDown(e: PointerEvent, type: 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator', id: string, seg?: number) {
   if (e.button !== 0 || spaceDown.value) return;
   if (type === 'element') {
     const el = byId(design.value, id)!;
@@ -390,6 +436,10 @@ function onHandleDown(e: PointerEvent, d: Drag) {
 
 function onWallHandleDown(e: PointerEvent) {
   if (e.button === 0 && wallDrag.start(toWorld(e), e)) onHandleDown(e, { type: 'wall' });
+}
+
+function onSeparatorHandleDown(e: PointerEvent, idx: number) {
+  if (e.button === 0 && separatorDrag.start(idx, e)) onHandleDown(e, { type: 'separator' });
 }
 
 function onOpeningEdgeDown(e: PointerEvent, id: string, edge: 'a' | 'b') {
@@ -433,6 +483,8 @@ function onMove(e: PointerEvent) {
     wallDrag.move(p, e);
   } else if (drag.type === 'opening') {
     openingDrag.move(p, e);
+  } else if (drag.type === 'separator') {
+    separatorDrag.move(p, e);
   } else if (drag.type === 'waypoint') {
     begin(drag);
     const { id, idx } = drag;
@@ -443,9 +495,10 @@ function onMove(e: PointerEvent) {
 
 function onUp(e?: PointerEvent) {
   // A click on a main box, not a drag, opens it. Opening it on press would move the drawing under the pointer.
-  if (e?.type === 'pointerup' && drag?.type === 'el' && !drag.started && byId(design.value, drag.id)?.kind === 'main_box') ed.boxPanelId = drag.id;
+  if (e?.type === 'pointerup' && drag?.type === 'el' && !drag.started && byId(design.value, drag.id)?.kind === 'main_box') ed.openPanel('main_box', drag.id);
   if (drag?.type === 'wall') wallDrag.end();
   else if (drag?.type === 'opening') openingDrag.end();
+  else if (drag?.type === 'separator') separatorDrag.end();
   drag = null;
   panning.value = false;
   ed.endGesture();
@@ -499,14 +552,16 @@ watch(
   () => ed.tool,
   () => {
     wallTool.cancel();
+    separatorTool.cancel();
     resetCalib();
+    cancelLabel();
     ruler.a = ruler.b = null;
   },
 );
 
 // ---- keyboard
 const SHORTCUTS: Record<'plan' | 'wiring', Record<string, Tool>> = {
-  plan: { v: 'select', w: 'wall', d: 'door', n: 'window', c: 'calibrate', r: 'ruler', m: 'anchor' },
+  plan: { v: 'select', w: 'wall', s: 'separator', d: 'door', n: 'window', t: 'room', c: 'calibrate', r: 'ruler', m: 'anchor' },
   wiring: { v: 'select', e: 'power_entry', m: 'main_box', b: 'local_box', s: 'socket', l: 'light', a: 'fan', k: 'switch', c: 'connect', r: 'ruler', u: 'riser' },
 };
 function onKeyDown(e: KeyboardEvent) {
@@ -539,13 +594,13 @@ function onKeyDown(e: KeyboardEvent) {
     if (calib.a) resetCalib();
     else if (ruler.a) ruler.a = ruler.b = null;
     else if (wallTool.start.value) wallTool.cancel();
+    else if (separatorTool.start.value) separatorTool.cancel();
     else if (ed.linkingSwitchId) ed.linkingSwitchId = null;
     else if (ed.connectFromId) ed.connectFromId = null;
     else if (ed.tool !== 'select') ed.setTool('select');
-    else ed.selection = null;
+    else ed.pickInBox(null);
   } else if (e.key === 'Delete' || e.key === 'Backspace') {
-    // The box is the selection here, but the breaker is what looks selected.
-    if (ed.circuitId) ed.flash('Breakers follow the cables: disconnect the cable, or delete what it feeds.');
+    if (!ed.selection && ed.circuitId) ed.flash('Breakers follow the cables: disconnect the cable, or delete what it feeds.');
     else ed.removeSelection();
   }
   else if (key === 'f') fit();
@@ -577,10 +632,12 @@ const hint = computed(() => {
   if (ed.linkingSwitchId) return 'Click lights and fans to link or unlink them · Esc when done';
   if (ed.tool === 'connect') return ed.connectFromId ? 'Now click what should feed it' : 'Click the element to re-feed';
   if (ed.tool === 'wall') return wallTool.start.value ? 'Click to add a point · click an existing point or wall to finish · Esc to stop · Shift for free angle' : 'Click to start a wall';
+  if (ed.tool === 'separator') return separatorTool.start.value ? 'Click to add a bend · click a wall or another separator to finish · Esc to stop · Shift for free angle' : 'Click a wall where one area ends and the next begins';
   if (openingTool.type.value) return `Click a wall to place a ${openingTool.type.value} · Esc when done`;
   if (ed.tool === 'ruler') return ruler.a && !ruler.b ? 'Click the second point · hold Shift for a straight line · Esc to clear' : ruler.b ? 'Click to measure again · Esc to clear' : 'Click two points to measure the distance';
   if (ed.tool === 'calibrate') return calib.b ? 'Enter the real distance between the two points' : calib.a ? 'Click the second point' : 'Click two points a known distance apart';
   if (ed.tool === 'anchor') return 'Click a point that is the same on every floor, such as an outer corner of the house';
+  if (ed.tool === 'room') return newLabel.at ? 'Enter to add the label · Esc to cancel' : 'Click in a room to name it · a room can have several labels · Esc when done';
   if (ed.twinOfId) return 'Click where the other switch for these lights and fans goes · Esc to cancel';
   if (placeKind.value === 'riser') return 'Click where cables pass through the slab · the riser appears on every floor';
   if (placeKind.value) return WALL_MOUNTED.includes(placeKind.value) ? 'Click to place · snaps to walls · hold Alt to place freely' : 'Click to place';
@@ -610,7 +667,7 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
       @pointerup="onUp"
       @pointercancel="onUp"
       @pointerleave="hover = null"
-      @contextmenu.prevent="wallTool.cancel()"
+      @contextmenu.prevent="wallTool.cancel(), separatorTool.cancel()"
       @dblclick="onDblClick"
     >
       <defs>
@@ -621,6 +678,14 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
 
       <rect :x="vb.x" :y="vb.y" :width="vb.w" :height="vb.h" fill="url(#grid)" />
       <image v-if="floor.plan_file && ed.view.plan" class="plan" :href="`/uploads/${floor.plan_file}`" x="0" y="0" :width="floor.plan_width!" :height="floor.plan_height!" :opacity="ed.view.planOpacity" />
+
+      <g v-if="ed.view.areas">
+        <path v-for="a in areaShapes" :key="a.area.key" class="area" :class="{ selected: ed.selectedArea?.key === a.area.key }" :d="a.path" fill-rule="evenodd" />
+        <g v-for="s in separators" :key="s.id" class="separator" :class="{ selected: isSel('separator', s.id), idle: s.idle, editable: ed.mode === 'plan' && ed.tool === 'select' }" @pointerdown="ed.mode === 'plan' && onItemDown($event, 'separator', s.id)">
+          <polyline class="hit" :points="s.points" />
+          <polyline class="line" :points="s.points" />
+        </g>
+      </g>
 
       <g v-if="silhouette" class="below" :transform="silhouette.transform" :opacity="ed.view.belowOpacity">
         <mask id="below-gaps">
@@ -661,12 +726,26 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
           v-for="r in design.rooms"
           :key="r.id"
           class="room"
-          :class="{ selected: isSel('room', r.id) }"
+          :class="{ selected: isSel('room', r.id), stray: strayLabels.has(r.id) }"
           :x="r.x" :y="r.y"
           :font-size="13 * upp"
           text-anchor="middle"
           @pointerdown="ed.mode === 'plan' && onItemDown($event, 'room', r.id)"
-        >{{ r.name }}</text>
+        >{{ r.name }}<title v-if="strayLabels.has(r.id)">Not in a closed area: the walls around it have a gap, or it is outside them.</title></text>
+      </g>
+      <g v-if="ed.view.areas">
+        <template v-for="a in areaShapes" :key="a.area.key">
+          <text
+            v-if="!a.area.labels.length"
+            class="room unnamed"
+            :class="{ selected: isSel('area', a.area.key) }"
+            :x="a.at.x" :y="a.at.y"
+            :font-size="12 * upp"
+            text-anchor="middle"
+            @pointerdown="ed.mode === 'plan' && onItemDown($event, 'area', a.area.key)"
+          >{{ a.area.name }}</text>
+          <text class="room area-size" :x="a.at.x" :y="a.at.y + 14 * upp" :font-size="11 * upp" text-anchor="middle">{{ a.size }}</text>
+        </template>
       </g>
 
       <g>
@@ -711,6 +790,15 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
           <circle class="handle" :cx="selectedOpening[edge].x" :cy="selectedOpening[edge].y" :r="5 * upp" />
         </g>
       </g>
+      <g v-if="ed.mode === 'plan' && ed.view.areas">
+        <g v-for="(p, i) in separatorHandles" :key="i" @pointerdown="onSeparatorHandleDown($event, i)">
+          <circle class="handle-hit" :cx="p.x" :cy="p.y" :r="8 * upp" />
+          <circle class="handle" :cx="p.x" :cy="p.y" :r="5 * upp" />
+        </g>
+      </g>
+      <g v-if="separatorTarget" class="snap-marks">
+        <circle class="hit" :cx="separatorTarget.x" :cy="separatorTarget.y" :r="6 * upp" />
+      </g>
       <g v-if="wallMarks" class="snap-marks">
         <circle v-for="(q, i) in wallMarks.near" :key="i" :cx="q.x" :cy="q.y" :r="3 * upp" />
         <circle v-if="wallMarks.hit" class="hit" :cx="wallMarks.hit.x" :cy="wallMarks.hit.y" :r="9 * upp" />
@@ -729,6 +817,10 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
       <g v-if="draftStart" class="draft">
         <line v-if="draftEnd" :x1="draftStart.x" :y1="draftStart.y" :x2="draftEnd.x" :y2="draftEnd.y" :stroke-width="wallThickness" />
         <circle :cx="draftStart.x" :cy="draftStart.y" :r="4 * upp" />
+      </g>
+      <g v-if="separatorStart" class="separator draft">
+        <polyline v-if="separatorEnd" class="line" :points="`${separatorStart.x},${separatorStart.y} ${separatorEnd.x},${separatorEnd.y}`" />
+        <circle :cx="separatorStart.x" :cy="separatorStart.y" :r="4 * upp" />
       </g>
       <g v-if="rulerLine" class="ruler">
         <line :x1="rulerLine.a.x" :y1="rulerLine.a.y" :x2="rulerLine.b.x" :y2="rulerLine.b.y" />
@@ -758,6 +850,12 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
       <label>Real distance, m <input v-model="calib.meters" type="text" inputmode="decimal" placeholder="e.g. 4.2" v-focus /></label>
       <button class="btn primary" type="submit">Apply</button>
       <button class="btn" type="button" @click="resetCalib">Cancel</button>
+    </form>
+
+    <form v-if="newLabel.at" :key="newLabel.at.x + ',' + newLabel.at.y" class="hud label-form" :style="{ left: (newLabel.at.x - vb.x) / upp + 'px', top: (newLabel.at.y - vb.y) / upp + 'px' }" @submit.prevent="finishLabel">
+      <input v-model="newLabel.name" type="text" maxlength="60" list="room-names" placeholder="Kitchen" aria-label="Room name" v-focus @keydown.esc.stop.prevent="cancelLabel" />
+      <button class="btn primary" type="submit">Add</button>
+      <datalist id="room-names"><option v-for="n in ROOM_NAMES" :key="n" :value="n" /></datalist>
     </form>
 
     <div class="hud zoom">

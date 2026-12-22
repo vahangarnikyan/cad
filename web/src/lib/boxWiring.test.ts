@@ -3,7 +3,7 @@ import type { PanelSetup, Pt } from '../types';
 import { boxWiring, DEVICE_HEIGHT, MODULE, PAD, type BoxWiring } from './boxWiring';
 import { addIsolator, addRcd, connectTo, editBuild, layoutPanel, panelDevices, placeKey, removeGroup, type Circuit } from './panel';
 
-const circuit = (id: string, type: Circuit['type'], more: Partial<Circuit> = {}): Circuit => ({ id, name: id, type, cut: 1.5, cable: 2.5, floor: { id: 'f', idx: 0, name: 'F' }, ...more });
+const circuit = (id: string, type: Circuit['type'], more: Partial<Circuit> = {}): Circuit => ({ id, name: id, short: id, fed: id, areas: [], type, cut: 1.5, cable: 2.5, floor: { id: 'f', idx: 0, name: 'F' }, ...more });
 const setup = (more: Partial<PanelSetup> = {}): PanelSetup => ({ range: 'custom', rows: 2, cols: 12, rcd: true, rcdBy: 'floor', ...more });
 const four = [circuit('a', 'socket'), circuit('b', 'socket'), circuit('c', 'light'), circuit('d', 'light')];
 const build = (circuits: Circuit[], s: PanelSetup) => {
@@ -78,6 +78,38 @@ describe('wiring in the main box', () => {
       expect(ends.filter((e) => e.points.some((p) => p.y <= w.earth.y + 12)).map((e) => e.conductor)).toEqual(['earth']);
       for (const e of ends) expect(e.points.some((p) => p.x >= c.x && p.x <= c.x + MODULE && p.y >= c.y && p.y <= c.y + 54)).toBe(true);
     }
+  });
+  describe('with many cables', () => {
+    const many = (n: number) => Array.from({ length: n }, (_, i) => circuit('c' + i, 'socket'));
+    const lines = (n: number, cols = 12) => new Set(build(many(n), setup({ cols })).w.cables.map((c) => c.y)).size;
+    it('has them above and below the earth bar, once they are wider than the rows', () => {
+      expect([lines(8), lines(9), lines(13, 18), lines(14, 18)]).toEqual([1, 2, 1, 2]);
+      const { w } = build(many(12), setup());
+      expect(w.cables.map((c) => c.y < w.earth.y)).toEqual(w.cables.map((_, i) => i % 2 === 0));
+      expect(w.earth.width).toBeLessThan(13 * 60 * 0.75);
+    });
+    it('keeps cables, the bar and the wires of others apart', () => {
+      for (const n of [9, 12, 21]) {
+        const { w } = build(many(n), setup());
+        const over = (c: Pt, x1: number, x2: number, y1: number, y2: number) => x2 > c.x && x1 < c.x + 50 && y2 > c.y && y1 < c.y + 54;
+        for (const c of w.cables) {
+          expect(over(c, w.earth.x, w.earth.x + w.earth.width, w.earth.y, w.earth.y + 12)).toBe(false);
+          for (const o of w.cables) if (o !== c) expect(over(c, o.x, o.x + 50, o.y, o.y + 54)).toBe(false);
+          for (const { points } of w.wires) points.slice(1).forEach((b, i) => {
+            const a = points[i];
+            expect(over(c, Math.min(a.x, b.x), Math.max(a.x, b.x), Math.min(a.y, b.y), Math.max(a.y, b.y))).toBe(false);
+          });
+        }
+      }
+    });
+    it('brings phase, neutral and earth to each', () => {
+      const { w } = build(many(12), setup());
+      for (const c of w.cables.slice(1)) {
+        const mine = w.wires.filter((x) => x.circuits.length === 1 && x.circuits[0] === c.circuit!.id && x.cut === 2.5);
+        const starts = mine.flatMap((x) => [x.points[0], x.points[x.points.length - 1]].filter((p) => p.y === c.y + 54 && p.x > c.x && p.x < c.x + 50).map((p) => [x.conductor, p.x - c.x]));
+        expect(starts.sort()).toEqual([['earth', 37], ['neutral', 13], ['phase', 25]]);
+      }
+    });
   });
   it('never lays wires on each other or over a device, wherever the devices are', () => {
     let seed = 7;

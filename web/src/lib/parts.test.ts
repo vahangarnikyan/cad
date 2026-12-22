@@ -3,7 +3,7 @@ import type { PanelSetup } from '../types';
 import { addIsolator, connectTo, editBuild, panelDevices, type Circuit } from './panel';
 import { partsOf, partsText } from './parts';
 
-const circuit = (id: string, type: Circuit['type'], cut = 2.5): Circuit => ({ id, name: id, type, cut, cable: 2.5, floor: { id: 'f', idx: 0, name: 'F' } });
+const circuit = (id: string, type: Circuit['type'], cut = 2.5): Circuit => ({ id, name: id, short: id, fed: id, areas: [], type, cut, cable: 2.5, floor: { id: 'f', idx: 0, name: 'F' } });
 const setup = (more: Partial<PanelSetup> = {}): PanelSetup => ({ range: 'abb-mistral41f', rows: 2, cols: 12, rcd: true, rcdBy: 'floor', ...more });
 const circuits = [circuit('Oven', 'socket'), circuit('Fridge', 'socket'), circuit('Hall', 'light', 1.5)];
 const lines = (s: PanelSetup, c = circuits) => partsOf(panelDevices(c, s, 10), s).map((p) => [p.part, p.spec, p.count, p.use]);

@@ -2,10 +2,9 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { onBeforeRouteLeave } from 'vue-router';
 import AddFloorDialog from '../components/AddFloorDialog.vue';
-import BoxPanel from '../components/BoxPanel.vue';
 import PlanCanvas from '../components/PlanCanvas.vue';
 import SettingsDialog from '../components/SettingsDialog.vue';
-import SidePanel from '../components/SidePanel.vue';
+import SideBar from '../components/SideBar.vue';
 import { useEditor, type Tool } from '../stores/editor';
 
 const props = defineProps<{ id: string }>();
@@ -35,8 +34,10 @@ const TOOLS: Record<'plan' | 'wiring', { id: Tool; label: string; key: string; g
   plan: [
     { id: 'select', label: 'Select', key: 'V', glyph: '↖' },
     { id: 'wall', label: 'Wall', key: 'W', glyph: '▬' },
+    { id: 'separator', label: 'Separator', key: 'S', glyph: '┆' },
     { id: 'door', label: 'Door', key: 'D', glyph: '🚪' },
     { id: 'window', label: 'Window', key: 'N', glyph: '🪟' },
+    { id: 'room', label: 'Label', key: 'T', glyph: 'T' },
     { id: 'calibrate', label: 'Scale', key: 'C', glyph: '↔' },
     { id: 'ruler', label: 'Ruler', key: 'R', glyph: '📏' },
     { id: 'anchor', label: 'Line up', key: 'M', glyph: '⌖' },
@@ -124,11 +125,8 @@ async function onPlotFile(e: Event) {
           <span>{{ t.label }}</span>
         </button>
       </nav>
-      <div class="plan-col">
-        <PlanCanvas :key="ed.floor.id" />
-        <BoxPanel v-if="ed.boxPanelId && ed.selectedElement?.id === ed.boxPanelId" :key="ed.boxPanelId" :box="ed.selectedElement" />
-      </div>
-      <SidePanel />
+      <PlanCanvas :key="ed.floor.id" />
+      <SideBar />
     </div>
 
     <AddFloorDialog v-if="addingFloor" @close="addingFloor = false" />

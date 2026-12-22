@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { computed, reactive, ref, watch } from 'vue';
 import { api } from '../api';
+import { areaShapes, findAreas, nameAreas, type Area } from '../lib/areas';
 import { copyOutline, floorBelow } from '../lib/floors';
 import { groundFloor, linedUp, mapRisers, putRisers, risersOf, sourceThrough, viaRiser, wiredDesign } from '../lib/risers';
 import { uid } from '../lib/geometry';
@@ -11,6 +12,7 @@ import * as wallEdit from '../lib/walls/edit';
 import { isClosed, isLegacyWalls, normalizeWalls, type Vertex } from '../lib/walls/model';
 import { carryElements, reseatElements } from '../lib/walls/mounts';
 import { attachOpenings, carryOpenings, findRoom, isLoose, placeOpenings } from '../lib/walls/openings';
+import { addPiece, carrySeparators, tidySeparators } from '../lib/walls/separators';
 import { editWalls, nodeOf, type Ties } from '../lib/walls/ties';
 import { planRoutes, type Routes } from '../lib/routing';
 import { effectiveScale,
@@ -31,9 +33,16 @@ import { effectiveScale,
 } from '../lib/wiring';
 import type { BoxType, CircuitSetup, DetectionResult, El, ElKind, Floor, FloorDesign, Opening, PanelSetup, Project, Pt, WiringSettings } from '../types';
 
-export type Tool = 'select' | 'wall' | Opening['type'] | 'calibrate' | 'ruler' | 'anchor' | 'connect' | ElKind;
-/** For a wall: seg is the segment that was clicked, point a selected point of the polyline. */
-export type Selection = { type: 'element' | 'wall' | 'wire' | 'opening' | 'room'; id: string; seg?: number; point?: number } | null;
+export type Tool = 'select' | 'wall' | Opening['type'] | 'calibrate' | 'ruler' | 'anchor' | 'room' | 'separator' | 'connect' | ElKind;
+/** For a wall: seg is the segment that was clicked, point a selected point of the polyline. For an area: id is its key. */
+export type Selection = { type: 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator'; id: string; seg?: number; point?: number } | null;
+
+/** A panel in the sidebar that can be closed. id: the element it is about. */
+export interface SidePanelTab {
+  kind: 'main_box';
+  id: string;
+  floor: string;
+}
 
 const VIEW_KEY = 'area53.view';
 const defaultView = {
@@ -42,6 +51,7 @@ const defaultView = {
   walls: true,
   openings: true,
   rooms: true,
+  areas: true,
   wires: true,
   sockets: true,
   lights: true,
@@ -87,7 +97,7 @@ function normalize(d: Partial<FloorDesign> | null | undefined): FloorDesign {
   const walls = wallEdit.applyEdit(normalizeWalls(d?.walls), isLegacyWalls(d?.walls) ? wallEdit.mergeWalls() : wallEdit.tidy);
   // Openings saved as two points on the plan go into the wall they lie on.
   const openings = (d?.openings ?? []).flatMap((o) => (isLoose(o) ? attachOpenings([o], walls) : [o]));
-  return { walls, openings, rooms: d?.rooms ?? [], elements: reseatElements(d?.elements ?? [], walls), wires: d?.wires ?? [], ...(d?.anchor && { anchor: d.anchor }) };
+  return { walls, openings, rooms: d?.rooms ?? [], separators: d?.separators ?? [], elements: reseatElements(d?.elements ?? [], walls), wires: d?.wires ?? [], ...(d?.anchor && { anchor: d.anchor }) };
 }
 
 export const useEditor = defineStore('editor', () => {
@@ -100,14 +110,16 @@ export const useEditor = defineStore('editor', () => {
   const selection = ref<Selection>(null);
   const linkingSwitchId = ref<string | null>(null);
   const connectFromId = ref<string | null>(null);
-  /** The main box whose breakers are shown. It is always the selected element. */
-  const boxPanelId = ref<string | null>(null);
-  /** The breaker selected there: the id of the element its circuit feeds, or 'main'. */
+  /** The breaker selected in the main box in front: the id of the element its circuit feeds, or 'main'. */
   const circuitId = ref<string | null>(null);
-  watch(selection, (s) => {
-    if (s?.type !== 'element' || s.id !== boxPanelId.value) boxPanelId.value = null;
-  });
-  watch(boxPanelId, () => (circuitId.value = null));
+  /** The isolator or RCD selected there. */
+  const groupId = ref<string | null>(null);
+  /** Selects something in the main box, or nothing. What is selected on the plan makes way, so that Delete has one meaning. */
+  function pickInBox(circuit: string | null, group: string | null = null) {
+    selection.value = null;
+    circuitId.value = circuit;
+    groupId.value = group;
+  }
   /** The switch whose lights the next placed switch will control too. */
   const twinOfId = ref<string | null>(null);
   const notice = ref<{ text: string; kind: 'info' | 'error' } | null>(null);
@@ -121,6 +133,57 @@ export const useEditor = defineStore('editor', () => {
 
   const floor = computed(() => project.value?.floors.find((f) => f.id === activeFloorId.value) ?? null);
   const design = computed(() => floor.value?.design ?? null);
+
+  // ---- panels in the sidebar, as tabs beside Properties
+  const panels = ref<SidePanelTab[]>([]);
+  const front = ref<string | null>(null);
+  /** The open ones, with what they show. One whose element was deleted is left out, and is back when that is undone. */
+  const openPanels = computed(() =>
+    panels.value.flatMap((p) => {
+      const on = project.value?.floors.find((f) => f.id === p.floor);
+      const el = on && byId(on.design, p.id);
+      return on && el ? [{ ...p, on, el }] : [];
+    }),
+  );
+  /** Null while Properties are in front. */
+  const frontPanel = computed(() => openPanels.value.find((p) => p.id === front.value && p.floor === activeFloorId.value) ?? null);
+  /** The main box in front. */
+  const frontBox = computed(() => (frontPanel.value?.kind === 'main_box' ? frontPanel.value.el : null));
+  watch(() => frontPanel.value?.id, () => (circuitId.value = groupId.value = null), { flush: 'sync' });
+  /** Brings an open panel to the front, on its floor; null for Properties. */
+  function showPanel(id: string | null) {
+    const p = openPanels.value.find((x) => x.id === id);
+    if (p && p.floor !== activeFloorId.value) setFloor(p.floor);
+    front.value = p?.id ?? null;
+  }
+  /** Opens the panel of an element on the active floor, or brings it to the front. */
+  function openPanel(kind: SidePanelTab['kind'], id: string) {
+    if (!activeFloorId.value) return;
+    if (!panels.value.some((p) => p.id === id)) panels.value.push({ kind, id, floor: activeFloorId.value });
+    showPanel(id);
+  }
+  function closePanel(id: string) {
+    panels.value = panels.value.filter((p) => p.id !== id);
+    if (front.value === id) front.value = null;
+  }
+  const shapes = computed(() => (floor.value ? areaShapes(floor.value.design, effectiveScale(floor.value)) : []));
+  /** The enclosed areas of the active floor. The shapes are kept apart, so that they stay while only labels change. */
+  const areas = computed(() => nameAreas(shapes.value, design.value?.rooms ?? []));
+  /** The other floors keep their areas until their walls, separators, labels or scale change. */
+  const knownAreas = new Map<string, { key: string; areas: Area[] }>();
+  function areasOf(f: Floor): Area[] {
+    if (f.id === activeFloorId.value) return areas.value;
+    const key = JSON.stringify([f.design.walls, f.design.separators, f.design.rooms, effectiveScale(f)]);
+    let known = knownAreas.get(f.id);
+    if (known?.key !== key) knownAreas.set(f.id, (known = { key, areas: findAreas(f.design, effectiveScale(f)) }));
+    return known!.areas;
+  }
+  /** The selected area, or the one around the selected label. */
+  const selectedArea = computed(() => {
+    const sel = selection.value;
+    if (sel?.type === 'area') return areas.value.find((a) => a.key === sel.id) ?? null;
+    return (sel?.type === 'room' && areas.value.find((a) => a.labels.some((r) => r.id === sel.id))) || null;
+  });
   /** The floor under the active one. */
   const below = computed(() => (floor.value ? floorBelow(project.value!, floor.value) : null));
   const wiring = computed(() => resolveWiring(project.value?.settings.wiring));
@@ -238,8 +301,7 @@ export const useEditor = defineStore('editor', () => {
     floor.value.design = JSON.parse(from.pop()!);
     if (JSON.stringify(floor.value.design.anchor) !== anchor) lineUp(floor.value);
     else shareRisers(risers);
-    // An open main box stays open, so that changes made there can be undone in view.
-    if (!boxPanelId.value || !byId(floor.value.design, boxPanelId.value)) selection.value = null;
+    selection.value = null;
     linkingSwitchId.value = null;
     connectFromId.value = null;
     syncHistory();
@@ -341,6 +403,8 @@ export const useEditor = defineStore('editor', () => {
   // ---- loading / navigation
   async function load(id: string) {
     project.value = null;
+    panels.value = [];
+    front.value = null;
     history.clear();
     planned.clear();
     const p = await api.getProject(id);
@@ -375,6 +439,7 @@ export const useEditor = defineStore('editor', () => {
   function setFloor(id: string) {
     showPlot.value = false;
     activeFloorId.value = id;
+    front.value = null;
     selection.value = null;
     setTool('select');
     syncHistory();
@@ -388,6 +453,7 @@ export const useEditor = defineStore('editor', () => {
   }
   function setMode(m: 'plan' | 'wiring') {
     mode.value = m;
+    front.value = null;
     setTool('select');
     selection.value = null;
   }
@@ -521,6 +587,7 @@ export const useEditor = defineStore('editor', () => {
   function removeSelection() {
     const sel = selection.value;
     if (!sel || !design.value || gestureFloor) return;
+    if (sel.type === 'area') return flash('An area follows from the walls around it: delete a wall or a label instead.');
     if (sel.type === 'wall') return removeSelectedWallPart(sel);
     if (sel.type === 'wire') {
       const w = design.value.wires.find((x) => x.id === sel.id);
@@ -531,6 +598,7 @@ export const useEditor = defineStore('editor', () => {
       if (sel.type === 'element') removeElement(d, wiring.value, sel.id);
       else if (sel.type === 'opening') d.openings = d.openings.filter((o) => o.id !== sel.id);
       else if (sel.type === 'room') d.rooms = d.rooms.filter((r) => r.id !== sel.id);
+      else if (sel.type === 'separator') d.separators = d.separators?.filter((s) => s.id !== sel.id);
       else if (sel.type === 'wire') d.wires = d.wires.filter((w) => w.id !== sel.id);
     });
     selection.value = null;
@@ -538,11 +606,12 @@ export const useEditor = defineStore('editor', () => {
   }
 
   // ---- wall edits
-  /** Every change to walls other than a drag goes through here: connected walls stay together, and openings and wiring elements follow. */
+  /** Every change to walls other than a drag goes through here: connected walls stay together, and openings, separators and wiring elements follow. */
   function changeWalls(d: FloorDesign, edit: wallEdit.WallEdit, opts?: Parameters<typeof editWalls>[2]) {
     const { walls, follow } = editWalls(d.walls, edit, opts);
     d.openings = carryOpenings(d.openings, d.walls, walls, follow);
     d.elements = carryElements(d.elements, d.walls, walls, follow);
+    if (d.separators) d.separators = carrySeparators(d.separators, d.walls, walls, follow);
     d.walls = walls;
   }
   /** Deletes the selected point, else the selected segment, else the whole wall. */
@@ -590,6 +659,19 @@ export const useEditor = defineStore('editor', () => {
     else if (shape() !== before) selection.value = { type: 'wall', id: v.id };
   }
 
+  // ---- separators
+  function addSeparatorPiece(a: Pt, b: Pt) {
+    mutate((d) => (d.separators = addPiece(d.separators ?? [], a, b, d.walls)));
+    view.areas = true;
+  }
+  /** Last step of dragging a point: pieces that were dragged to nothing go away. */
+  function finishSeparatorDrag() {
+    const d = design.value;
+    if (!d?.separators) return;
+    d.separators = tidySeparators(d.separators);
+    if (selection.value?.type === 'separator' && !d.separators.some((s) => s.id === selection.value!.id)) selection.value = null;
+  }
+
   // ---- doors and windows
   function addOpening(opening: Omit<Opening, 'id'>) {
     mutate((d) => d.openings.push({ id: uid(), ...opening }));
@@ -610,6 +692,14 @@ export const useEditor = defineStore('editor', () => {
     updateOpening(id, { pos, width });
   }
 
+  /** Puts a label on the plan; it names the area it is in. Returns its id. */
+  function addRoom(name: string, at: Pt) {
+    const id = uid();
+    mutate((d) => d.rooms.push({ id, name, x: at.x, y: at.y }));
+    view.rooms = true;
+    return id;
+  }
+
   /** Wipes the active floor's drawing ('all') or only its wiring; the plan image, scale and risers, which all floors share, are kept. */
   function clearFloor(scope: 'all' | 'wiring') {
     mutate((d) => {
@@ -618,6 +708,7 @@ export const useEditor = defineStore('editor', () => {
       if (scope === 'all') {
         d.walls = [];
         d.openings = [];
+        d.separators = [];
         d.rooms = [];
       }
     });
@@ -719,16 +810,17 @@ export const useEditor = defineStore('editor', () => {
       const found = result.walls.map((w) => ({ id: uid(), points: [{ x: w.x1, y: w.y1 }, { x: w.x2, y: w.y2 }], thickness: [w.thickness], kind: w.kind }));
       d.walls = wallEdit.applyEdit(found, wallEdit.mergeWalls({ loose: true }));
       d.openings = attachOpenings(result.openings.map((o) => ({ type: o.type, a: { x: o.x1, y: o.y1 }, b: { x: o.x2, y: o.y2 } })), d.walls);
+      d.separators = [];
       d.rooms = result.rooms.map((r) => ({ id: uid(), name: r.name, x: r.x, y: r.y }));
     });
     if (result.metersPerUnit && !floor.value?.scale) patchFloor({ scale: result.metersPerUnit });
   }
 
   return {
-    project, activeFloorId, showPlot, mode, tool, toolOpts, selection, linkingSwitchId, connectFromId, twinOfId, boxPanelId, circuitId, notice, saveState, canUndo, canRedo, view, prefs,
-    floor, design, below, wired, wiring, routes, floorSummaries, throughRiser, selectedElement,
-    flash, load, flush, setFloor, setTool, setMode, undo, redo, mutate, beginGesture, endGesture,
-    placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addOpening, updateOpening, setOpeningWidth, clearFloor, updateWiring,
+    project, activeFloorId, showPlot, mode, tool, toolOpts, selection, linkingSwitchId, connectFromId, twinOfId, openPanels, frontPanel, frontBox, circuitId, groupId, notice, saveState, canUndo, canRedo, view, prefs,
+    floor, design, areas, areasOf, selectedArea, below, wired, wiring, routes, floorSummaries, throughRiser, selectedElement,
+    showPanel, openPanel, closePanel, pickInBox, flash, load, flush, setFloor, setTool, setMode, undo, redo, mutate, beginGesture, endGesture,
+    placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addSeparatorPiece, finishSeparatorDrag, addOpening, updateOpening, setOpeningWidth, addRoom, clearFloor, updateWiring,
     setAnchor, addFloor, deleteFloor, patchFloor, uploadPlan, uploadPlot, applyDetection, supplyWire,
   };
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BoxBuild, El, Floor, PanelSetup, Project } from '../types';
 import { RANGES } from './enclosures';
-import { addIsolator, addRcd, circuitsOf, connectTo, deviceName, editBuild, layoutPanel, moveBehind, moveDevice, panelDevices, panelOf, rcdGroups, removeGroup, smallestFit, supplyCut, type Circuit } from './panel';
+import { addIsolator, addRcd, circuitWith, circuitsOf, connectTo, deviceName, editBuild, layoutPanel, moveBehind, moveDevice, panelDevices, panelOf, rcdGroups, removeGroup, smallestFit, supplyCut, type Circuit } from './panel';
 import { rebuildSwitchWires, resolveWiring, setSource } from './wiring';
 
 const settings = resolveWiring();
@@ -20,7 +20,7 @@ function house() {
 }
 const circuits = (p: Project) => circuitsOf(p, p.floors[0], 'm', settings);
 const many = (n: number, type: Circuit['type'] = 'socket', level = 0): Circuit[] =>
-  Array.from({ length: n }, (_, i) => ({ id: type + i + (level || ''), name: type + i, type, cut: 2.5, cable: 2.5, floor: { id: 'f' + level, idx: level, name: 'Floor ' + level } }));
+  Array.from({ length: n }, (_, i) => ({ id: type + i + (level || ''), name: type + i, short: type + i, fed: type + i, areas: [], type, cut: 2.5, cable: 2.5, floor: { id: 'f' + level, idx: level, name: 'Floor ' + level } }));
 const box = (id: string, type: 'socket_feeder' | 'light_feeder', x: number, level = 0): Circuit => ({ ...many(1, type, level)[0], id, name: id, box: { x, y: 0 } });
 const setup = (more: Partial<PanelSetup> = {}): PanelSetup => ({ range: 'custom', rows: 2, cols: 12, rcd: true, rcdBy: 'floor', ...more });
 /** Without the isolator, which most tests are not about. */
@@ -46,6 +46,112 @@ describe('circuits', () => {
     // The light itself on a thick cable: its switch run is still thin.
     p.floors[0].design.wires.find((w) => w.from === 'l')!.cut = 2.5;
     expect(cut('L')).toBe(1.5);
+  });
+});
+
+describe('the circuit of something on the plan', () => {
+  const p = house();
+  const on = (type: string, id: string, floor = p.floors[0]) => circuitWith(circuits(p), p, floor, 'm', { type, id });
+  const wireFrom = (id: string, floor = p.floors[0]) => floor.design.wires.find((w) => w.from === id)!.id;
+  it('is found for what it feeds, its box and its switches', () => {
+    expect(['s', 'S', 'l', 'L', 'k', 'cooker'].map((id) => on('element', id))).toEqual(['S', 'S', 'L', 'L', 'L', 'cooker']);
+    expect(['m', 'e', 'r'].map((id) => on('element', id))).toEqual([null, null, null]);
+    expect(on('wall', 's')).toBeNull();
+  });
+  it('is found for cables', () => {
+    expect(['s', 'S', 'l', 'k', 'm'].map((id) => on('wire', wireFrom(id)))).toEqual(['S', 'S', 'L', 'L', 'main']);
+    expect(on('wire', 'gone')).toBeNull();
+  });
+  it('is found on and from another floor', () => {
+    const up = p.floors[1];
+    expect(on('element', 's2', up)).toBe('S2');
+    expect(on('wire', wireFrom('S2', up) + ':leg')).toBe('S2');
+    expect(on('element', 's2')).toBeNull();
+  });
+});
+
+describe('names of circuits', () => {
+  /** Rooms of 3 x 3 m side by side, named after the list; null for one without a label. Room n goes from 300n to 300n + 300. */
+  const withRooms = (f: Floor, names: (string | null)[]) => {
+    const end = names.length * 300;
+    const line = (...points: [number, number][]) => ({ id: points.join(), points: points.map(([x, y]) => ({ x, y })), thickness: points.slice(1).map(() => 10) });
+    f.design.walls = [line([0, 0], [end, 0], [end, 300], [0, 300], [0, 0]), ...names.slice(1).map((_, i) => line([300 * (i + 1), 0], [300 * (i + 1), 300]))];
+    f.design.rooms = names.flatMap((name, i) => (name ? [{ id: 'room' + i, name, x: 300 * i + 150, y: 50 }] : []));
+    return f;
+  };
+  const inRoom = (n: number) => ({ x: 300 * n + 150, y: 150 });
+  /** A main box with circuits, each a local box, if asked for, with what it feeds: kind and room. */
+  const home = (rooms: (string | null)[], list: { box?: 'sockets' | 'lighting'; label?: string; in?: number; feeds: [El['kind'], number][] }[]) => {
+    const f = withRooms(floor('Ground', 0, [el('e', 'power_entry'), el('m', 'main_box')]), rooms);
+    const links: [string, string][] = [['m', 'e']];
+    list.forEach((c, i) => {
+      const top = c.box ? 'box' + i : 'm';
+      if (c.box) f.design.elements.push(el(top, 'local_box', { boxType: c.box, label: c.label, ...inRoom(c.in ?? 0) }));
+      if (c.box) links.push([top, 'm']);
+      c.feeds.forEach(([kind, room], k) => {
+        f.design.elements.push(el(`${i}-${k}`, kind, { ...inRoom(room), label: c.box ? undefined : c.label }));
+        links.push([`${i}-${k}`, top]);
+      });
+    });
+    for (const [child, source] of links) expect(setSource(f.design, child, source)).toBeNull();
+    return { floors: [f], settings: {} } as unknown as Project;
+  };
+  const names = (p: Project) => circuits(p).map((c) => c.name);
+
+  it('say which areas they serve, wherever the box hangs', () => {
+    expect(names(home(['Kitchen', 'Hall'], [{ box: 'sockets', in: 1, feeds: [['socket', 0], ['socket', 0]] }]))).toEqual(['Kitchen sockets']);
+    expect(names(home(['Kitchen', 'Hall'], [{ box: 'sockets', feeds: [['socket', 0], ['socket', 1], ['socket', 1]] }]))).toEqual(['Hall + Kitchen sockets']);
+    const [c] = circuits(home(['Kitchen', 'Hall', 'Bath'], [{ box: 'lighting', feeds: [['light', 0], ['light', 0], ['light', 1], ['light', 2]] }]));
+    expect([c.name, c.short, c.fed]).toEqual(['Kitchen + 2 more lights', 'Kitchen + 2 more', 'Lighting box 1']);
+    expect(c.areas).toEqual([{ name: 'Kitchen', count: 2 }, { name: 'Hall', count: 1 }, { name: 'Bath', count: 1 }]);
+  });
+  it('join the labels of one area', () => {
+    const p = home(['Kitchen'], [{ box: 'sockets', feeds: [['socket', 0], ['socket', 0]] }]);
+    p.floors[0].design.rooms.push({ id: 'l', name: 'Living Room', x: 100, y: 200 });
+    expect(names(p)).toEqual(['Kitchen, Living Room sockets']);
+  });
+  it('go by the separators in an open space', () => {
+    const p = home(['Kitchen'], [{ box: 'sockets', feeds: [['socket', 0], ['socket', 0]] }, { box: 'sockets', feeds: [['socket', 0], ['socket', 0]] }]);
+    const d = p.floors[0].design;
+    d.rooms.push({ id: 'l', name: 'Living Room', x: 250, y: 200 });
+    for (const e of d.elements) if (e.id.startsWith('1-')) e.x = 250;
+    expect(names(p)).toEqual(['Kitchen, Living Room sockets 1', 'Kitchen, Living Room sockets 2']);
+    d.separators = [{ id: 's', points: [{ x: 200, y: 0 }, { x: 200, y: 300 }] }];
+    expect(names(p)).toEqual(['Kitchen sockets', 'Living Room sockets']);
+  });
+  it('say what is on them', () => {
+    expect(names(home(['Bath'], [{ feeds: [['socket', 0]] }, { box: 'lighting', feeds: [['fan', 0]] }]))).toEqual(['Bath socket', 'Bath fan']);
+    expect(names(home(['Bath'], [{ box: 'lighting', feeds: [['light', 0], ['fan', 0]] }]))).toEqual(['Bath lights']);
+  });
+  it('are numbered when they would be the same', () => {
+    const c = circuits(home(['Kitchen'], [{ box: 'sockets', feeds: [['socket', 0], ['socket', 0]] }, { box: 'sockets', feeds: [['socket', 0], ['socket', 0]] }, { box: 'lighting', feeds: [['light', 0]] }]));
+    expect(c.map((x) => [x.name, x.short])).toEqual([['Kitchen sockets 1', 'Kitchen 1'], ['Kitchen sockets 2', 'Kitchen 2'], ['Kitchen light', 'Kitchen']]);
+  });
+  it('can be told apart on the devices too', () => {
+    const one = circuits(home(['Kitchen'], [{ box: 'sockets', feeds: [['socket', 0], ['socket', 0]] }, { feeds: [['socket', 0]] }]));
+    expect(one.map((c) => [c.name, c.short])).toEqual([['Kitchen sockets 1', 'Kitchen 1'], ['Kitchen socket 2', 'Kitchen 2']]);
+    const p = house();
+    for (const f of p.floors) withRooms(f, ['Hall']).design.elements.forEach((e) => Object.assign(e, inRoom(0)));
+    expect(circuits(p).map((c) => c.short)).toEqual(['Hall', 'Hall (Upstairs)', 'Cooker', 'Hall']);
+  });
+  it('are the user\'s own where there is a label', () => {
+    expect(names(home(['Kitchen'], [{ label: 'Cooker', feeds: [['socket', 0]] }, { box: 'sockets', label: 'Worktop', feeds: [['socket', 0]] }]))).toEqual(expect.arrayContaining(['Cooker', 'Worktop']));
+  });
+  it('stay those of the boxes without a labeled area', () => {
+    expect(names(home([null], [{ box: 'sockets', feeds: [['socket', 0]] }, { box: 'lighting', feeds: [] }]))).toEqual(['Socket box 1', 'Lighting box 2']);
+    expect(names(home(['Hall', null], [{ box: 'sockets', feeds: [['socket', 0], ['socket', 1], ['socket', 1]] }]))).toEqual(['Area 1 + Hall sockets']);
+  });
+  it('do not depend on where the switches are', () => {
+    const p = home(['Bath', 'Hall'], [{ box: 'lighting', feeds: [['light', 0]] }]);
+    p.floors[0].design.elements.push(el('k', 'switch', { ...inRoom(1), controls: ['0-0'] }));
+    rebuildSwitchWires(p.floors[0].design, settings);
+    expect(names(p)).toEqual(['Bath light']);
+  });
+  it('have the floor, when that is another one', () => {
+    const p = house();
+    withRooms(p.floors[1], ['Bedroom']);
+    Object.assign(p.floors[1].design.elements.find((e) => e.id === 's2')!, inRoom(0));
+    expect(circuits(p).find((c) => c.id === 'S2')).toMatchObject({ name: 'Bedroom socket (Upstairs)', short: 'Bedroom', fed: 'Socket box 1 (Upstairs)' });
   });
 });
 
