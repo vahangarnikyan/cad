@@ -304,7 +304,7 @@ function toggleAlign() {
 }
 
 const wallTool = useWallTool({ tool: 'wall', snapTo: (p, from, reach) => snapToWalls(p, from, design.value.walls, reach), add: (a, b) => ed.addWallSegment(a, b, wallThickness.value), hover, shiftDown, upp, reach: snapR });
-const { start: draftStart, preview: draftEnd } = wallTool;
+const { start: draftStart, preview: draftEnd, target: wallTarget } = wallTool;
 const separatorTool = useWallTool({ tool: 'separator', snapTo: (p, from, reach) => snapSeparator(p, design.value.walls, design.value.separators ?? [], from ? [from] : [], reach), add: ed.addSeparatorPiece, hover, shiftDown, upp, reach: snapR });
 const { start: separatorStart, preview: separatorEnd, target: separatorTarget } = separatorTool;
 const separatorDrag = useSeparatorDrag({ reach: snapR });
@@ -914,6 +914,9 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
       <g v-if="draftStart" class="draft">
         <line v-if="draftEnd" :x1="draftStart.x" :y1="draftStart.y" :x2="draftEnd.x" :y2="draftEnd.y" :stroke-width="wallThickness" />
         <circle :cx="draftStart.x" :cy="draftStart.y" :r="4 * upp" />
+      </g>
+      <g v-if="wallTarget" class="snap-marks">
+        <circle class="hit" :cx="wallTarget.x" :cy="wallTarget.y" :r="6 * upp" />
       </g>
       <g v-if="separatorStart" class="separator draft">
         <polyline v-if="separatorEnd" class="line" :points="`${separatorStart.x},${separatorStart.y} ${separatorEnd.x},${separatorEnd.y}`" />
