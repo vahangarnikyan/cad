@@ -221,6 +221,14 @@ svg .ghost { opacity: 0.55; pointer-events: none; }
 .box-body { display: flex; min-height: 0; overflow: auto; }
 .box-main { flex: 1; min-width: 0; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
 .box-side { width: 220px; flex: none; padding: 12px 14px; border-left: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px; }
+.box-view { flex: none; }
+.box-view button { padding: 4px 12px; white-space: nowrap; }
+.parts { max-width: 860px; }
+.parts td, .parts th { padding: 5px 16px 5px 0; vertical-align: top; }
+.parts td:nth-child(-n + 2) { white-space: nowrap; }
+.parts td:nth-child(3), .parts th:nth-child(3) { text-align: right; }
+.parts td:last-child, .parts th:last-child { width: 100%; text-align: left; white-space: normal; }
+.parts td:last-child { color: var(--muted); }
 .board { overflow-x: auto; padding-bottom: 4px; }
 .board-in { display: flex; flex-direction: column; gap: 10px; }
 .board-in.wired { position: relative; }

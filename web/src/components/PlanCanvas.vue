@@ -35,9 +35,10 @@ function toWorld(e: { clientX: number; clientY: number }): Pt {
   return { x: vb.x + (e.clientX - r.left) * upp.value, y: vb.y + (e.clientY - r.top) * upp.value };
 }
 
-function fit() {
+/** The part of the plan that shows the whole floor. */
+function wholeFloor() {
   const f = ed.floor;
-  if (!f || !size.w) return;
+  if (!f || !size.w) return null;
   let b = { x: 0, y: 0, w: 2000, h: 1400 };
   // Everything drawn, and the plan image while it is shown.
   const pts: Pt[] = [...f.design.elements, ...f.design.rooms];
@@ -54,19 +55,27 @@ function fit() {
     b = { x, y, w: Math.max(Math.max(...xs) - x, 200), h: Math.max(Math.max(...ys) - y, 200) };
   }
   const aspect = size.w / size.h;
-  if (b.w / b.h > aspect) {
-    vb.w = b.w * 1.12;
-    vb.h = vb.w / aspect;
-  } else {
-    vb.h = b.h * 1.12;
-    vb.w = vb.h * aspect;
-  }
-  vb.x = b.x + b.w / 2 - vb.w / 2;
-  vb.y = b.y + b.h / 2 - vb.h / 2;
+  const w = Math.max(b.w, b.h * aspect) * 1.12;
+  const h = w / aspect;
+  return { x: b.x + b.w / 2 - w / 2, y: b.y + b.h / 2 - h / 2, w, h };
+}
+function fit() {
+  const all = wholeFloor();
+  if (all) Object.assign(vb, all);
 }
 
+/** Widest view: wiring needs little more than the floor, but at least 15 m to have room on an empty one. */
+const widest = computed(() => {
+  const all = ed.mode === 'wiring' ? wholeFloor() : null;
+  return all ? Math.max(all.w * 1.5, 15 / effectiveScale(ed.floor!)) : 400000;
+});
+watch(() => ed.mode, () => {
+  if (vb.w > widest.value) zoomCenter(widest.value / vb.w);
+});
+
 function zoomAt(factor: number, c: Pt) {
-  const w = Math.min(Math.max(vb.w * factor, 30), 400000);
+  // A view that is wider already, because something was deleted, stays as it is.
+  const w = Math.min(Math.max(vb.w * factor, 30), Math.max(widest.value, factor > 1 ? vb.w : 0));
   const k = w / vb.w;
   vb.x = c.x - (c.x - vb.x) * k;
   vb.y = c.y - (c.y - vb.y) * k;
@@ -745,7 +754,7 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
     </form>
 
     <div class="hud zoom">
-      <button class="btn icon" title="Zoom out" @click="zoomCenter(1.25)">−</button>
+      <button class="btn icon" title="Zoom out" :disabled="vb.w >= widest * 0.999" @click="zoomCenter(1.25)">−</button>
       <button class="btn icon" title="Zoom in" @click="zoomCenter(0.8)">+</button>
       <button class="btn" title="Fit to view (F)" @click="fit">Fit</button>
     </div>

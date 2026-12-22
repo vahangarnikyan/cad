@@ -7,6 +7,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { CUSTOM, CUSTOM_LIMITS, RANGES, sizesOf } from '../lib/enclosures';
 import { addIsolator, addRcd, BREAKER_RATINGS, MAIN_RATINGS, circuitsOf, connectTo, deviceName as nameOf, editBuild, isSocketCircuit, layoutPanel, maxRating, modulesOf, moveBehind, moveDevice, panelDevices, panelOf, placeKey, placesOf, removeGroup, smallestFit, supplyCut, usualRating, type Device } from '../lib/panel';
 import { BAR_HEIGHT, boxWiring, CABLE_HEIGHT, CABLE_WIDTH, MODULE, PAD, wireWidth, type BoxWire } from '../lib/boxWiring';
+import { partsOf, partsText } from '../lib/parts';
 import { cableColor, cutLabel, elementName } from '../lib/wiring';
 import { useEditor } from '../stores/editor';
 import type { BoxBuild, El, RcdBy } from '../types';
@@ -24,6 +25,22 @@ const used = computed(() => modulesOf(layout.value.rows.flat().map((s) => s.devi
 const missing = computed(() => modulesOf(layout.value.overflow));
 const better = computed(() => (missing.value ? smallestFit(devices.value, setup.value.range, setup.value.cols, setup.value.places) : null));
 const openSockets = computed(() => devices.value.filter((d) => d.circuit && isSocketCircuit(d.circuit) && !d.group).length);
+
+// ---- parts list
+const view = ref<'box' | 'parts'>('box');
+const parts = computed(() => partsOf(devices.value, setup.value));
+function show(v: 'box' | 'parts') {
+  selectGroup(null);
+  view.value = v;
+}
+async function copyParts() {
+  try {
+    await navigator.clipboard.writeText(partsText(parts.value));
+    ed.flash('Parts list copied.');
+  } catch {
+    ed.flash('The browser did not allow copying. Select the list and copy it by hand.', 'error');
+  }
+}
 
 // ---- size
 const sizes = computed(() => sizesOf(setup.value.range));
@@ -246,6 +263,10 @@ const rowStyle = (i: number, over: boolean) => {
   <section class="box-panel" aria-label="Main box">
     <header class="box-head">
       <h3>{{ elementName(ed.design!, box) }}</h3>
+      <div class="segmented box-view">
+        <button type="button" :class="{ active: view === 'box' }" @click="show('box')">Box</button>
+        <button type="button" :class="{ active: view === 'parts' }" @click="show('parts')">Parts list</button>
+      </div>
       <select class="box-range" aria-label="Manufacturer and range" :value="setup.range" @change="(e) => setRange((e.target as HTMLSelectElement).value)">
         <option v-for="r in RANGES" :key="r.id" :value="r.id">{{ r.maker }} {{ r.name }}</option>
         <option :value="CUSTOM">Custom size</option>
@@ -266,12 +287,13 @@ const rowStyle = (i: number, over: boolean) => {
           <option value="off">No RCDs</option>
         </select>
       </label>
-      <button class="btn small" title="Add a switch-disconnector, to turn off everything behind it by hand" @click="add(addIsolator)">+ Isolator</button>
-      <button class="btn small" title="Add a 30 mA residual current device, to protect a group of circuits" @click="add((b) => addRcd(b))">+ RCD</button>
-      <label class="check"><input v-model="showWires" type="checkbox" /> Show wiring</label>
+      <button v-if="view === 'box'" class="btn small" title="Add a switch-disconnector, to turn off everything behind it by hand" @click="add(addIsolator)">+ Isolator</button>
+      <button v-if="view === 'box'" class="btn small" title="Add a 30 mA residual current device, to protect a group of circuits" @click="add((b) => addRcd(b))">+ RCD</button>
+      <label v-if="view === 'box'" class="check"><input v-model="showWires" type="checkbox" /> Show wiring</label>
       <span class="muted small">{{ used }} of {{ total }} modules used</span>
       <div class="spacer"></div>
-      <button v-if="setup.places" class="btn small" title="Put all devices in their automatic places: each next to what it is connected to" @click="ed.updatePanel(box.id, { places: undefined })">Reset layout</button>
+      <button v-if="view === 'parts'" class="btn small" @click="copyParts">Copy list</button>
+      <button v-if="view === 'box' && setup.places" class="btn small" title="Put all devices in their automatic places: each next to what it is connected to" @click="ed.updatePanel(box.id, { places: undefined })">Reset layout</button>
       <button class="btn icon ghost" title="Close (Esc)" aria-label="Close" @click="ed.boxPanelId = null">×</button>
     </header>
 
@@ -284,7 +306,16 @@ const rowStyle = (i: number, over: boolean) => {
         </div>
         <p v-if="openSockets" class="callout warn small">{{ openSockets }} socket circuit{{ openSockets === 1 ? ' has' : 's have' }} no RCD.</p>
         <p v-if="!circuits.length" class="muted small">No cables leave this box yet. Each one gets its own breaker here.</p>
-        <div ref="board" class="board">
+        <template v-if="view === 'parts'">
+          <table class="table parts">
+            <thead><tr><th>Part</th><th>Type</th><th>Qty</th><th>For</th></tr></thead>
+            <tbody>
+              <tr v-for="p in parts" :key="p.part + p.spec"><td>{{ p.part }}</td><td>{{ p.spec }}</td><td>{{ p.count }}</td><td>{{ p.use }}</td></tr>
+            </tbody>
+          </table>
+          <p class="muted small">Many enclosures come with an earth and a neutral bar: check before buying more. Ask your electrician which breaker curve (B or C) you need, and have the list checked against local rules.</p>
+        </template>
+        <div v-else ref="board" class="board">
          <div class="board-in" :class="{ wired: wiring }" :style="wiring ? { width: `${wiring.width}px`, height: `${wiring.height + (missing ? 120 : 0)}px` } : {}">
           <div v-for="(r, i) in drawn" :key="i" class="board-row" :class="{ over: r.over }" :style="{ gridTemplateColumns: `repeat(${r.over ? missing : setup.cols}, ${MODULE}px)`, ...rowStyle(i, r.over) }">
             <button
@@ -340,7 +371,7 @@ const rowStyle = (i: number, over: boolean) => {
         </div>
       </div>
 
-      <aside class="box-side">
+      <aside v-if="view === 'box'" class="box-side">
         <template v-if="selected">
           <h3>{{ nameOf(selected) }}</h3>
           <label class="field">
