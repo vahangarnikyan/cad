@@ -12,6 +12,8 @@ import * as wallEdit from '../lib/walls/edit';
 import { isClosed, isLegacyWalls, normalizeWalls, type Vertex } from '../lib/walls/model';
 import { carryElements, reseatElements } from '../lib/walls/mounts';
 import { attachOpenings, carryOpenings, findRoom, isLoose, placeOpenings } from '../lib/walls/openings';
+import { carryDimensions } from '../lib/dimensions';
+import { UNITS, type Unit } from '../lib/units';
 import { addPiece, carrySeparators, tidySeparators } from '../lib/walls/separators';
 import { editWalls, nodeOf, type Ties } from '../lib/walls/ties';
 import { planRoutes, type Routes } from '../lib/routing';
@@ -31,11 +33,11 @@ import { effectiveScale,
   supplyWire,
   wireLength,
 } from '../lib/wiring';
-import type { BoxType, CircuitSetup, DetectionResult, El, ElKind, Floor, FloorDesign, Opening, PanelSetup, Project, Pt, WiringSettings } from '../types';
+import type { BoxType, CircuitSetup, DetectionResult, Dimension, El, ElKind, Floor, FloorDesign, Opening, PanelSetup, Project, Pt, WiringSettings } from '../types';
 
-export type Tool = 'select' | 'wall' | Opening['type'] | 'calibrate' | 'ruler' | 'anchor' | 'room' | 'separator' | 'connect' | ElKind;
+export type Tool = 'select' | 'wall' | Opening['type'] | 'calibrate' | 'ruler' | 'anchor' | 'room' | 'separator' | 'dimension' | 'connect' | ElKind;
 /** For a wall: seg is the segment that was clicked, point a selected point of the polyline. For an area: id is its key. */
-export type Selection = { type: 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator'; id: string; seg?: number; point?: number } | null;
+export type Selection = { type: 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator' | 'dimension'; id: string; seg?: number; point?: number } | null;
 
 /** A panel in the sidebar that can be closed. id: the element it is about. */
 export interface SidePanelTab {
@@ -52,6 +54,7 @@ const defaultView = {
   openings: true,
   rooms: true,
   areas: true,
+  dimensions: true,
   wires: true,
   sockets: true,
   lights: true,
@@ -77,8 +80,9 @@ const PREFS_KEY = 'area53.prefs';
  * Editor preferences kept in this browser, in screen pixels.
  * snapDistance: 0 turns snapping off. align: whether dragged wall points line up with walls further away, and
  * alignDistance: from how close. cableGap: the space between parallel cables; 0 lets them touch.
+ * units: what lengths are shown and typed in.
  */
-const defaultPrefs = { snapDistance: 12, align: true, alignDistance: 8, cableGap: 5 };
+const defaultPrefs = { snapDistance: 12, align: true, alignDistance: 8, cableGap: 5, units: 'm' as Unit };
 export const PREF_MAX = { snapDistance: 40, alignDistance: 40, cableGap: 20 };
 /** A whole number of pixels within the preference's range. */
 export const clampPref = (key: keyof typeof PREF_MAX, value: unknown) => Math.min(PREF_MAX[key], Math.max(0, Math.round(Number(value) || 0)));
@@ -89,6 +93,7 @@ function loadPrefs(): typeof defaultPrefs {
     p.align = p.align !== false;
     p.alignDistance = clampPref('alignDistance', p.alignDistance);
     p.cableGap = clampPref('cableGap', p.cableGap);
+    if (!UNITS.includes(p.units)) p.units = defaultPrefs.units;
     return p;
   } catch {
     return { ...defaultPrefs };
@@ -100,7 +105,7 @@ function normalize(d: Partial<FloorDesign> | null | undefined): FloorDesign {
   const walls = wallEdit.applyEdit(normalizeWalls(d?.walls), isLegacyWalls(d?.walls) ? wallEdit.mergeWalls() : wallEdit.tidy);
   // Openings saved as two points on the plan go into the wall they lie on.
   const openings = (d?.openings ?? []).flatMap((o) => (isLoose(o) ? attachOpenings([o], walls) : [o]));
-  return { walls, openings, rooms: d?.rooms ?? [], separators: d?.separators ?? [], elements: reseatElements(d?.elements ?? [], walls), wires: d?.wires ?? [], ...(d?.anchor && { anchor: d.anchor }) };
+  return { walls, openings, rooms: d?.rooms ?? [], separators: d?.separators ?? [], dimensions: d?.dimensions ?? [], elements: reseatElements(d?.elements ?? [], walls), wires: d?.wires ?? [], ...(d?.anchor && { anchor: d.anchor }) };
 }
 
 export const useEditor = defineStore('editor', () => {
@@ -602,6 +607,7 @@ export const useEditor = defineStore('editor', () => {
       else if (sel.type === 'opening') d.openings = d.openings.filter((o) => o.id !== sel.id);
       else if (sel.type === 'room') d.rooms = d.rooms.filter((r) => r.id !== sel.id);
       else if (sel.type === 'separator') d.separators = d.separators?.filter((s) => s.id !== sel.id);
+      else if (sel.type === 'dimension') d.dimensions = d.dimensions?.filter((x) => x.id !== sel.id);
       else if (sel.type === 'wire') d.wires = d.wires.filter((w) => w.id !== sel.id);
     });
     selection.value = null;
@@ -609,13 +615,15 @@ export const useEditor = defineStore('editor', () => {
   }
 
   // ---- wall edits
-  /** Every change to walls other than a drag goes through here: connected walls stay together, and openings, separators and wiring elements follow. */
+  /** Every change to walls other than a drag goes through here: connected walls stay together, and openings, separators, dimensions and wiring elements follow. */
   function changeWalls(d: FloorDesign, edit: wallEdit.WallEdit, opts?: Parameters<typeof editWalls>[2]) {
     const { walls, follow } = editWalls(d.walls, edit, opts);
+    const before = { ...d };
     d.openings = carryOpenings(d.openings, d.walls, walls, follow);
     d.elements = carryElements(d.elements, d.walls, walls, follow);
     if (d.separators) d.separators = carrySeparators(d.separators, d.walls, walls, follow);
     d.walls = walls;
+    if (d.dimensions) d.dimensions = carryDimensions(d.dimensions, before, d, follow);
   }
   /** Deletes the selected point, else the selected segment, else the whole wall. */
   function removeSelectedWallPart({ id, point, seg }: { id: string; point?: number; seg?: number }) {
@@ -675,14 +683,21 @@ export const useEditor = defineStore('editor', () => {
     if (selection.value?.type === 'separator' && !d.separators.some((s) => s.id === selection.value!.id)) selection.value = null;
   }
 
+  // ---- dimensions
+  function addDimension(dimension: Omit<Dimension, 'id'>) {
+    mutate((d) => (d.dimensions = [...(d.dimensions ?? []), { id: uid(), ...dimension }]));
+    view.dimensions = true;
+  }
+
   // ---- doors and windows
   function addOpening(opening: Omit<Opening, 'id'>) {
     mutate((d) => d.openings.push({ id: uid(), ...opening }));
   }
   function updateOpening(id: string, patch: Partial<Opening>) {
     mutate((d) => {
-      const o = d.openings.find((x) => x.id === id);
-      if (o) Object.assign(o, patch);
+      const before = { ...d };
+      d.openings = d.openings.map((o) => (o.id === id ? { ...o, ...patch } : o));
+      if (d.dimensions) d.dimensions = carryDimensions(d.dimensions, before, d);
     });
   }
   /** width in plan units. The opening grows from its middle, and shifts if something is in the way. */
@@ -712,6 +727,7 @@ export const useEditor = defineStore('editor', () => {
         d.walls = [];
         d.openings = [];
         d.separators = [];
+        d.dimensions = [];
         d.rooms = [];
       }
     });
@@ -814,6 +830,7 @@ export const useEditor = defineStore('editor', () => {
       d.walls = wallEdit.applyEdit(found, wallEdit.mergeWalls({ loose: true }));
       d.openings = attachOpenings(result.openings.map((o) => ({ type: o.type, a: { x: o.x1, y: o.y1 }, b: { x: o.x2, y: o.y2 } })), d.walls);
       d.separators = [];
+      d.dimensions = [];
       d.rooms = result.rooms.map((r) => ({ id: uid(), name: r.name, x: r.x, y: r.y }));
     });
     if (result.metersPerUnit && !floor.value?.scale) patchFloor({ scale: result.metersPerUnit });
@@ -823,7 +840,7 @@ export const useEditor = defineStore('editor', () => {
     project, activeFloorId, showPlot, mode, tool, toolOpts, selection, linkingSwitchId, connectFromId, twinOfId, openPanels, frontPanel, frontBox, circuitId, groupId, notice, saveState, canUndo, canRedo, view, prefs,
     floor, design, areas, areasOf, selectedArea, below, wired, wiring, routes, floorSummaries, throughRiser, selectedElement,
     showPanel, openPanel, closePanel, pickInBox, flash, load, flush, setFloor, setTool, setMode, undo, redo, mutate, beginGesture, endGesture,
-    placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addSeparatorPiece, finishSeparatorDrag, addOpening, updateOpening, setOpeningWidth, addRoom, clearFloor, updateWiring,
+    placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addSeparatorPiece, finishSeparatorDrag, addDimension, addOpening, updateOpening, setOpeningWidth, addRoom, clearFloor, updateWiring,
     setAnchor, addFloor, deleteFloor, patchFloor, uploadPlan, uploadPlot, applyDetection, supplyWire,
   };
 });

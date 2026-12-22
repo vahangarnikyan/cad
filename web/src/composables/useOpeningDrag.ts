@@ -1,8 +1,9 @@
 import { type Ref } from 'vue';
+import { carryDimensions } from '../lib/dimensions';
 import { findRoom, placeOpenings, positionOn, resizeOpening, type PlacedOpening } from '../lib/walls/openings';
 import { snapToBody } from '../lib/walls/snapping';
 import { useEditor } from '../stores/editor';
-import type { Pt } from '../types';
+import type { FloorDesign, Pt } from '../types';
 
 interface Session {
   id: string;
@@ -12,6 +13,7 @@ interface Session {
   started: boolean;
   /** Where on the opening it was grabbed, along the wall from its middle. */
   grip: number;
+  before: Pick<FloorDesign, 'walls' | 'openings' | 'separators' | 'dimensions'>;
 }
 
 /**
@@ -26,21 +28,27 @@ export function useOpeningDrag(o: { placed: Ref<PlacedOpening[]>; scale: Ref<num
   function start(id: string, p: Pt, e: PointerEvent, edge: Session['edge'] = null) {
     const at = find(id);
     if (!at) return false;
-    session = { id, edge, from: { clientX: e.clientX, clientY: e.clientY }, started: false, grip: positionOn(at.seg, p) - (at.from + at.to) / 2 };
+    const { walls, openings, separators, dimensions } = ed.design!;
+    session = { before: JSON.parse(JSON.stringify({ walls, openings, separators, dimensions })), id, edge, from: { clientX: e.clientX, clientY: e.clientY }, started: false, grip: positionOn(at.seg, p) - (at.from + at.to) / 2 };
     return true;
   }
 
   function move(p: Pt, e: PointerEvent) {
     const s = session;
     const d = ed.design;
-    const at = s && find(s.id);
-    const target = s && d?.openings.find((x) => x.id === s.id);
-    if (!s || !d || !at || !target) return;
+    if (!s || !d) return;
     if (!s.started) {
       if (Math.hypot(e.clientX - s.from.clientX, e.clientY - s.from.clientY) < 4) return;
       s.started = true;
       ed.beginGesture();
     }
+    slide(s, d, p);
+    if (s.before.dimensions) d.dimensions = carryDimensions(s.before.dimensions, s.before, d);
+  }
+  function slide(s: Session, d: FloorDesign, p: Pt) {
+    const at = find(s.id);
+    const target = d.openings.find((x) => x.id === s.id);
+    if (!at || !target) return;
     if (s.edge) return void Object.assign(target, resizeOpening(at, s.edge, p, d.walls, d.openings, 0.2 / o.scale.value));
 
     // It changes walls only when the cursor is inside another wall and outside its own.

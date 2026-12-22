@@ -4,11 +4,12 @@ import type { Contact, ContactRef, Joints } from '../lib/walls/joints';
 import { isClosed, isEnd, isVertex, wallSegments, type Vertex } from '../lib/walls/model';
 import { carryElements } from '../lib/walls/mounts';
 import { carryOpenings } from '../lib/walls/openings';
+import { carryDimensions } from '../lib/dimensions';
 import { carrySeparators } from '../lib/walls/separators';
 import { alignSquare, alignToContacts, AXES, crossingOnSegment, restingOn, snapToBody, snapToContact, squareOnSegment, type Axis } from '../lib/walls/snapping';
 import { connectedNodes, contactPos, findTies, keepTies, nodeOf, placeByContact, releaseVertex, type Placement, type Ties } from '../lib/walls/ties';
 import { useEditor } from '../stores/editor';
-import type { El, Opening, Pt, Separator, Wall, WallSeg } from '../types';
+import type { Dimension, El, Opening, Pt, Separator, Wall, WallSeg } from '../types';
 
 interface Session {
   /** The contact that was grabbed. */
@@ -18,7 +19,7 @@ interface Session {
   /** What was connected when the drag began, minus whatever Alt has pulled free. */
   ties: Ties;
   /** The drawing when the drag began. Openings and wiring elements are carried from here, so squeezing a wall and pulling it back loses nothing. */
-  before: { walls: Wall[]; openings: Opening[]; elements: El[]; separators?: Separator[] };
+  before: { walls: Wall[]; openings: Opening[]; elements: El[]; separators?: Separator[]; dimensions?: Dimension[] };
   /** The segment this end rests on and slides along. */
   host: { id: string; index: number } | null;
 }
@@ -69,7 +70,7 @@ export function useWallDrag(o: { joints: Ref<Joints>; upp: Ref<number>; reach: R
     const grabbed = [...handles.value].sort((a, b) => dist(p, a.p) - dist(p, b.p))[0];
     if (!grabbed) return false;
     const self: ContactRef = { id: grabbed.id, idx: grabbed.idx, part: grabbed.part };
-    session = { self, from: { clientX: e.clientX, clientY: e.clientY }, started: false, ties: findTies(walls), before: JSON.parse(JSON.stringify({ walls, openings: ed.design!.openings, elements: ed.design!.elements, separators: ed.design!.separators })), host: null };
+    session = { self, from: { clientX: e.clientX, clientY: e.clientY }, started: false, ties: findTies(walls), before: JSON.parse(JSON.stringify({ walls, openings: ed.design!.openings, elements: ed.design!.elements, separators: ed.design!.separators, dimensions: ed.design!.dimensions })), host: null };
     if (canRest(session)) {
       const seg = restingOn(wall.value!.points[self.idx], walls.filter((w) => w.id !== self.id));
       session.host = seg && { id: seg.wall.id, index: seg.index };
@@ -122,6 +123,7 @@ export function useWallDrag(o: { joints: Ref<Joints>; upp: Ref<number>; reach: R
     ed.design!.openings = carryOpenings(s.before.openings, s.before.walls, walls);
     ed.design!.elements = carryElements(s.before.elements, s.before.walls, walls);
     if (s.before.separators) ed.design!.separators = carrySeparators(s.before.separators, s.before.walls, walls);
+    if (s.before.dimensions) ed.design!.dimensions = carryDimensions(s.before.dimensions, s.before, ed.design!);
   }
 
   function moveWalls(s: Session, walls: Wall[], p: Pt, e: PointerEvent) {

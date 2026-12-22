@@ -33,19 +33,21 @@ function hostsOf(p: Pt, segs: WallSeg[]): Host[] {
     })
     .sort((a, b) => Math.hypot(a.over, a.off) - Math.hypot(b.over, b.off));
 }
+/** On the centerline or one of the faces. */
+const onLine = ({ seg, over, off }: Host) => Math.abs(over) < SAME && (Math.abs(off) < SAME || Math.abs(Math.abs(off) - seg.thickness / 2) < SAME);
 const CORNERS = ['c', 'plus', 'minus'] as const;
 /** The wall ends that have p as their middle or as one of their corners. */
 const cornersOf = (p: Pt, { segs, ends }: Joints) =>
   segs.flatMap((seg, i) => ([0, 1] as const).flatMap((end) => CORNERS.filter((part) => dist(ends[i][end][part], p) < SAME).map((part) => ({ seg, end, part }))));
 /** Outer corners lie outside the segments themselves. */
-const isOnWall = (p: Pt, joints: Joints) => hostsOf(p, joints.segs).length > 0 || cornersOf(p, joints).length > 0;
+export const isOnWall = (p: Pt, joints: Joints) => hostsOf(p, joints.segs).length > 0 || cornersOf(p, joints).length > 0;
 
 /**
  * Where a point of a separator goes from p. On walls that is the centerline or one of the two faces, first of all where
  * they end or cross; on other separators the line itself. Otherwise it is lined up with its neighbours.
- * landed: on a wall or separator.
+ * points: more places to go to, like corners. landed: on a wall, a separator or one of the points.
  */
-export function snapSeparator(p: Pt, walls: Wall[], separators: Separator[], neighbours: Pt[], reach: number): { pt: Pt; landed: boolean } {
+export function snapSeparator(p: Pt, walls: Wall[], separators: Separator[], neighbours: Pt[], reach: number, points: Pt[] = []): { pt: Pt; landed: boolean } {
   if (reach <= 0) return { pt: p, landed: false };
   type Line = { a: Pt; b: Pt };
   const lines = new Map<string, Line[]>();
@@ -63,7 +65,7 @@ export function snapSeparator(p: Pt, walls: Wall[], separators: Separator[], nei
       return q && gap(l, q) < SAME && gap(m, q) < SAME ? [q] : [];
     }),
   );
-  const point = [...near.flatMap((l) => [l.a, l.b]), ...crossings].filter((q) => dist(p, q) < reach).sort((a, b) => dist(p, a) - dist(p, b))[0];
+  const point = [...near.flatMap((l) => [l.a, l.b]), ...crossings, ...points].filter((q) => dist(p, q) < reach).sort((a, b) => dist(p, a) - dist(p, b))[0];
   if (point) return { pt: { x: point.x, y: point.y }, landed: true };
 
   const body = snapToBody(p, [...walls, ...others], reach);
@@ -75,6 +77,13 @@ export function snapSeparator(p: Pt, walls: Wall[], separators: Separator[], nei
     if (square) return { pt: square, landed: true };
   }
   return { pt, landed: true };
+}
+
+/** Whether p is where walls end, or where the lines of two walls cross. */
+export function isCorner(p: Pt, joints: Joints): boolean {
+  if (cornersOf(p, joints).length) return true;
+  const lines = hostsOf(p, joints.segs).filter(onLine).map((h) => directionOf(h.seg));
+  return lines.some((u, i) => lines.slice(i + 1).some((v) => Math.abs(u.x * v.y - u.y * v.x) > 0.3));
 }
 
 /** Adds a piece. It continues a separator that ends where it starts or stops, but not through a wall. */
@@ -90,7 +99,7 @@ export const tidySeparators = (separators: Separator[]) => asSeparators(applyEdi
  * Moves every point that lies on one of the walls along with it. It stays at the corner, where two lines cross, or on the
  * centerline or face it is on, also when the wall turns or changes its thickness. The same objects come back where nothing moved.
  */
-function carry(separators: Separator[], before: Wall[], after: Wall[], follow?: FollowSegment, skip: (p: Pt) => boolean = () => false): Separator[] {
+export function carry(separators: Separator[], before: Wall[], after: Wall[], follow?: FollowSegment, skip: (p: Pt) => boolean = () => false): Separator[] {
   const was = buildJoints(before);
   const is = buildJoints(after);
   const find = placeFollower(before, after, follow);
@@ -114,7 +123,6 @@ function carry(separators: Separator[], before: Wall[], after: Wall[], follow?: 
     const side = off * sign * (seg.thickness ? at.seg.thickness / seg.thickness : 1);
     return { seg: at.seg, u, p: { x: c.x + u.x * over * sign - u.y * side, y: c.y + u.y * over * sign + u.x * side } };
   };
-  const onLine = ({ seg, over, off }: Host) => Math.abs(over) < SAME && (Math.abs(off) < SAME || Math.abs(Math.abs(off) - seg.thickness / 2) < SAME);
 
   const place = (p: Pt, own: string): Pt => {
     for (const { seg, end, part } of cornersOf(p, was)) {

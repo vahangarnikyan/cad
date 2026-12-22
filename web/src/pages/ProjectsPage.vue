@@ -2,10 +2,13 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { api } from '../api';
+import LengthInput from '../components/LengthInput.vue';
 import SettingsDialog from '../components/SettingsDialog.vue';
+import { useEditor } from '../stores/editor';
 import type { ProjectSummary, ProjectType } from '../types';
 
 const router = useRouter();
+const ed = useEditor();
 const projects = ref<ProjectSummary[] | null>(null);
 const error = ref('');
 const creating = ref(false);
@@ -31,7 +34,9 @@ function syncFloors() {
   });
 }
 watch(() => [form.floorCount, form.type], syncFloors);
-function applyCeiling() {
+function applyCeiling(meters: number | null) {
+  if (meters === null) return;
+  form.ceiling = meters;
   for (const f of form.floors) f.ceilingHeight = form.ceiling;
 }
 
@@ -131,8 +136,8 @@ async function remove() {
             <input v-model.number="form.floorCount" type="number" min="1" max="100" required />
           </label>
           <label class="field">
-            <span>Ceiling height, m</span>
-            <input v-model.number="form.ceiling" type="number" min="1.5" max="20" step="0.05" required @change="applyCeiling" />
+            <span>Ceiling height, {{ ed.prefs.units }}</span>
+            <LengthInput :value="form.ceiling" :min="1.5" :max="20" :step="0.05" required @change="applyCeiling" />
           </label>
         </div>
         <div v-if="form.floors.length > 1" class="field">
@@ -140,7 +145,7 @@ async function remove() {
           <div class="floor-list">
             <div v-for="(f, i) in form.floors" :key="i" class="grid2">
               <input v-model.trim="f.name" type="text" required maxlength="60" :aria-label="`Floor ${i + 1} name`" />
-              <input v-model.number="f.ceilingHeight" type="number" min="1.5" max="20" step="0.05" required :aria-label="`Floor ${i + 1} ceiling height`" />
+              <LengthInput :value="f.ceilingHeight" :min="1.5" :max="20" :step="0.05" required @change="(m) => (f.ceilingHeight = m ?? f.ceilingHeight)" :aria-label="`Floor ${i + 1} ceiling height`" />
             </div>
           </div>
         </div>

@@ -1,8 +1,9 @@
 import { computed, type Ref } from 'vue';
 import { dist } from '../lib/geometry';
+import { carryDimensions } from '../lib/dimensions';
 import { dragPoint, snapSeparator } from '../lib/walls/separators';
 import { useEditor } from '../stores/editor';
-import type { Pt, Separator } from '../types';
+import type { Dimension, Pt, Separator } from '../types';
 
 /**
  * Dragging the points of the selected separator. They snap to walls, to other separators and square to their neighbours.
@@ -10,7 +11,7 @@ import type { Pt, Separator } from '../types';
  */
 export function useSeparatorDrag(o: { reach: Ref<number> }) {
   const ed = useEditor();
-  let session: { id: string; idx: number; from: { clientX: number; clientY: number }; before: Separator[]; started: boolean } | null = null;
+  let session: { id: string; idx: number; from: { clientX: number; clientY: number }; before: Separator[]; dimensions?: Dimension[]; started: boolean } | null = null;
 
   const selected = computed(() => (ed.selection?.type === 'separator' ? ed.design?.separators?.find((s) => s.id === ed.selection!.id) : undefined));
   /** A closed one has its first point once. */
@@ -21,7 +22,7 @@ export function useSeparatorDrag(o: { reach: Ref<number> }) {
 
   function start(idx: number, e: PointerEvent) {
     if (!selected.value) return false;
-    session = { id: selected.value.id, idx, from: { clientX: e.clientX, clientY: e.clientY }, before: JSON.parse(JSON.stringify(ed.design!.separators)), started: false };
+    session = { id: selected.value.id, idx, from: { clientX: e.clientX, clientY: e.clientY }, before: JSON.parse(JSON.stringify(ed.design!.separators)), dimensions: ed.design!.dimensions && JSON.parse(JSON.stringify(ed.design!.dimensions)), started: false };
     return true;
   }
 
@@ -42,6 +43,7 @@ export function useSeparatorDrag(o: { reach: Ref<number> }) {
     }
     // From where the drag began, so that nothing is lost on the way.
     ed.design.separators = dragPoint(s.before, s.id, s.idx, snap(s, p, e));
+    if (s.dimensions) ed.design.dimensions = carryDimensions(s.dimensions, { ...ed.design, separators: s.before }, ed.design);
   }
   function end() {
     if (session?.started) ed.finishSeparatorDrag();

@@ -46,6 +46,10 @@ describe('snapping separators', () => {
     expect(at(197, 222, [{ x: 50, y: 220 }])).toEqual([195, 220, true]);
     expect(at(120, 52, [{ x: 50, y: 50 }])).toEqual([120, 50, false]);
   });
+  it('takes other points it is given', () => {
+    const to = (x: number) => snapSeparator({ x, y: 4 }, walls, [], [], 4, [{ x: 60, y: 5 }]).pt;
+    expect([to(58), to(50)]).toEqual([{ x: 60, y: 5 }, { x: 50, y: 5 }]);
+  });
   it('takes other separators, which do not change the corners of walls', () => {
     const others = [sep('s', 200, 150, 300, 100)];
     expect(at(250, 126, [], 4, others)).toEqual([249.6, 125.2, true]);

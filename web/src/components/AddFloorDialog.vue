@@ -2,6 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { suggestFloorName } from '../lib/floors';
 import { useEditor } from '../stores/editor';
+import LengthInput from './LengthInput.vue';
 
 const emit = defineEmits<{ close: [] }>();
 const ed = useEditor();
@@ -59,8 +60,8 @@ async function add() {
         <input v-model.trim="form.name" type="text" required maxlength="60" v-focus />
       </label>
       <label class="field">
-        <span>Ceiling height, m</span>
-        <input v-model.number="form.ceilingHeight" type="number" min="1.5" max="20" step="any" required />
+        <span>Ceiling height, {{ ed.prefs.units }}</span>
+        <LengthInput :value="form.ceilingHeight" :min="1.5" :max="20" required @change="(m) => (form.ceilingHeight = m ?? form.ceilingHeight)" />
       </label>
       <label v-if="drawn.length" class="field">
         <span>Start with</span>

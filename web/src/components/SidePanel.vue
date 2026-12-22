@@ -5,10 +5,13 @@ const lastTab = reactive<{ plan: Tab; wiring: Tab }>({ plan: 'floor', wiring: 's
 </script>
 <script setup lang="ts">
 import { areaOfElement, areaReport, separatorSides, sizeText, type Area } from '../lib/areas';
+import { layoutDimension } from '../lib/dimensions';
+import { lengthText } from '../lib/units';
 import { DEFAULT_SLAB, floorElevation } from '../lib/floors';
 import { groundFloor, linedUp, risersOf, sourceThrough, supplyFloor } from '../lib/risers';
 import { ROLE_LABEL, cableCores, groupOf, switchRole } from '../lib/switches';
 import DeleteFloorDialog from './DeleteFloorDialog.vue';
+import LengthInput from './LengthInput.vue';
 import { computed, reactive, ref, watch } from 'vue';
 import { api } from '../api';
 import {
@@ -32,7 +35,7 @@ import {
   wireLength,
 } from '../lib/wiring';
 import { dist } from '../lib/geometry';
-import { OPENING_DEFAULTS, doorFrame, openingHeight, openingSill, placeOpenings } from '../lib/walls/openings';
+import { doorFrame, openingHeight, openingSill, placeOpenings } from '../lib/walls/openings';
 import { wallSegments } from '../lib/walls/model';
 import { useEditor } from '../stores/editor';
 import type { BoxType, CableType, El, ElKind, Floor, Opening, Wall, WireKind, WiringSettings } from '../types';
@@ -43,6 +46,13 @@ const design = computed(() => ed.design!);
 const w = computed(() => ed.wiring);
 const num = (e: Event) => Number((e.target as HTMLInputElement).value);
 const set = (patch: Partial<WiringSettings>) => ed.updateWiring(patch);
+const unit = computed(() => ed.prefs.units);
+const len = (meters: number, exact = true) => lengthText(meters, unit.value, exact);
+type HeightSetting = 'socketHeight' | 'switchHeight' | 'mainBoxHeight' | 'boxCeilingOffset';
+const HEIGHTS: [HeightSetting, string][] = [['socketHeight', 'Socket height'], ['switchHeight', 'Switch height'], ['mainBoxHeight', 'Main box height'], ['boxCeilingOffset', 'Box below ceiling']];
+function setDefaultHeight(key: HeightSetting, meters: number | null) {
+  if (meters !== null && meters >= 0) set({ [key]: meters });
+}
 
 // ---- tabs
 const TABS: Record<typeof ed.mode, [Tab, string][]> = {
@@ -108,8 +118,8 @@ async function detect() {
 }
 const scaleText = computed(() => (floor.value.scale ? `1 m = ${(1 / floor.value.scale).toFixed(1)} px` : 'Not calibrated'));
 const elevation = computed(() => (ed.project ? floorElevation(ed.project, floor.value) : 0));
-function setSlab(v: number) {
-  if (!ed.project || !(v >= 0)) return;
+function setSlab(v: number | null) {
+  if (!ed.project || v === null || v < 0) return;
   ed.project.settings = { ...ed.project.settings, slabThickness: v };
   ed.updateWiring({});
 }
@@ -118,7 +128,7 @@ function setSlab(v: number) {
 const clearArmed = ref(false);
 let clearTimer = 0;
 const hasWiring = computed(() => design.value.elements.some((e) => e.kind !== 'riser') || design.value.wires.length > 0);
-const hasDrawing = computed(() => hasWiring.value || design.value.walls.length + design.value.openings.length + design.value.rooms.length + (design.value.separators?.length ?? 0) > 0);
+const hasDrawing = computed(() => hasWiring.value || design.value.walls.length + design.value.openings.length + design.value.rooms.length + (design.value.separators?.length ?? 0) + (design.value.dimensions?.length ?? 0) > 0);
 function clearClick(scope: 'all' | 'wiring') {
   clearTimeout(clearTimer);
   if (!clearArmed.value) {
@@ -152,8 +162,8 @@ const selWall = computed(() => (ed.selection?.type === 'wall' ? design.value.wal
 const selSeg = computed(() => Math.min(Math.max(ed.selection?.seg ?? 0, 0), (selWall.value?.thickness.length ?? 1) - 1));
 const selPoint = computed(() => (selWall.value && ed.selection?.point != null && selWall.value.points[ed.selection.point] ? ed.selection.point : null));
 const segLength = (w: Wall, i: number) => dist(w.points[i], w.points[i + 1]);
-function setWallThickness(cm: number, whole: boolean) {
-  if (selWall.value && cm > 0) ed.setWallThickness(selWall.value.id, whole ? 'all' : selSeg.value, cm / 100 / scale.value);
+function setWallThickness(meters: number | null, whole: boolean) {
+  if (selWall.value && meters && meters > 0) ed.setWallThickness(selWall.value.id, whole ? 'all' : selSeg.value, meters / scale.value);
 }
 const selRoom = computed(() => (ed.selection?.type === 'room' ? design.value.rooms.find((x) => x.id === ed.selection!.id) : undefined));
 const selArea = computed(() => ed.selectedArea);
@@ -167,6 +177,11 @@ const areaContents = computed(() => {
 const selSeparator = computed(() => (ed.selection?.type === 'separator' ? design.value.separators?.find((s) => s.id === ed.selection!.id) : undefined));
 const separated = computed(() => (selSeparator.value ? separatorSides(ed.areas, selSeparator.value) : null));
 const separatorLength = computed(() => (selSeparator.value?.points ?? []).reduce((sum, p, i, all) => (i ? sum + dist(all[i - 1], p) : 0), 0) * scale.value);
+const selDimension = computed(() => {
+  const d = ed.selection?.type === 'dimension' && design.value.dimensions?.find((x) => x.id === ed.selection!.id);
+  return d ? layoutDimension(d) : null;
+});
+const DIRECTION_LABEL = { x: 'Horizontal distance', y: 'Vertical distance', slant: 'Diagonal distance' };
 const elArea = computed(() => (el.value ? areaOfElement(ed.areas, el.value, wallSegments(design.value.walls)) : undefined));
 /** Names an area that has no label yet. */
 function nameArea(area: Area, e: Event) {
@@ -177,11 +192,11 @@ const selOpening = computed(() => (ed.selection?.type === 'opening' ? design.val
 const openingAt = computed(() => (selOpening.value ? placeOpenings([selOpening.value], design.value.walls)[0] : undefined));
 const openingGaps = computed(() => {
   const at = openingAt.value;
-  return at ? [at.from, dist(at.seg.a, at.seg.b) - at.to].map((d) => (d * scale.value).toFixed(2)).join(' / ') : '';
+  return at ? [at.from, dist(at.seg.a, at.seg.b) - at.to].map((d) => len(d * scale.value)).join(' / ') : '';
 });
 const editOpening = (patch: Partial<Opening>) => ed.updateOpening(selOpening.value!.id, patch);
-function setOpeningWidth(m: number) {
-  if (m >= 0.2) ed.setOpeningWidth(selOpening.value!.id, m / scale.value);
+function setOpeningWidth(m: number | null) {
+  if (m !== null && m >= 0.2) ed.setOpeningWidth(selOpening.value!.id, m / scale.value);
 }
 const selWire = computed(() => (ed.selection?.type === 'wire' ? ed.wired!.wires.find((x) => x.id === ed.selection!.id) : undefined));
 const through = computed(() => (selWire.value ? ed.throughRiser(selWire.value.id) : null));
@@ -212,10 +227,8 @@ function editEl(fn: (e: NonNullable<typeof el.value>) => void) {
   const id = el.value?.id;
   if (id) ed.mutate((d) => { const target = byId(d, id); if (target) fn(target); });
 }
-function setHeight(e: Event) {
-  const raw = (e.target as HTMLInputElement).value.trim();
-  const v = Number(raw.replace(',', '.'));
-  editEl((x) => (x.height = raw === '' || !(v >= 0) ? null : v));
+function setHeight(meters: number | null) {
+  editEl((x) => (x.height = meters !== null && meters >= 0 ? meters : null));
 }
 function startConnect() {
   const id = el.value!.id;
@@ -274,6 +287,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
   ['openings', 'Doors & windows'],
   ['rooms', 'Room names'],
   ['areas', 'Areas'],
+  ['dimensions', 'Dimensions'],
   ['wires', 'Wiring'],
   ['sockets', 'Sockets'],
   ['lights', 'Lights'],
@@ -307,8 +321,8 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         <p v-if="notLinedUp.length" class="callout warn small">Not lined up with {{ ground.name }}: {{ notLinedUp.map((f) => f.name).join(', ') }}. The riser's place there is a guess. Mark a matching point in 1 · Plan.</p>
       </template>
       <label v-if="el.kind !== 'light' && el.kind !== 'riser'" class="field">
-        <span>Height above floor, m</span>
-        <input type="text" inputmode="decimal" :value="el.height ?? ''" :placeholder="`${elementHeight({ ...el, height: null }, w, floor).toFixed(2)} (default)`" @change="setHeight" />
+        <span>Height above floor, {{ unit }}</span>
+        <LengthInput :key="el.id" :value="el.height" :fallback="elementHeight({ ...el, height: null }, w, floor)" @change="setHeight" />
       </label>
       <label v-if="el.kind === 'fan'" class="check" title="The fan keeps running for a few minutes after it is switched off. It then needs a constant phase as well: 4 wires instead of 3, unless the switch has its own cable to the fan.">
         <input type="checkbox" :checked="el.timer" @change="(e) => editEl((x) => (x.timer = (e.target as HTMLInputElement).checked || undefined))" /> Run-on timer (needs a constant live wire)
@@ -370,12 +384,12 @@ const LAYERS: [keyof typeof ed.view, string][] = [
     <section v-else-if="selWall" class="panel">
       <h3>{{ selWall.thickness.length > 1 ? `Wall · segment ${selSeg + 1} of ${selWall.thickness.length}` : 'Wall' }}</h3>
       <label class="field">
-        <span>Thickness, cm</span>
-        <input type="number" min="1" step="1" :value="Math.round(selWall.thickness[selSeg] * scale * 100)" @change="(e) => setWallThickness(num(e), false)" />
+        <span>Thickness, {{ unit }}</span>
+        <LengthInput :value="selWall.thickness[selSeg] * scale" :min="0.01" :step="0.01" @change="(m) => setWallThickness(m, false)" />
       </label>
-      <button v-if="selWall.thickness.some((t) => Math.abs(t - selWall!.thickness[selSeg]) > 1e-6)" class="btn small" @click="setWallThickness(selWall.thickness[selSeg] * scale * 100, true)">Apply to whole wall</button>
-      <div class="kv"><span>Length</span><strong>{{ (segLength(selWall, selSeg) * scale).toFixed(2) }} m</strong></div>
-      <div v-if="selWall.thickness.length > 1" class="kv"><span>Whole wall</span><strong>{{ (selWall.thickness.reduce((s, _, i) => s + segLength(selWall!, i), 0) * scale).toFixed(2) }} m</strong></div>
+      <button v-if="selWall.thickness.some((t) => Math.abs(t - selWall!.thickness[selSeg]) > 1e-6)" class="btn small" @click="setWallThickness(selWall.thickness[selSeg] * scale, true)">Apply to whole wall</button>
+      <div class="kv"><span>Length</span><strong>{{ len(segLength(selWall, selSeg) * scale) }}</strong></div>
+      <div v-if="selWall.thickness.length > 1" class="kv"><span>Whole wall</span><strong>{{ len(selWall.thickness.reduce((s, _, i) => s + segLength(selWall!, i), 0) * scale) }}</strong></div>
       <template v-if="selPoint != null">
         <h3>Point {{ selPoint + 1 }}</h3>
         <div class="row">
@@ -398,8 +412,15 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         <div v-for="a in separated.areas" :key="a.key" class="kv"><span>{{ a.name }}</span><strong>{{ sizeText(a.size, floor) }}</strong></div>
       </template>
       <p v-else class="callout warn small">It does not divide anything: the same area is on both sides. Drag its ends onto walls or other separators.</p>
-      <div class="kv"><span>Length</span><strong>{{ floor.scale ? '' : '≈ ' }}{{ separatorLength.toFixed(2) }} m</strong></div>
+      <div class="kv"><span>Length</span><strong>{{ len(separatorLength, !!floor.scale) }}</strong></div>
       <p class="muted small">Only divides areas. Cables, sockets and doors ignore it. Drag its points to change it.</p>
+      <button class="btn small danger-ghost" @click="ed.removeSelection()">Delete</button>
+    </section>
+
+    <section v-else-if="selDimension" class="panel">
+      <h3>Dimension</h3>
+      <div class="kv"><span>{{ DIRECTION_LABEL[selDimension.dir] }}</span><strong>{{ len(selDimension.length * scale, !!floor.scale) }}</strong></div>
+      <p class="muted small">Drag the number to move it, or one of the two points to measure from somewhere else. Between points that are not level, the number shows the horizontal distance when it is straight above or below them, the vertical one beside them, and the diagonal one in between; Shift keeps the direction.</p>
       <button class="btn small danger-ghost" @click="ed.removeSelection()">Delete</button>
     </section>
 
@@ -430,25 +451,25 @@ const LAYERS: [keyof typeof ed.view, string][] = [
       </div>
       <div class="grid2">
         <label class="field">
-          <span>Width, m</span>
-          <input type="number" min="0.2" step="0.05" :value="(selOpening.width * scale).toFixed(2)" @change="(e) => setOpeningWidth(num(e))" />
+          <span>Width, {{ unit }}</span>
+          <LengthInput :value="selOpening.width * scale" :min="0.2" :step="0.05" @change="setOpeningWidth" />
         </label>
         <label class="field">
-          <span>Height, m</span>
-          <input type="number" min="0.1" step="0.05" :value="openingHeight(selOpening)" @change="(e) => { const v = num(e); editOpening({ height: v > 0 ? v : null }); }" />
+          <span>Height, {{ unit }}</span>
+          <LengthInput :value="openingHeight(selOpening)" :min="0.1" :step="0.05" @change="(m) => editOpening({ height: m && m > 0 ? m : null })" />
         </label>
         <label v-if="selOpening.type === 'door'" class="field">
-          <span>Frame each side, cm</span>
-          <input type="number" min="0" step="1" :value="+(doorFrame(selOpening, scale) * scale * 100).toFixed(1)" @change="(e) => { const raw = (e.target as HTMLInputElement).value; const v = Number(raw); editOpening({ frame: raw !== '' && v >= 0 ? v / 100 : null }); }" />
+          <span>Frame each side, {{ unit }}</span>
+          <LengthInput :value="doorFrame(selOpening, scale) * scale" :min="0" :step="0.01" @change="(m) => editOpening({ frame: m !== null && m >= 0 ? m : null })" />
         </label>
         <label v-if="selOpening.type === 'window'" class="field">
-          <span>Sill height, m</span>
-          <input type="number" min="0" step="0.05" :value="openingSill(selOpening)" :placeholder="String(OPENING_DEFAULTS.window.sill)" @change="(e) => { const raw = (e.target as HTMLInputElement).value; const v = Number(raw); editOpening({ sill: raw !== '' && v >= 0 ? v : null }); }" />
+          <span>Sill height, {{ unit }}</span>
+          <LengthInput :value="openingSill(selOpening)" :min="0" :step="0.05" @change="(m) => editOpening({ sill: m !== null && m >= 0 ? m : null })" />
         </label>
       </div>
-      <p v-if="openingSill(selOpening) + openingHeight(selOpening) > floor.ceiling_height" class="bad small">Higher than the ceiling ({{ floor.ceiling_height }} m).</p>
-      <div v-if="selOpening.type === 'door'" class="kv"><span>{{ selOpening.width * scale > 1.4 ? 'Both leaves' : 'Leaf' }}</span><strong>{{ ((selOpening.width - 2 * doorFrame(selOpening, scale)) * scale).toFixed(2) }} m</strong></div>
-      <div class="kv"><span>To wall ends</span><strong>{{ openingGaps }} m</strong></div>
+      <p v-if="openingSill(selOpening) + openingHeight(selOpening) > floor.ceiling_height" class="bad small">Higher than the ceiling ({{ len(floor.ceiling_height) }}).</p>
+      <div v-if="selOpening.type === 'door'" class="kv"><span>{{ selOpening.width * scale > 1.4 ? 'Both leaves' : 'Leaf' }}</span><strong>{{ len((selOpening.width - 2 * doorFrame(selOpening, scale)) * scale) }}</strong></div>
+      <div class="kv"><span>To wall ends</span><strong>{{ openingGaps }}</strong></div>
       <div v-if="selOpening.type === 'door'" class="row">
         <button class="btn small" @click="editOpening({ flipSide: !selOpening.flipSide })">Flip side</button>
         <button v-if="selOpening.width * scale <= 1.4" class="btn small" @click="editOpening({ flipHinge: !selOpening.flipHinge })">Flip hinge</button>
@@ -465,12 +486,12 @@ const LAYERS: [keyof typeof ed.view, string][] = [
       <template v-else>
         <label class="check"><input v-model="ed.toolOpts.direct" type="checkbox" /> Feed directly from the main box</label>
         <label v-if="ed.tool === 'socket'" class="field">
-          <span>Height, m</span>
-          <input type="text" inputmode="decimal" :value="ed.toolOpts.height ?? ''" :placeholder="`${w.socketHeight} (default)`" @change="(e) => { const raw = (e.target as HTMLInputElement).value.trim(); const v = Number(raw.replace(',', '.')); ed.toolOpts.height = raw === '' || !(v >= 0) ? null : v; }" />
+          <span>Height, {{ unit }}</span>
+          <LengthInput :value="ed.toolOpts.height" :fallback="w.socketHeight" @change="(m) => (ed.toolOpts.height = m !== null && m >= 0 ? m : null)" />
         </label>
       </template>
     </section>
-    <p v-if="!itemKey" class="panel muted">{{ ed.mode === 'plan' ? 'Click a wall, separator, door, window, area or room name on the plan to see and change it here.' : 'Click a socket, light, switch, box or cable on the plan to see and change it here.' }}</p>
+    <p v-if="!itemKey" class="panel muted">{{ ed.mode === 'plan' ? 'Click a wall, separator, dimension, door, window, area or room name on the plan to see and change it here.' : 'Click a socket, light, switch, box or cable on the plan to see and change it here.' }}</p>
     </template>
 
     <!-- plan stage -->
@@ -483,16 +504,16 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         </label>
         <div class="grid2">
           <label class="field">
-            <span>Ceiling height, m</span>
-            <input type="number" min="1.5" max="20" step="0.05" :value="floor.ceiling_height" @change="(e) => { const v = num(e); if (v >= 1.5 && v <= 20) ed.patchFloor({ ceiling_height: v }); }" />
+            <span>Ceiling height, {{ unit }}</span>
+            <LengthInput :value="floor.ceiling_height" :min="1.5" :max="20" :step="0.05" @change="(m) => { if (m !== null && m >= 1.5 && m <= 20) ed.patchFloor({ ceiling_height: m }); }" />
           </label>
           <label class="field">
-            <span>Slab thickness, m</span>
-            <input type="number" min="0" max="2" step="0.05" :value="ed.project?.settings.slabThickness ?? DEFAULT_SLAB" @change="(e) => setSlab(num(e))" />
+            <span>Slab thickness, {{ unit }}</span>
+            <LengthInput :value="ed.project?.settings.slabThickness ?? DEFAULT_SLAB" :min="0" :max="2" :step="0.05" @change="setSlab" />
           </label>
         </div>
-        <div class="kv"><span>Floor level</span><strong>{{ elevation < 0 ? '−' : '+' }}{{ Math.abs(elevation).toFixed(2) }} m</strong></div>
-        <button class="btn small" :class="clearArmed ? 'danger' : 'danger-ghost'" :disabled="!hasDrawing" title="Removes walls, openings, separators, room labels and wiring. The plan image and scale stay." @click="clearClick('all')">
+        <div class="kv"><span>Floor level</span><strong>{{ elevation < 0 ? '−' : '+' }}{{ len(Math.abs(elevation)) }}</strong></div>
+        <button class="btn small" :class="clearArmed ? 'danger' : 'danger-ghost'" :disabled="!hasDrawing" title="Removes walls, openings, separators, dimensions, room labels and wiring. The plan image and scale stay." @click="clearClick('all')">
           {{ clearArmed ? 'Click again to clear' : 'Clear floor' }}
         </button>
         <button class="btn small danger-ghost" :disabled="(ed.project?.floors.length ?? 0) < 2" :title="(ed.project?.floors.length ?? 0) < 2 ? 'The last floor of a project cannot be deleted.' : 'Removes the whole floor from the project.'" @click="deletingFloor = true">Delete floor…</button>
@@ -612,10 +633,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
       <section class="panel">
         <h3>Default heights</h3>
         <div class="grid2">
-          <label class="field"><span>Socket height, m</span><input type="number" min="0" step="0.05" :value="w.socketHeight" @change="(e) => set({ socketHeight: num(e) })" /></label>
-          <label class="field"><span>Switch height, m</span><input type="number" min="0" step="0.05" :value="w.switchHeight" @change="(e) => set({ switchHeight: num(e) })" /></label>
-          <label class="field"><span>Main box height, m</span><input type="number" min="0" step="0.05" :value="w.mainBoxHeight" @change="(e) => set({ mainBoxHeight: num(e) })" /></label>
-          <label class="field"><span>Box below ceiling, m</span><input type="number" min="0" step="0.05" :value="w.boxCeilingOffset" @change="(e) => set({ boxCeilingOffset: num(e) })" /></label>
+          <label v-for="[key, label] in HEIGHTS" :key="key" class="field"><span>{{ label }}, {{ unit }}</span><LengthInput :value="w[key]" :min="0" :step="0.05" @change="(m) => setDefaultHeight(key, m)" /></label>
         </div>
       </section>
     </template>
@@ -642,8 +660,8 @@ const LAYERS: [keyof typeof ed.view, string][] = [
           <input type="number" min="0" max="100" step="5" :value="w.groupExtraPercent" @change="(e) => set({ groupExtraPercent: Math.min(100, Math.max(0, num(e))) })" />
         </label>
         <label v-if="w.wireStyle === 'orthogonal'" class="field" title="How far from the walls cables run. They only come closer to reach a socket, switch or box, or to pass through a wall.">
-          <span>Distance from walls, cm</span>
-          <input type="number" min="0" max="100" step="5" :value="Math.round(w.wallDistance * 100)" @change="(e) => set({ wallDistance: Math.min(100, Math.max(0, num(e))) / 100 })" />
+          <span>Distance from walls, {{ unit }}</span>
+          <LengthInput :value="w.wallDistance" :min="0" :max="1" :step="0.05" @change="(m) => { if (m !== null) set({ wallDistance: Math.min(1, Math.max(0, m)) }); }" />
         </label>
         <label v-if="w.wireStyle === 'orthogonal'" class="field" title="Where a cable steps aside so little that it stays within this angle of a straight line, it runs slightly slanted instead of turning two corners. 0 keeps every cable at right angles.">
           <span>Straighten below, °</span>

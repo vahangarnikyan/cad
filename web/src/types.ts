@@ -51,6 +51,18 @@ export interface Separator {
   id: string;
   points: Pt[];
 }
+/**
+ * The distance between two points, drawn as a line with a number. x: horizontal distance, y: vertical distance,
+ * slant: straight from a to b. off: how far the line is from the middle between a and b, in plan units:
+ * down for x, to the right for y, to the side for slant. Points that become level or upright only allow one direction.
+ */
+export interface Dimension {
+  id: string;
+  a: Pt;
+  b: Pt;
+  dir: 'x' | 'y' | 'slant';
+  off: number;
+}
 export interface Room {
   id: string;
   name: string;
@@ -155,6 +167,7 @@ export interface FloorDesign {
   rooms: Room[];
   /** Floors saved before there were any have none. */
   separators?: Separator[];
+  dimensions?: Dimension[];
   elements: El[];
   wires: Wire[];
   /** A point that every floor has in the same place, such as a corner of the house; lines the floors up. */

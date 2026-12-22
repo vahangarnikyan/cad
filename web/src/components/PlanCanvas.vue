@@ -1,14 +1,18 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { useDimensionDrag } from '../composables/useDimensionDrag';
+import { useDimensionTool } from '../composables/useDimensionTool';
 import { useOpeningDrag } from '../composables/useOpeningDrag';
 import { useOpeningTool } from '../composables/useOpeningTool';
 import { useSeparatorDrag } from '../composables/useSeparatorDrag';
 import { useWallDrag } from '../composables/useWallDrag';
 import { snapToWalls, useWallTool } from '../composables/useWallTool';
 import { separatorSides, sizeText } from '../lib/areas';
+import { directions, layoutDimension, openingPoints } from '../lib/dimensions';
 import { dist, nearestSegmentIndex, projectOnSegment, projectTopDown } from '../lib/geometry';
 import { spreadCables } from '../lib/lanes';
 import { placement } from '../lib/risers';
+import { lengthText, parseLength, toUnit } from '../lib/units';
 import { surroundings } from '../lib/routing';
 import { attachEnds } from '../lib/ports';
 import { ROLE_LABEL, groupOf, switchRole } from '../lib/switches';
@@ -19,7 +23,7 @@ import { snapSeparator } from '../lib/walls/separators';
 import { snapToFace } from '../lib/walls/snapping';
 import { WALL_MOUNTED, byId, cableColor, cableCut, cableType, cableWidth, connectedTo, effectiveScale, elementHeight, elementName, isSupplied, isSwitched, needsSupply, wirePath3D } from '../lib/wiring';
 import { useEditor, type Tool } from '../stores/editor';
-import type { El, ElKind, Pt, Wire } from '../types';
+import type { Dimension, El, ElKind, Pt, Wire } from '../types';
 import ElementSymbol from './ElementSymbol.vue';
 import OpeningSymbol from './OpeningSymbol.vue';
 
@@ -45,6 +49,10 @@ function wholeFloor() {
   let b = { x: 0, y: 0, w: 2000, h: 1400 };
   // Everything drawn, and the plan image while it is shown.
   const pts: Pt[] = [...f.design.elements, ...f.design.rooms, ...(f.design.separators ?? []).flatMap((s) => s.points)];
+  for (const d of ed.view.dimensions ? f.design.dimensions ?? [] : []) {
+    const { from, to } = layoutDimension(d);
+    pts.push(d.a, d.b, from, to);
+  }
   for (const { a, b: end, thickness } of wallSegments(f.design.walls)) {
     const half = thickness / 2;
     for (const p of [a, end]) pts.push({ x: p.x - half, y: p.y - half }, { x: p.x + half, y: p.y + half });
@@ -249,7 +257,7 @@ function elColor(el: El) {
       return c.entry;
   }
 }
-const elLabel = (el: El) => `${elementName(design.value, el)}${(roles.value.get(el.id) ?? 'single') === 'single' ? '' : ' · ' + ROLE_LABEL[roles.value.get(el.id)!].split(' ')[0].toLowerCase()}${el.kind === 'light' || el.kind === 'riser' ? '' : ` · h ${elementHeight(el, ed.wiring, floor.value).toFixed(2)}`}`;
+const elLabel = (el: El) => `${elementName(design.value, el)}${(roles.value.get(el.id) ?? 'single') === 'single' ? '' : ' · ' + ROLE_LABEL[roles.value.get(el.id)!].split(' ')[0].toLowerCase()}${el.kind === 'light' || el.kind === 'riser' ? '' : ` · h ${lengthText(elementHeight(el, ed.wiring, floor.value), ed.prefs.units)}`}`;
 
 // ---- interaction state
 const PLACE: ElKind[] = ['power_entry', 'main_box', 'local_box', 'socket', 'light', 'fan', 'switch', 'riser'];
@@ -258,7 +266,7 @@ const hover = ref<Pt | null>(null);
 const spaceDown = ref(false);
 const altDown = ref(false);
 const shiftDown = ref(false);
-const calib = reactive({ a: null as Pt | null, b: null as Pt | null, meters: '' });
+const calib = reactive({ a: null as Pt | null, b: null as Pt | null, length: '' });
 /** Ruler: a measurement on screen only. Points are taken exactly where clicked, with no snapping; with Shift, the line stays level or upright. */
 const ruler = reactive({ a: null as Pt | null, b: null as Pt | null });
 const rulerEnd = (p: Pt, straight: boolean): Pt => {
@@ -270,9 +278,7 @@ const rulerLine = computed(() => {
   const a = ruler.a;
   const b = ruler.b ?? (ed.tool === 'ruler' && hover.value ? rulerEnd(hover.value, shiftDown.value) : null);
   if (!a || !b) return null;
-  const meters = dist(a, b) * scale.value;
-  const text = meters >= 1 ? meters.toFixed(2) + ' m' : Math.round(meters * 100) + ' cm';
-  return { a, b, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, label: (floor.value.scale ? '' : '≈ ') + text };
+  return { a, b, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, label: lengthText(dist(a, b) * scale.value, ed.prefs.units, !!floor.value.scale) };
 });
 
 type Drag =
@@ -282,6 +288,7 @@ type Drag =
   | { type: 'wall' }
   | { type: 'opening' }
   | { type: 'separator' }
+  | { type: 'dimension' }
   | { type: 'waypoint'; id: string; idx: number; started: boolean };
 let drag: Drag | null = null;
 const panning = ref(false);
@@ -305,6 +312,39 @@ const { handles: separatorHandles } = separatorDrag;
 const separators = computed(() =>
   (design.value.separators ?? []).map((s) => ({ id: s.id, points: s.points.map((p) => p.x + ',' + p.y).join(' '), idle: !separatorSides(ed.areas, s).divides })),
 );
+/** Dimensions are measured from walls and separators like the ends of separators, and from the edges of doors and windows. */
+const dimensionSnap = (p: Pt, from: Pt | null) => snapSeparator(p, design.value.walls, design.value.separators ?? [], from ? [from] : [], snapR.value, openingPoints(openings.value));
+const dimensionMargin = computed(() => 12 * upp.value);
+const dimensionTool = useDimensionTool({ snapTo: dimensionSnap, hover, shiftDown, altDown, upp, reach: snapR, margin: dimensionMargin });
+const { start: dimensionStart, second: dimensionSecond, end: dimensionEnd, target: dimensionToolTarget, preview: dimensionPreview } = dimensionTool;
+const dimensionDrag = useDimensionDrag({ snapTo: dimensionSnap, upp, reach: snapR, margin: dimensionMargin });
+const { selected: selectedDimension, target: dimensionDragTarget } = dimensionDrag;
+const dimensionTarget = computed(() => dimensionToolTarget.value ?? dimensionDragTarget.value);
+/** A dimension as drawn: thin lines from the two points to the line with the number, which has a slanted tick at both ends. */
+function drawDimension(d: Pick<Dimension, 'a' | 'b' | 'dir' | 'off'>) {
+  const { dir, from, to, mid, length, angle } = layoutDimension(d);
+  const px = upp.value;
+  const line = (p: Pt, q: Pt) => `M${p.x} ${p.y}L${q.x} ${q.y}`;
+  const extension = (p: Pt, end: Pt) => {
+    const len = dist(p, end);
+    if (len < 4 * px) return '';
+    const at = (d: number) => ({ x: p.x + ((end.x - p.x) * d) / len, y: p.y + ((end.y - p.y) * d) / len });
+    return line(at(3 * px), at(len + 5 * px));
+  };
+  const slope = ((angle - 45) * Math.PI) / 180;
+  const [tx, ty] = [Math.cos(slope) * 6 * px, Math.sin(slope) * 6 * px];
+  const only = directions(d.a, d.b).length === 1;
+  return {
+    extensions: extension(d.a, from) + extension(d.b, to),
+    line: line(from, to),
+    ticks: [from, to].map((p) => line({ x: p.x - tx, y: p.y - ty }, { x: p.x + tx, y: p.y + ty })).join(''),
+    label: lengthText(length * scale.value, ed.prefs.units, !!floor.value.scale),
+    transform: `translate(${mid.x} ${mid.y}) rotate(${angle})`,
+    cursor: !only ? 'move' : dir === 'x' ? 'ns-resize' : 'ew-resize',
+  };
+}
+const dimensions = computed(() => (ed.view.dimensions ? (design.value.dimensions ?? []).map((d) => ({ id: d.id, ...drawDimension(d) })) : []));
+const dimensionDraft = computed(() => (dimensionPreview.value ? drawDimension(dimensionPreview.value) : null));
 const wallDrag = useWallDrag({ joints, upp, reach: snapR, alignReach: alignR, visible: onScreen });
 const { handles: wallHandles, marks: wallMarks, guides: alignGuides } = wallDrag;
 const openingTool = useOpeningTool({ hover, scale, reach: snapR });
@@ -379,6 +419,7 @@ function onDown(e: PointerEvent) {
   }
   if (ed.tool === 'wall') return wallTool.click(p);
   if (ed.tool === 'separator') return separatorTool.click(p);
+  if (ed.tool === 'dimension') return dimensionTool.click(p);
   if (openingTool.type.value) return openingTool.click(p);
   if (ed.tool === 'ruler') {
     if (!ruler.a || ruler.b) {
@@ -406,7 +447,7 @@ function onDown(e: PointerEvent) {
   startPan(e);
 }
 
-function onItemDown(e: PointerEvent, type: 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator', id: string, seg?: number) {
+function onItemDown(e: PointerEvent, type: 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator' | 'dimension', id: string, seg?: number) {
   if (e.button !== 0 || spaceDown.value) return;
   if (type === 'element') {
     const el = byId(design.value, id)!;
@@ -431,6 +472,7 @@ function onItemDown(e: PointerEvent, type: 'element' | 'wall' | 'wire' | 'openin
   if (type === 'element') drag = { type: 'el', id, sx: e.clientX, sy: e.clientY, started: false };
   else if (type === 'room') drag = { type: 'room', id, started: false };
   else if (type === 'opening' && openingDrag.start(id, toWorld(e), e)) drag = { type: 'opening' };
+  else if (type === 'dimension' && dimensionDrag.start(id, toWorld(e), e)) drag = { type: 'dimension' };
 }
 
 function onHandleDown(e: PointerEvent, d: Drag) {
@@ -446,6 +488,10 @@ function onWallHandleDown(e: PointerEvent) {
 
 function onSeparatorHandleDown(e: PointerEvent, idx: number) {
   if (e.button === 0 && separatorDrag.start(idx, e)) onHandleDown(e, { type: 'separator' });
+}
+
+function onDimensionPointDown(e: PointerEvent, id: string, end: 'a' | 'b') {
+  if (e.button === 0 && dimensionDrag.start(id, toWorld(e), e, end)) onHandleDown(e, { type: 'dimension' });
 }
 
 function onOpeningEdgeDown(e: PointerEvent, id: string, edge: 'a' | 'b') {
@@ -491,6 +537,8 @@ function onMove(e: PointerEvent) {
     openingDrag.move(p, e);
   } else if (drag.type === 'separator') {
     separatorDrag.move(p, e);
+  } else if (drag.type === 'dimension') {
+    dimensionDrag.move(p, e);
   } else if (drag.type === 'waypoint') {
     begin(drag);
     const { id, idx } = drag;
@@ -505,6 +553,7 @@ function onUp(e?: PointerEvent) {
   if (drag?.type === 'wall') wallDrag.end();
   else if (drag?.type === 'opening') openingDrag.end();
   else if (drag?.type === 'separator') separatorDrag.end();
+  else if (drag?.type === 'dimension') dimensionDrag.end();
   drag = null;
   panning.value = false;
   ed.endGesture();
@@ -542,11 +591,11 @@ function removeWaypoint(wire: Wire, idx: number) {
 
 function resetCalib() {
   calib.a = calib.b = null;
-  calib.meters = '';
+  calib.length = '';
 }
 function applyCalib() {
-  const meters = Number(String(calib.meters).replace(',', '.'));
-  if (!calib.a || !calib.b || !(meters > 0)) return ed.flash('Enter the real distance in meters.', 'error');
+  const meters = parseLength(calib.length, ed.prefs.units);
+  if (!calib.a || !calib.b || !meters || meters < 0) return ed.flash(`Enter the real distance in ${ed.prefs.units}.`, 'error');
   const d = dist(calib.a, calib.b);
   if (d < 1) return ed.flash('Pick two points further apart.', 'error');
   ed.patchFloor({ scale: meters / d });
@@ -559,6 +608,7 @@ watch(
   () => {
     wallTool.cancel();
     separatorTool.cancel();
+    dimensionTool.cancel();
     resetCalib();
     cancelLabel();
     ruler.a = ruler.b = null;
@@ -567,7 +617,7 @@ watch(
 
 // ---- keyboard
 const SHORTCUTS: Record<'plan' | 'wiring', Record<string, Tool>> = {
-  plan: { v: 'select', w: 'wall', s: 'separator', d: 'door', n: 'window', t: 'room', c: 'calibrate', r: 'ruler', m: 'anchor' },
+  plan: { v: 'select', w: 'wall', s: 'separator', d: 'door', n: 'window', t: 'room', c: 'calibrate', r: 'ruler', l: 'dimension', m: 'anchor' },
   wiring: { v: 'select', e: 'power_entry', m: 'main_box', b: 'local_box', s: 'socket', l: 'light', a: 'fan', k: 'switch', c: 'connect', r: 'ruler', u: 'riser' },
 };
 function onKeyDown(e: KeyboardEvent) {
@@ -601,6 +651,7 @@ function onKeyDown(e: KeyboardEvent) {
     else if (ruler.a) ruler.a = ruler.b = null;
     else if (wallTool.start.value) wallTool.cancel();
     else if (separatorTool.start.value) separatorTool.cancel();
+    else if (dimensionTool.start.value) dimensionTool.cancel();
     else if (ed.linkingSwitchId) ed.linkingSwitchId = null;
     else if (ed.connectFromId) ed.connectFromId = null;
     else if (ed.tool !== 'select') ed.setTool('select');
@@ -642,6 +693,13 @@ const hint = computed(() => {
   if (ed.tool === 'connect') return ed.connectFromId ? 'Now click what should feed it' : 'Click the element to re-feed';
   if (ed.tool === 'wall') return wallTool.start.value ? 'Click to add a point · click an existing point or wall to finish · Esc to stop · Shift for free angle' : 'Click to start a wall';
   if (ed.tool === 'separator') return separatorTool.start.value ? 'Click to add a bend · click a wall or another separator to finish · Esc to stop · Shift for free angle' : 'Click a wall where one area ends and the next begins';
+  if (ed.tool === 'dimension') {
+    if (!dimensionStart.value) return 'Click the first point to measure from · Esc when done';
+    if (!dimensionSecond.value) return 'Click the second point · Shift for free angle · Esc to cancel';
+    const [only, ...more] = directions(dimensionStart.value, dimensionSecond.value);
+    if (!more.length) return `Move ${only === 'x' ? 'up or down' : 'left or right'} and click to place the number · Esc to cancel`;
+    return 'Straight above or below: horizontal · beside: vertical · square to the points, or between them: diagonal · Shift keeps the direction · click to place';
+  }
   if (openingTool.type.value) return `Click a wall to place a ${openingTool.type.value} · Esc when done`;
   if (ed.tool === 'ruler') return ruler.a && !ruler.b ? 'Click the second point · hold Shift for a straight line · Esc to clear' : ruler.b ? 'Click to measure again · Esc to clear' : 'Click two points to measure the distance';
   if (ed.tool === 'calibrate') return calib.b ? 'Enter the real distance between the two points' : calib.a ? 'Click the second point' : 'Click two points a known distance apart';
@@ -657,7 +715,7 @@ const scaleBar = computed(() => {
   const target = metersPerPx * 110;
   const pow = Math.pow(10, Math.floor(Math.log10(target)));
   const nice = [1, 2, 5, 10].map((n) => n * pow).filter((n) => n <= target).pop() ?? pow;
-  return { px: nice / metersPerPx, label: nice >= 1 ? `${nice} m` : `${Math.round(nice * 100)} cm` };
+  return { px: nice / metersPerPx, label: `${toUnit(nice, ed.prefs.units)} ${ed.prefs.units}` };
 });
 const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : ed.tool === 'select' ? 'default' : 'crosshair'));
 </script>
@@ -676,7 +734,7 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
       @pointerup="onUp"
       @pointercancel="onUp"
       @pointerleave="hover = null"
-      @contextmenu.prevent="wallTool.cancel(), separatorTool.cancel()"
+      @contextmenu.prevent="wallTool.cancel(), separatorTool.cancel(), dimensionTool.cancel()"
       @dblclick="onDblClick"
     >
       <defs>
@@ -757,6 +815,24 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
         </template>
       </g>
 
+      <g v-if="dimensions.length">
+        <g
+          v-for="d in dimensions"
+          :key="d.id"
+          class="dimension"
+          :class="{ selected: isSel('dimension', d.id), editable: ed.mode === 'plan' && ed.tool === 'select' }"
+          :style="{ cursor: ed.tool === 'select' ? d.cursor : undefined }"
+          @pointerdown="ed.mode === 'plan' && onItemDown($event, 'dimension', d.id)"
+        >
+          <path class="hit" :d="d.line" />
+          <path class="edge" :d="d.extensions + d.line + d.ticks" />
+          <path class="extension" :d="d.extensions" />
+          <path :d="d.line" />
+          <path class="tick" :d="d.ticks" />
+          <text :transform="d.transform" :y="-5 * upp" :font-size="12 * upp" text-anchor="middle">{{ d.label }}</text>
+        </g>
+      </g>
+
       <g>
         <g v-for="w in wires" :key="w.wire.id" class="wire">
           <polyline v-if="isSel('wire', w.wire.id)" class="halo" :points="w.points" :stroke-width="w.width + 8" />
@@ -802,6 +878,15 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
           <circle class="handle" :cx="p.x" :cy="p.y" :r="5 * upp" />
         </g>
       </g>
+      <g v-if="selectedDimension && ed.mode === 'plan' && ed.view.dimensions">
+        <g v-for="end in (['a', 'b'] as const)" :key="end" @pointerdown="onDimensionPointDown($event, selectedDimension.id, end)">
+          <circle class="handle-hit" :cx="selectedDimension[end].x" :cy="selectedDimension[end].y" :r="8 * upp" />
+          <circle class="handle" :cx="selectedDimension[end].x" :cy="selectedDimension[end].y" :r="4 * upp" />
+        </g>
+      </g>
+      <g v-if="dimensionTarget" class="snap-marks">
+        <circle class="hit" :cx="dimensionTarget.x" :cy="dimensionTarget.y" :r="6 * upp" />
+      </g>
       <g v-if="separatorTarget" class="snap-marks">
         <circle class="hit" :cx="separatorTarget.x" :cy="separatorTarget.y" :r="6 * upp" />
       </g>
@@ -834,6 +919,17 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
         <polyline v-if="separatorEnd" class="line" :points="`${separatorStart.x},${separatorStart.y} ${separatorEnd.x},${separatorEnd.y}`" />
         <circle :cx="separatorStart.x" :cy="separatorStart.y" :r="4 * upp" />
       </g>
+      <g v-if="dimensionStart" class="dimension draft">
+        <path v-if="dimensionEnd" class="aim" :d="`M${dimensionStart.x} ${dimensionStart.y}L${dimensionEnd.x} ${dimensionEnd.y}`" />
+        <template v-if="dimensionDraft">
+          <path class="edge" :d="dimensionDraft.extensions + dimensionDraft.line + dimensionDraft.ticks" />
+          <path class="extension" :d="dimensionDraft.extensions" />
+          <path :d="dimensionDraft.line" />
+          <path class="tick" :d="dimensionDraft.ticks" />
+          <text :transform="dimensionDraft.transform" :y="-5 * upp" :font-size="12 * upp" text-anchor="middle">{{ dimensionDraft.label }}</text>
+        </template>
+        <template v-for="(p, i) in [dimensionStart, dimensionSecond]" :key="i"><circle v-if="p" :cx="p.x" :cy="p.y" :r="3.5 * upp" /></template>
+      </g>
       <g v-if="rulerLine" class="ruler">
         <line :x1="rulerLine.a.x" :y1="rulerLine.a.y" :x2="rulerLine.b.x" :y2="rulerLine.b.y" />
         <circle :cx="rulerLine.a.x" :cy="rulerLine.a.y" :r="3.5 * upp" />
@@ -859,7 +955,7 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
     <div v-if="hint" class="hud hint">{{ hint }}</div>
 
     <form v-if="calib.b" class="hud calib-form" @submit.prevent="applyCalib">
-      <label>Real distance, m <input v-model="calib.meters" type="text" inputmode="decimal" placeholder="e.g. 4.2" v-focus /></label>
+      <label>Real distance, {{ ed.prefs.units }} <input v-model="calib.length" type="text" inputmode="decimal" :placeholder="`e.g. ${toUnit(4.2, ed.prefs.units)}`" v-focus /></label>
       <button class="btn primary" type="submit">Apply</button>
       <button class="btn" type="button" @click="resetCalib">Cancel</button>
     </form>

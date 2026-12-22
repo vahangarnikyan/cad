@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue';
 import { api } from '../api';
+import { UNITS } from '../lib/units';
 import { PREF_MAX, clampPref, useEditor } from '../stores/editor';
 import type { AiModel, AppSettings } from '../types';
 
@@ -12,6 +13,7 @@ const error = ref('');
 const loading = ref(true);
 const saving = ref(false);
 const ed = useEditor();
+const units = ref(ed.prefs.units);
 const snapDistance = ref(ed.prefs.snapDistance);
 const align = ref(ed.prefs.align);
 const alignDistance = ref(ed.prefs.alignDistance);
@@ -33,6 +35,7 @@ async function save() {
   saving.value = true;
   error.value = '';
   try {
+    ed.prefs.units = units.value;
     ed.prefs.snapDistance = clampPref('snapDistance', snapDistance.value);
     ed.prefs.align = align.value;
     ed.prefs.alignDistance = clampPref('alignDistance', alignDistance.value);
@@ -52,6 +55,13 @@ async function save() {
     <form class="dialog" @submit.prevent="save">
       <h2>Settings</h2>
       <h3>Editor</h3>
+      <div class="field">
+        <span>Units</span>
+        <div class="segmented">
+          <button v-for="u in UNITS" :key="u" type="button" :class="{ active: units === u }" :aria-pressed="units === u" @click="units = u">{{ u }}</button>
+        </div>
+      </div>
+      <p class="muted small">For lengths on the drawing and in the panels, also where you type them in. Areas stay in m², cable lengths in m. Saved in this browser.</p>
       <label class="field">
         <span>Snap distance, px: {{ snapDistance }}</span>
         <input v-model.number="snapDistance" type="range" min="0" :max="PREF_MAX.snapDistance" step="1" />

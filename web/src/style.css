@@ -198,6 +198,19 @@ input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px s
 .separator.idle .line { stroke: #d97706; }
 .separator.selected .line, .separator.draft .line { stroke: var(--accent); }
 .separator.draft .line { opacity: 1; }
+.dimension path { fill: none; stroke: #334155; stroke-width: 1.3; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dimension .extension { stroke-width: 1; opacity: 0.6; }
+.dimension .tick { stroke-width: 2; }
+.dimension .hit { stroke: transparent; stroke-width: 12; }
+.dimension text { fill: #1e293b; font-weight: 600; paint-order: stroke; stroke: #fff; stroke-width: 4px; vector-effect: non-scaling-stroke; pointer-events: none; }
+.dimension .edge { stroke: #fff; stroke-width: 4; opacity: 0.75; }
+.dimension.editable .hit { pointer-events: stroke; }
+.dimension.editable text { pointer-events: all; }
+.dimension.selected path:not(.hit, .edge), .dimension.draft path:not(.edge) { stroke: var(--accent); }
+.dimension.selected text, .dimension.draft text { fill: var(--accent); }
+.dimension.draft { pointer-events: none; }
+.dimension.draft circle { fill: var(--accent); }
+.dimension .aim { stroke-dasharray: 5 4; }
 .wire .line { fill: none; vector-effect: non-scaling-stroke; stroke-linejoin: round; pointer-events: none; }
 .wire .halo { fill: none; stroke: var(--accent); opacity: 0.3; vector-effect: non-scaling-stroke; stroke-linejoin: round; pointer-events: none; }
 .wire .hit { fill: none; stroke: transparent; vector-effect: non-scaling-stroke; pointer-events: stroke; cursor: pointer; }

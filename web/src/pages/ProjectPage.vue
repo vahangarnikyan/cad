@@ -40,6 +40,7 @@ const TOOLS: Record<'plan' | 'wiring', { id: Tool; label: string; key: string; g
     { id: 'room', label: 'Label', key: 'T', glyph: 'T' },
     { id: 'calibrate', label: 'Scale', key: 'C', glyph: '↔' },
     { id: 'ruler', label: 'Ruler', key: 'R', glyph: '📏' },
+    { id: 'dimension', label: 'Dimension', key: 'L', glyph: '⟷' },
     { id: 'anchor', label: 'Line up', key: 'M', glyph: '⌖' },
   ],
   wiring: [
