@@ -4,7 +4,7 @@ import { dist } from '../geometry';
 import { addSegment, applyEdit, mergeWalls, removePoint, removeSegment, removeWall, setThickness, splitWall, tidy } from './edit';
 import { buildJoints, wallOutlines, type ContactRef, type Part } from './joints';
 import { isClosed, isLegacyWalls, normalizeWalls } from './model';
-import { alignSquare, restingOn, snapToBody, snapToContact, snapToFace, squareOnSegment } from './snapping';
+import { alignSquare, alignToContacts, crossingOnSegment, restingOn, snapToBody, snapToContact, snapToFace, squareOnSegment } from './snapping';
 import { carryElements, reseatElements } from './mounts';
 import { attachOpenings, carryOpenings, doorFrame, findRoom, isLoose, placeOpenings, resizeOpening } from './openings';
 import { connectedNodes, editWalls as editAll, findTies, keepTies, placeByContact, releaseVertex } from './ties';
@@ -213,6 +213,21 @@ describe('snapping', () => {
     expect(snapToContact({ x: 97, y: 0 }, 'm', contacts, 12)?.part).toBe('m');
     expect(snapToContact({ x: 96, y: 0 }, 'l', contacts, 12)?.part).not.toBe('m');
     expect(snapToContact({ x: 100, y: 0 }, 'm', contacts, 0)).toBeNull();
+  });
+  it('lines up with far points: the smallest shift first, then the nearest', () => {
+    const c = (id: string, x: number, y: number) => ({ ...ref(id, 0, 'm'), p: { x, y } });
+    const targets = [c('level', 900, 6), c('closer', 2000, 3), c('nearest', 700, 3), c('plumb', 4, 5000)];
+    const ids = (p: Pt, reach: number) => Object.values(alignToContacts(p, targets, reach)).map((t) => t?.id);
+    expect(ids({ x: 0, y: 0 }, 8)).toEqual(['plumb', 'nearest']);
+    expect(ids({ x: 300, y: 0 }, 8)).toEqual([undefined, 'nearest']);
+    expect(ids({ x: 0, y: 0 }, 3)).toEqual([undefined, undefined]);
+    expect(ids({ x: 4, y: 3 }, 0)).toEqual([undefined, undefined]);
+  });
+  it('finds where a segment reaches a height, unless it runs along it', () => {
+    const [a, b] = pts(0, 0, 100, 200);
+    expect(crossingOnSegment(a, b, 'y', 50)).toEqual({ x: 25, y: 50 });
+    expect(crossingOnSegment(a, b, 'y', 201)).toBeNull();
+    expect(crossingOnSegment(a, { x: 100, y: 1 }, 'y', 0.5)).toBeNull();
   });
   it('squares up to neighbours', () => {
     expect(alignSquare({ x: 300, y: 8 }, [{ x: 0, y: 0 }], 12)).toEqual({ x: 300, y: 0 });

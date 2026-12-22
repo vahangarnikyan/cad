@@ -169,6 +169,9 @@ input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px s
 .snap-marks { pointer-events: none; }
 .snap-marks circle { fill: #f59e0b; stroke: #fff; stroke-width: 1; vector-effect: non-scaling-stroke; }
 .snap-marks .hit { fill: none; stroke: #f59e0b; stroke-width: 3; }
+.align-guides { pointer-events: none; }
+.align-guides * { fill: none; stroke: #ec4899; stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.align-guides line { stroke-dasharray: 6 4; }
 .opening { stroke-width: 1.5; }
 .opening * { vector-effect: non-scaling-stroke; }
 .opening .grab { fill: transparent; stroke: none; }

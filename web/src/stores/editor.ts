@@ -75,16 +75,19 @@ function loadView(): typeof defaultView {
 const PREFS_KEY = 'area53.prefs';
 /**
  * Editor preferences kept in this browser, in screen pixels.
- * snapDistance: 0 turns snapping off. cableGap: the space between parallel cables; 0 lets them touch.
+ * snapDistance: 0 turns snapping off. align: whether dragged wall points line up with walls further away, and
+ * alignDistance: from how close. cableGap: the space between parallel cables; 0 lets them touch.
  */
-const defaultPrefs = { snapDistance: 12, cableGap: 5 };
-export const PREF_MAX = { snapDistance: 40, cableGap: 20 };
+const defaultPrefs = { snapDistance: 12, align: true, alignDistance: 8, cableGap: 5 };
+export const PREF_MAX = { snapDistance: 40, alignDistance: 40, cableGap: 20 };
 /** A whole number of pixels within the preference's range. */
-export const clampPref = (key: keyof typeof defaultPrefs, value: unknown) => Math.min(PREF_MAX[key], Math.max(0, Math.round(Number(value) || 0)));
+export const clampPref = (key: keyof typeof PREF_MAX, value: unknown) => Math.min(PREF_MAX[key], Math.max(0, Math.round(Number(value) || 0)));
 function loadPrefs(): typeof defaultPrefs {
   try {
     const p = { ...defaultPrefs, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') };
     p.snapDistance = clampPref('snapDistance', p.snapDistance);
+    p.align = p.align !== false;
+    p.alignDistance = clampPref('alignDistance', p.alignDistance);
     p.cableGap = clampPref('cableGap', p.cableGap);
     return p;
   } catch {

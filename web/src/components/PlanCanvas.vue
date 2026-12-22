@@ -289,6 +289,13 @@ const panning = ref(false);
 
 /** Snap distance in plan units (the setting is in screen pixels). */
 const snapR = computed(() => ed.prefs.snapDistance * upp.value);
+/** The same for lining up with walls further away. */
+const alignR = computed(() => (ed.prefs.align ? ed.prefs.alignDistance * upp.value : 0));
+const onScreen = (p: Pt) => p.x >= vb.x && p.x <= vb.x + vb.w && p.y >= vb.y && p.y <= vb.y + vb.h;
+function toggleAlign() {
+  ed.prefs.align = !ed.prefs.align;
+  ed.flash(!ed.prefs.align ? 'Aligning to other walls is off.' : ed.prefs.alignDistance ? 'Aligning to other walls is on.' : 'Aligning to other walls is on, but its distance is 0 in Settings.');
+}
 
 const wallTool = useWallTool({ tool: 'wall', snapTo: (p, from, reach) => snapToWalls(p, from, design.value.walls, reach), add: (a, b) => ed.addWallSegment(a, b, wallThickness.value), hover, shiftDown, upp, reach: snapR });
 const { start: draftStart, preview: draftEnd } = wallTool;
@@ -299,8 +306,8 @@ const { handles: separatorHandles } = separatorDrag;
 const separators = computed(() =>
   (design.value.separators ?? []).map((s) => ({ id: s.id, points: s.points.map((p) => p.x + ',' + p.y).join(' '), idle: !separatorSides(ed.areas, s).divides })),
 );
-const wallDrag = useWallDrag({ joints, upp, reach: snapR });
-const { handles: wallHandles, marks: wallMarks } = wallDrag;
+const wallDrag = useWallDrag({ joints, upp, reach: snapR, alignReach: alignR, visible: onScreen });
+const { handles: wallHandles, marks: wallMarks, guides: alignGuides } = wallDrag;
 const openingTool = useOpeningTool({ hover, scale, reach: snapR });
 const { preview: openingPreview } = openingTool;
 const openingDrag = useOpeningDrag({ placed: openings, scale });
@@ -607,6 +614,9 @@ function onKeyDown(e: KeyboardEvent) {
   else if (key === 'g') {
     if (ed.below) ed.view.below = !ed.view.below;
   }
+  else if (key === 'a' && ed.mode === 'plan') {
+    if (!e.repeat) toggleAlign();
+  }
   else if (SHORTCUTS[ed.mode][key]) {
     const tool = SHORTCUTS[ed.mode][key];
     if ((tool !== 'riser' && tool !== 'anchor') || ed.project!.floors.length > 1) ed.setTool(tool);
@@ -798,6 +808,12 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
       </g>
       <g v-if="separatorTarget" class="snap-marks">
         <circle class="hit" :cx="separatorTarget.x" :cy="separatorTarget.y" :r="6 * upp" />
+      </g>
+      <g v-if="alignGuides.length" class="align-guides">
+        <template v-for="(g, i) in alignGuides" :key="i">
+          <line :x1="g.from.x" :y1="g.from.y" :x2="g.to.x" :y2="g.to.y" />
+          <circle :cx="g.to.x" :cy="g.to.y" :r="5 * upp" />
+        </template>
       </g>
       <g v-if="wallMarks" class="snap-marks">
         <circle v-for="(q, i) in wallMarks.near" :key="i" :cx="q.x" :cy="q.y" :r="3 * upp" />

@@ -69,7 +69,7 @@ export function releaseVertex(t: Ties, v: Vertex): Ties {
 const wallOf = (walls: Wall[], id: string) => walls.find((w) => w.id === id)!;
 
 /** Where a contact is now. node: all wall points sharing its middle. */
-function contactPos(walls: Wall[], node: Vertex[], ref: ContactRef): Pt {
+export function contactPos(walls: Wall[], node: Vertex[], ref: ContactRef): Pt {
   if (ref.part === 'm') return wallOf(walls, ref.id).points[ref.idx];
   const near = walls.filter((w) => node.some((v) => v.id === w.id));
   return buildJoints(near).contacts.find((c) => isVertex(c, ref) && c.part === ref.part)!.p;

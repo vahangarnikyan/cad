@@ -46,6 +46,28 @@ export function snapToContact(p: Pt, part: Part, targets: Contact[], reach: numb
   return targets.filter((c) => dist(p, c.p) < reach).sort((a, b) => score(a) - score(b))[0] ?? null;
 }
 
+export type Axis = 'x' | 'y';
+export const AXES: Axis[] = ['x', 'y'];
+
+/** Per axis, the contact that p nearly shares its x or y with, however far away it is. The smallest shift wins, then the nearest contact. */
+export function alignToContacts(p: Pt, targets: Contact[], reach: number): Record<Axis, Contact | null> {
+  const pick = (axis: Axis) => {
+    const off = (c: Contact) => Math.abs(c.p[axis] - p[axis]);
+    // Corners of one straight wall can differ by a rounding error: that is the same shift.
+    const better = (a: Contact, b: Contact) => (Math.abs(off(a) - off(b)) > 1e-3 ? off(a) < off(b) : dist(p, a.p) < dist(p, b.p));
+    return targets.reduce<Contact | null>((best, c) => (off(c) < reach && (!best || better(c, best)) ? c : best), null);
+  };
+  return { x: pick('x'), y: pick('y') };
+}
+
+/** Where segment ab reaches the given x or y; null if it does not, or runs almost along that line. */
+export function crossingOnSegment(a: Pt, b: Pt, axis: Axis, value: number): Pt | null {
+  const run = b[axis] - a[axis];
+  if (Math.abs(run) <= 0.1 * dist(a, b)) return null;
+  const t = (value - a[axis]) / run;
+  return t >= 0 && t <= 1 ? { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) } : null;
+}
+
 /** The spot on segment ab level with, or plumb to, neighbour, if it is within reach of p. */
 export function squareOnSegment(p: Pt, a: Pt, b: Pt, neighbour: Pt, reach: number): Pt | null {
   const spots: Pt[] = [];

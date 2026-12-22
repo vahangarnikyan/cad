@@ -13,6 +13,8 @@ const loading = ref(true);
 const saving = ref(false);
 const ed = useEditor();
 const snapDistance = ref(ed.prefs.snapDistance);
+const align = ref(ed.prefs.align);
+const alignDistance = ref(ed.prefs.alignDistance);
 const cableGap = ref(ed.prefs.cableGap);
 
 onMounted(async () => {
@@ -32,6 +34,8 @@ async function save() {
   error.value = '';
   try {
     ed.prefs.snapDistance = clampPref('snapDistance', snapDistance.value);
+    ed.prefs.align = align.value;
+    ed.prefs.alignDistance = clampPref('alignDistance', alignDistance.value);
     ed.prefs.cableGap = clampPref('cableGap', cableGap.value);
     await api.patchSettings({ aiModel: model.value || null });
     emit('close');
@@ -53,7 +57,15 @@ async function save() {
         <input v-model.number="snapDistance" type="range" min="0" :max="PREF_MAX.snapDistance" step="1" />
       </label>
       <p class="muted small">
-        How close, on screen, a wall point must be to a point, a wall, or a level/plumb line before it snaps. 0 turns snapping off. Hold Shift while dragging to skip level/plumb snapping. Saved in this browser.
+        How close, on screen, a wall point must be to a point, a wall, or a level/plumb line before it snaps. 0 turns this snapping off. Hold Shift while dragging to skip level/plumb snapping. Saved in this browser.
+      </p>
+      <label class="check"><input v-model="align" type="checkbox" /> Align to other walls (A)</label>
+      <label class="field">
+        <span>Alignment distance, px: {{ alignDistance }}</span>
+        <input v-model.number="alignDistance" type="range" min="0" :max="PREF_MAX.alignDistance" step="1" :disabled="!align" />
+      </label>
+      <p class="muted small">
+        How close, on screen, a dragged wall point must be to the height or the upright line of a point on another wall, however far away, before it lines up with it. A pink line shows which point that is. Hold Shift while dragging to skip it. Saved in this browser.
       </p>
       <label class="field">
         <span>Gap between parallel cables, px: {{ cableGap }}</span>
