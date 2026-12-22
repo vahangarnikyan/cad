@@ -257,11 +257,16 @@ const spaceDown = ref(false);
 const altDown = ref(false);
 const shiftDown = ref(false);
 const calib = reactive({ a: null as Pt | null, b: null as Pt | null, meters: '' });
-/** Ruler: a measurement on screen only. Points are taken exactly where clicked, with no snapping. */
+/** Ruler: a measurement on screen only. Points are taken exactly where clicked, with no snapping; with Shift, the line stays level or upright. */
 const ruler = reactive({ a: null as Pt | null, b: null as Pt | null });
+const rulerEnd = (p: Pt, straight: boolean): Pt => {
+  const a = ruler.a;
+  if (!a || !straight) return p;
+  return Math.abs(p.x - a.x) >= Math.abs(p.y - a.y) ? { x: p.x, y: a.y } : { x: a.x, y: p.y };
+};
 const rulerLine = computed(() => {
   const a = ruler.a;
-  const b = ruler.b ?? (ed.tool === 'ruler' ? hover.value : null);
+  const b = ruler.b ?? (ed.tool === 'ruler' && hover.value ? rulerEnd(hover.value, shiftDown.value) : null);
   if (!a || !b) return null;
   const meters = dist(a, b) * scale.value;
   const text = meters >= 1 ? meters.toFixed(2) + ' m' : Math.round(meters * 100) + ' cm';
@@ -333,7 +338,7 @@ function onDown(e: PointerEvent) {
     if (!ruler.a || ruler.b) {
       ruler.a = p;
       ruler.b = null;
-    } else ruler.b = p;
+    } else ruler.b = rulerEnd(p, e.shiftKey);
     return;
   }
   if (ed.tool === 'calibrate') {
@@ -505,6 +510,7 @@ const SHORTCUTS: Record<'plan' | 'wiring', Record<string, Tool>> = {
   wiring: { v: 'select', e: 'power_entry', m: 'main_box', b: 'local_box', s: 'socket', l: 'light', a: 'fan', k: 'switch', c: 'connect', r: 'ruler', u: 'riser' },
 };
 function onKeyDown(e: KeyboardEvent) {
+  if (e.key === 'Shift') shiftDown.value = true;
   if (e.key === 'Alt') {
     // Alt is a drag modifier here; without this, Chrome on Windows moves focus to its menu.
     altDown.value = true;
@@ -552,6 +558,7 @@ function onKeyDown(e: KeyboardEvent) {
   }
 }
 function onKeyUp(e: KeyboardEvent) {
+  if (e.key === 'Shift') shiftDown.value = false;
   if (e.key === 'Alt') {
     altDown.value = false;
     e.preventDefault();
@@ -571,7 +578,7 @@ const hint = computed(() => {
   if (ed.tool === 'connect') return ed.connectFromId ? 'Now click what should feed it' : 'Click the element to re-feed';
   if (ed.tool === 'wall') return wallTool.start.value ? 'Click to add a point · click an existing point or wall to finish · Esc to stop · Shift for free angle' : 'Click to start a wall';
   if (openingTool.type.value) return `Click a wall to place a ${openingTool.type.value} · Esc when done`;
-  if (ed.tool === 'ruler') return ruler.a && !ruler.b ? 'Click the second point · Esc to clear' : ruler.b ? 'Click to measure again · Esc to clear' : 'Click two points to measure the distance';
+  if (ed.tool === 'ruler') return ruler.a && !ruler.b ? 'Click the second point · hold Shift for a straight line · Esc to clear' : ruler.b ? 'Click to measure again · Esc to clear' : 'Click two points to measure the distance';
   if (ed.tool === 'calibrate') return calib.b ? 'Enter the real distance between the two points' : calib.a ? 'Click the second point' : 'Click two points a known distance apart';
   if (ed.tool === 'anchor') return 'Click a point that is the same on every floor, such as an outer corner of the house';
   if (ed.twinOfId) return 'Click where the other switch for these lights and fans goes · Esc to cancel';
