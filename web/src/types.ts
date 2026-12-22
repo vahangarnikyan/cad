@@ -1,0 +1,197 @@
+export interface Pt {
+  x: number;
+  y: number;
+}
+
+/** x, y in plan units; z in meters above the floor's finished level. */
+export interface Pt3 extends Pt {
+  z: number;
+}
+
+export type ProjectType = 'house' | 'commercial' | 'apartment';
+
+/** Geometry is stored in plan units: pixels of the uploaded plan image. floor.scale converts to meters. */
+/** A wall is a polyline: points.length >= 2, and thickness[i] belongs to the segment points[i]..points[i+1]. */
+export interface Wall {
+  id: string;
+  points: Pt[];
+  thickness: number[];
+  kind?: 'exterior' | 'interior';
+}
+/** One straight piece of a wall. */
+export interface WallSeg {
+  wall: Wall;
+  index: number;
+  a: Pt;
+  b: Pt;
+  thickness: number;
+}
+/** A door or window in one segment of a wall. It has no position of its own, so it always follows the wall. */
+export interface Opening {
+  id: string;
+  type: 'door' | 'window';
+  wall: string;
+  seg: number;
+  /** Distance from the segment's start to the middle of the opening, in plan units. */
+  pos: number;
+  /** In plan units. */
+  width: number;
+  /** Meters; null/undefined uses the default for the type. */
+  height?: number | null;
+  /** Bottom edge above the floor, in meters (windows only). */
+  sill?: number | null;
+  /** Doors: width of the frame at each side, inside the opening, in meters; null/undefined uses the default. */
+  frame?: number | null;
+  /** Doors: opens to the other side of the wall / is hinged at the other edge. */
+  flipSide?: boolean;
+  flipHinge?: boolean;
+}
+export interface Room {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+}
+
+/** riser: where cables pass through the slab. Every floor has the same risers, with the same ids, in the same place. */
+export type ElKind = 'power_entry' | 'main_box' | 'local_box' | 'socket' | 'light' | 'fan' | 'switch' | 'riser';
+export type BoxType = 'sockets' | 'lighting';
+
+export interface El {
+  id: string;
+  kind: ElKind;
+  x: number;
+  y: number;
+  /** Degrees; for wall-mounted elements, the direction pointing into the room. */
+  rot: number;
+  label?: string;
+  /** Mounting height above the floor in meters; null/undefined uses the project default. */
+  height?: number | null;
+  boxType?: BoxType;
+  /** Fan only: runs on for a while after it is switched off, so it needs a constant phase as well. */
+  timer?: boolean;
+  /** Switch only: ids of the lights and fans it controls. */
+  controls?: string[];
+}
+
+export type WireKind = 'entry' | 'feeder' | 'socket' | 'light' | 'fan' | 'switch';
+/** What a cable is for: its kind, with feeders split by the type of box they go to. */
+export type CableType = 'entry' | 'socket_feeder' | 'light_feeder' | 'socket' | 'light' | 'fan' | 'switch';
+
+/** A cable run from a downstream element to the element that feeds it, or to the riser that leads to it on another floor. */
+export interface Wire {
+  id: string;
+  from: string;
+  to: string;
+  kind: WireKind;
+  /** Cross-section of each conductor in mm²; null/undefined uses the project's default for the cable type. */
+  cut?: number | null;
+  /** User-placed bends. Empty means the route is generated automatically. */
+  waypoints: Pt[];
+  /** Cables through a riser, as worked out by wiredDesign; never saved. */
+  through?: {
+    type: CableType;
+    /** Height at which this floor's part ends, above this floor; it covers the whole way up or down the riser. */
+    z?: number;
+    /** Nothing on another floor can feed it. */
+    open?: boolean;
+    /** This is the part on the source's floor, of the given cable on the given floor. */
+    leg?: { floor: string; wire: string };
+    /** Number of conductors, on the source's floor. */
+    cores?: number;
+  };
+}
+
+export interface FloorDesign {
+  walls: Wall[];
+  openings: Opening[];
+  rooms: Room[];
+  elements: El[];
+  wires: Wire[];
+  /** A point that every floor has in the same place, such as a corner of the house; lines the floors up. */
+  anchor?: Pt;
+}
+
+export interface Floor {
+  id: string;
+  project_id: string;
+  idx: number;
+  name: string;
+  ceiling_height: number;
+  plan_file: string | null;
+  plan_width: number | null;
+  plan_height: number | null;
+  /** Meters per plan unit; null until calibrated. */
+  scale: number | null;
+  design: FloorDesign;
+}
+
+export interface WiringSettings {
+  /** local_box: every socket goes to a junction box. chain: socket to socket, the first one to the panel. */
+  socketMode: 'local_box' | 'chain';
+  lightMode: 'local_box' | 'chain';
+  /** via_box: switch cable goes to the lighting box feeding the light. direct: switch to light. */
+  switchMode: 'via_box' | 'direct';
+  socketHeight: number;
+  switchHeight: number;
+  mainBoxHeight: number;
+  /** Junction boxes sit this far below the ceiling. */
+  boxCeilingOffset: number;
+  routing: 'ceiling' | 'floor';
+  /** Horizontal runs sit this far below the ceiling when routing is 'ceiling'. */
+  routeCeilingOffset: number;
+  wireStyle: 'orthogonal' | 'straight';
+  slackPercent: number;
+  /** How much longer a cable may get, in percent, to run together with the others of its box. */
+  groupExtraPercent: number;
+  /** A step aside that makes a cable less than this many degrees off straight is replaced by a slanted piece. 0: never. */
+  straightenBelow: number;
+  /** Cables run at least this far from the walls, in meters. */
+  wallDistance: number;
+  /** Feeders take the color of the circuit behind their box; 'feeder' colors the main box itself. */
+  colors: Record<WireKind, string>;
+  /** Default conductor cross-section per cable type, in mm². */
+  cuts: Record<CableType, number>;
+  /** Conductors in the cable of a switch that shares its lights with others. */
+  switchCores: { two_way: number; intermediate: number };
+  conductors: { phase: string; neutral: string; earth: string };
+}
+
+export interface Project {
+  id: string;
+  name: string;
+  type: ProjectType;
+  settings: { wiring?: Partial<WiringSettings>; slabThickness?: number; /** The floor at level 0; without it, the lowest one. */ groundFloor?: string };
+  plot_file: string | null;
+  plot_width: number | null;
+  plot_height: number | null;
+  floors: Floor[];
+}
+
+export interface ProjectSummary {
+  id: string;
+  name: string;
+  type: ProjectType;
+  floor_count: number;
+  updated_at: string;
+}
+
+export interface AppSettings {
+  aiModel: string | null;
+  aiKeyConfigured: boolean;
+}
+export interface AiModel {
+  id: string;
+  name: string;
+  description: string;
+}
+
+export interface DetectionResult {
+  notes: string;
+  walls: { x1: number; y1: number; x2: number; y2: number; thickness: number; kind: 'exterior' | 'interior' }[];
+  openings: { type: 'door' | 'window'; x1: number; y1: number; x2: number; y2: number }[];
+  rooms: { name: string; x: number; y: number }[];
+  metersPerUnit: number | null;
+  scaleBasis: string;
+  model: string;
+}

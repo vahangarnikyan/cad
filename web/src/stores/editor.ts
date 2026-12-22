@@ -1,0 +1,715 @@
+import { defineStore } from 'pinia';
+import { computed, reactive, ref, watch } from 'vue';
+import { api } from '../api';
+import { copyOutline, floorBelow } from '../lib/floors';
+import { groundFloor, linedUp, mapRisers, putRisers, risersOf, sourceThrough, viaRiser, wiredDesign } from '../lib/risers';
+import { uid } from '../lib/geometry';
+import { toImageFile } from '../lib/pdf';
+import { groupOf } from '../lib/switches';
+import * as wallEdit from '../lib/walls/edit';
+import { isClosed, isLegacyWalls, normalizeWalls, type Vertex } from '../lib/walls/model';
+import { carryElements, reseatElements } from '../lib/walls/mounts';
+import { attachOpenings, carryOpenings, findRoom, isLoose, placeOpenings } from '../lib/walls/openings';
+import { editWalls, nodeOf, type Ties } from '../lib/walls/ties';
+import { planRoutes, type Routes } from '../lib/routing';
+import { effectiveScale,
+  allowedSource,
+  byId,
+  connectOrphans,
+  elementName,
+  joinSwitchBox,
+  needsSupply,
+  pickSource,
+  rebuildSwitchWires,
+  removeElement,
+  resolveWiring,
+  setSource,
+  summarize,
+  supplyWire,
+  wireLength,
+} from '../lib/wiring';
+import type { BoxType, DetectionResult, El, ElKind, Floor, FloorDesign, Opening, Project, Pt, WiringSettings } from '../types';
+
+export type Tool = 'select' | 'wall' | Opening['type'] | 'calibrate' | 'ruler' | 'anchor' | 'connect' | ElKind;
+/** For a wall: seg is the segment that was clicked, point a selected point of the polyline. */
+export type Selection = { type: 'element' | 'wall' | 'wire' | 'opening' | 'room'; id: string; seg?: number; point?: number } | null;
+
+const VIEW_KEY = 'area53.view';
+const defaultView = {
+  plan: true,
+  planOpacity: 0.45,
+  walls: true,
+  openings: true,
+  rooms: true,
+  wires: true,
+  sockets: true,
+  lights: true,
+  fans: true,
+  switches: true,
+  boxes: true,
+  labels: false,
+  symbolScale: 1,
+  below: false,
+  belowOpacity: 0.25,
+};
+
+function loadView(): typeof defaultView {
+  try {
+    return { ...defaultView, ...JSON.parse(localStorage.getItem(VIEW_KEY) || '{}') };
+  } catch {
+    return { ...defaultView };
+  }
+}
+
+const PREFS_KEY = 'area53.prefs';
+/**
+ * Editor preferences kept in this browser, in screen pixels.
+ * snapDistance: 0 turns snapping off. cableGap: the space between parallel cables; 0 lets them touch.
+ */
+const defaultPrefs = { snapDistance: 12, cableGap: 5 };
+export const PREF_MAX = { snapDistance: 40, cableGap: 20 };
+/** A whole number of pixels within the preference's range. */
+export const clampPref = (key: keyof typeof defaultPrefs, value: unknown) => Math.min(PREF_MAX[key], Math.max(0, Math.round(Number(value) || 0)));
+function loadPrefs(): typeof defaultPrefs {
+  try {
+    const p = { ...defaultPrefs, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') };
+    p.snapDistance = clampPref('snapDistance', p.snapDistance);
+    p.cableGap = clampPref('cableGap', p.cableGap);
+    return p;
+  } catch {
+    return { ...defaultPrefs };
+  }
+}
+
+function normalize(d: Partial<FloorDesign> | null | undefined): FloorDesign {
+  // Walls saved as single segments become polylines, joined where their ends already meet.
+  const walls = wallEdit.applyEdit(normalizeWalls(d?.walls), isLegacyWalls(d?.walls) ? wallEdit.mergeWalls() : wallEdit.tidy);
+  // Openings saved as two points on the plan go into the wall they lie on.
+  const openings = (d?.openings ?? []).flatMap((o) => (isLoose(o) ? attachOpenings([o], walls) : [o]));
+  return { walls, openings, rooms: d?.rooms ?? [], elements: reseatElements(d?.elements ?? [], walls), wires: d?.wires ?? [], ...(d?.anchor && { anchor: d.anchor }) };
+}
+
+export const useEditor = defineStore('editor', () => {
+  const project = ref<Project | null>(null);
+  const activeFloorId = ref<string | null>(null);
+  const showPlot = ref(false);
+  const mode = ref<'plan' | 'wiring'>('plan');
+  const tool = ref<Tool>('select');
+  const toolOpts = reactive({ boxType: 'sockets' as BoxType, direct: false, height: null as number | null });
+  const selection = ref<Selection>(null);
+  const linkingSwitchId = ref<string | null>(null);
+  const connectFromId = ref<string | null>(null);
+  /** The switch whose lights the next placed switch will control too. */
+  const twinOfId = ref<string | null>(null);
+  const notice = ref<{ text: string; kind: 'info' | 'error' } | null>(null);
+  const saveState = ref<'saved' | 'dirty' | 'saving' | 'error'>('saved');
+  const canUndo = ref(false);
+  const canRedo = ref(false);
+  const view = reactive(loadView());
+  watch(view, (v) => localStorage.setItem(VIEW_KEY, JSON.stringify(v)), { deep: true });
+  const prefs = reactive(loadPrefs());
+  watch(prefs, (v) => localStorage.setItem(PREFS_KEY, JSON.stringify(v)), { deep: true });
+
+  const floor = computed(() => project.value?.floors.find((f) => f.id === activeFloorId.value) ?? null);
+  const design = computed(() => floor.value?.design ?? null);
+  /** The floor under the active one. */
+  const below = computed(() => (floor.value ? floorBelow(project.value!, floor.value) : null));
+  const wiring = computed(() => resolveWiring(project.value?.settings.wiring));
+  /** The active floor's design with its cables through risers worked out. */
+  const wired = computed(() => (floor.value ? wiredDesign(project.value!, floor.value, wiring.value) : null));
+  /** The way of every cable on the active floor; drawing, lengths and summary all use this one. */
+  const routes = computed(() => (wired.value ? planRoutes(wired.value, wiring.value, effectiveScale(floor.value!)) : new Map()) as Routes);
+  /** Planning takes time: the other floors keep their routes until something on them changes. */
+  const planned = new Map<string, { key: string; routes: Routes }>();
+  function routesOf(f: Floor, d: FloorDesign): Routes {
+    if (f.id === activeFloorId.value) return routes.value;
+    const key = JSON.stringify([d.walls, d.elements, d.wires, wiring.value, effectiveScale(f)]);
+    let known = planned.get(f.id);
+    if (known?.key !== key) planned.set(f.id, (known = { key, routes: planRoutes(d, wiring.value, effectiveScale(f)) }));
+    return known!.routes;
+  }
+  /** Every floor with its summary, from the lowest to the highest. */
+  const floorSummaries = computed(() =>
+    (project.value?.floors ?? []).map((f) => {
+      const d = wiredDesign(project.value!, f, wiring.value);
+      return { floor: f, sum: summarize(d, wiring.value, f, routesOf(f, d)) };
+    }),
+  );
+  /** A cable through a riser as a whole: where it runs from and to, and its length over both floors. */
+  function throughRiser(id: string) {
+    const p = project.value;
+    const wire = wired.value?.wires.find((w) => w.id === id);
+    if (!p || !wire?.through) return null;
+    const origin = wire.through.leg ?? { floor: activeFloorId.value!, wire: id };
+    const start = p.floors.find((f) => f.id === origin.floor)!;
+    const own = start.design.wires.find((w) => w.id === origin.wire)!;
+    const child = byId(start.design, own.from)!;
+    const source = sourceThrough(p, start, child, own.to);
+    let length = 0;
+    for (const f of source ? [start, source.floor] : [start]) {
+      const d = wiredDesign(p, f, wiring.value);
+      const part = d.wires.find((w) => (f === start ? w.id === origin.wire : w.through?.leg?.wire === origin.wire));
+      if (part) length += wireLength(d, part, wiring.value, f, routesOf(f, d));
+    }
+    return { start, child, source, length };
+  }
+  const selectedElement = computed(() => (selection.value?.type === 'element' && design.value ? byId(design.value, selection.value.id) ?? null : null));
+
+  // ---- notices
+  let noticeTimer = 0;
+  function flash(text: string, kind: 'info' | 'error' = 'info') {
+    notice.value = { text, kind };
+    clearTimeout(noticeTimer);
+    noticeTimer = window.setTimeout(() => (notice.value = null), kind === 'error' ? 7000 : 4000);
+  }
+
+  // ---- saving
+  const floorTimers = new Map<string, number>();
+  let settingsTimer = 0;
+  let inFlight = 0;
+  async function track(job: Promise<unknown>) {
+    inFlight++;
+    saveState.value = 'saving';
+    try {
+      await job;
+      inFlight--;
+      if (!inFlight && !floorTimers.size && !settingsTimer) saveState.value = 'saved';
+    } catch (err) {
+      inFlight--;
+      saveState.value = 'error';
+      flash('Saving failed: ' + (err as Error).message, 'error');
+    }
+  }
+  function saveFloorNow(id: string) {
+    clearTimeout(floorTimers.get(id));
+    floorTimers.delete(id);
+    const f = project.value?.floors.find((x) => x.id === id);
+    if (f) return track(api.patchFloor(id, { design: f.design }));
+  }
+  function touch(id = activeFloorId.value) {
+    if (!id) return;
+    saveState.value = 'dirty';
+    clearTimeout(floorTimers.get(id));
+    floorTimers.set(id, window.setTimeout(() => saveFloorNow(id), 700));
+  }
+  function saveSettingsNow() {
+    clearTimeout(settingsTimer);
+    settingsTimer = 0;
+    if (project.value) return track(api.patchProject(project.value.id, { settings: project.value.settings }));
+  }
+  async function flush() {
+    await Promise.all([...[...floorTimers.keys()].map(saveFloorNow), settingsTimer ? saveSettingsNow() : null]);
+  }
+
+  // ---- undo / redo (per floor, snapshots of the design)
+  const history = new Map<string, { undo: string[]; redo: string[] }>();
+  function stacks() {
+    const id = activeFloorId.value!;
+    if (!history.has(id)) history.set(id, { undo: [], redo: [] });
+    return history.get(id)!;
+  }
+  function syncHistory() {
+    const h = activeFloorId.value ? stacks() : null;
+    canUndo.value = !!h?.undo.length;
+    canRedo.value = !!h?.redo.length;
+  }
+  function pushUndo() {
+    if (!design.value) return;
+    const h = stacks();
+    h.undo.push(JSON.stringify(design.value));
+    if (h.undo.length > 100) h.undo.shift();
+    h.redo = [];
+    syncHistory();
+  }
+  function restore(from: string[], to: string[]) {
+    if (!floor.value || !from.length) return;
+    const risers = riserKey();
+    const anchor = JSON.stringify(floor.value.design.anchor);
+    to.push(JSON.stringify(floor.value.design));
+    floor.value.design = JSON.parse(from.pop()!);
+    if (JSON.stringify(floor.value.design.anchor) !== anchor) lineUp(floor.value);
+    else shareRisers(risers);
+    selection.value = null;
+    linkingSwitchId.value = null;
+    connectFromId.value = null;
+    syncHistory();
+    touch();
+  }
+  const undo = () => activeFloorId.value && !gestureFloor && restore(stacks().undo, stacks().redo);
+  const redo = () => activeFloorId.value && !gestureFloor && restore(stacks().redo, stacks().undo);
+
+  /** One undoable change to the active floor's design. */
+  function mutate(fn: (d: FloorDesign) => void) {
+    if (!design.value) return;
+    pushUndo();
+    const risers = riserKey();
+    fn(design.value);
+    shareRisers(risers);
+    touch();
+  }
+  /**
+   * For drags: one undoable change made of many small ones. Between beginGesture and endGesture the
+   * design is changed directly; undo, redo and deleting wait until the drag is over.
+   */
+  let gestureFloor: string | null = null;
+  let gestureRisers = '';
+  function beginGesture() {
+    pushUndo();
+    gestureRisers = riserKey();
+    gestureFloor = activeFloorId.value;
+  }
+  function endGesture() {
+    if (!gestureFloor) return;
+    touch(gestureFloor);
+    if (gestureFloor === activeFloorId.value) {
+      shareRisers(gestureRisers);
+      // Moving a switch can change which one of its group comes next.
+      rebuildSwitchWires(design.value!, wiring.value);
+    }
+    gestureFloor = null;
+  }
+
+  // ---- risers: every floor has the same ones
+  const riserKey = () => JSON.stringify(design.value ? risersOf(design.value) : []);
+  /** Puts one floor's risers on another, also in what undo and redo bring back there. */
+  function giveRisers(from: Floor, to: Floor) {
+    const risers = mapRisers(from, to);
+    if (!putRisers(to.design, risers)) return;
+    const h = history.get(to.id);
+    for (const list of h ? [h.undo, h.redo] : []) {
+      list.forEach((saved, i) => {
+        const d = JSON.parse(saved) as FloorDesign;
+        if (putRisers(d, risers)) list[i] = JSON.stringify(d);
+      });
+    }
+    touch(to.id);
+  }
+  /** Feeds what has no supply on the other floors, now that there may be a way to a source. */
+  function connectOtherFloors() {
+    for (const f of project.value?.floors ?? []) {
+      if (f.id === activeFloorId.value) continue;
+      const before = f.design.wires.length;
+      connectOrphans(f.design, wiring.value, { viaRiser: viaRiser(project.value!, f) });
+      if (f.design.wires.length !== before) touch(f.id);
+    }
+  }
+  /** Brings the other floors in line after the active one's risers changed. before: riserKey() from before the change. */
+  function shareRisers(before: string) {
+    const p = project.value;
+    const from = floor.value;
+    const now = riserKey();
+    if (!p || !from || now === before) return;
+    for (const f of p.floors) if (f.id !== from.id) giveRisers(from, f);
+    const ids = (key: string) => (JSON.parse(key) as El[]).map((r) => r.id).join();
+    if (ids(now) !== ids(before)) connectOtherFloors();
+  }
+  /** After a floor's scale or matching point changed: puts the risers in the right place again, going by the ground floor. */
+  function lineUp(f: Floor) {
+    const p = project.value;
+    if (!p) return;
+    const ground = groundFloor(p);
+    for (const other of p.floors) {
+      if (other.id === ground.id || (f.id !== ground.id && f.id !== other.id)) continue;
+      if (linedUp(ground, other)) giveRisers(ground, other);
+    }
+  }
+  function setAnchor(pt: Pt) {
+    const f = floor.value;
+    const p = project.value;
+    if (!f || !p) return;
+    mutate((d) => {
+      d.anchor = { x: pt.x, y: pt.y };
+      lineUp(f);
+    });
+    setTool('select');
+    const ground = groundFloor(p);
+    const missing = p.floors.filter((x) => !linedUp(ground, x));
+    const next = ground.design.anchor ? missing[0] : ground;
+    flash(!missing.length ? 'All floors are lined up.' : `Marked. Now mark the same point on ${next.name}.`);
+  }
+
+  // ---- loading / navigation
+  async function load(id: string) {
+    project.value = null;
+    history.clear();
+    planned.clear();
+    const p = await api.getProject(id);
+    const converted: string[] = [];
+    for (const f of p.floors) {
+      const saved = f.design;
+      f.design = normalize(saved);
+      const reseated = f.design.elements.some((el, i) => el !== saved.elements[i]);
+      if (isLegacyWalls(saved?.walls) || saved?.openings?.some(isLoose) || reseated) converted.push(f.id);
+    }
+    p.settings ??= {};
+    project.value = p;
+    // In case the last changes were saved on some floors only.
+    const ground = groundFloor(p);
+    const ids = (f: Floor) => risersOf(f.design).map((r) => r.id).sort().join();
+    for (const f of p.floors) if (ids(f) !== ids(ground) && putRisers(f.design, mapRisers(ground, f))) converted.push(f.id);
+    const w = resolveWiring(p.settings.wiring);
+    for (const f of project.value.floors) {
+      const runs = () => f.design.wires.filter((x) => x.kind === 'switch').map((x) => x.id).join();
+      const before = runs();
+      rebuildSwitchWires(f.design, w);
+      if (runs() !== before) converted.push(f.id);
+    }
+    converted.forEach((fid) => touch(fid));
+    showPlot.value = false;
+    activeFloorId.value = p.floors[0]?.id ?? null;
+    mode.value = p.floors[0]?.design.walls.length ? 'wiring' : 'plan';
+    setTool('select');
+    selection.value = null;
+    syncHistory();
+  }
+  function setFloor(id: string) {
+    showPlot.value = false;
+    activeFloorId.value = id;
+    selection.value = null;
+    setTool('select');
+    syncHistory();
+  }
+  function setTool(t: Tool) {
+    tool.value = t;
+    twinOfId.value = null;
+    linkingSwitchId.value = null;
+    connectFromId.value = null;
+    if (t !== 'select') selection.value = null;
+  }
+  function setMode(m: 'plan' | 'wiring') {
+    mode.value = m;
+    setTool('select');
+    selection.value = null;
+  }
+
+  // ---- wiring edits
+  function placeElement(kind: ElKind, pt: Pt, rot: number) {
+    const el: El = { id: uid(), kind, x: pt.x, y: pt.y, rot };
+    if (kind === 'local_box') el.boxType = toolOpts.boxType;
+    if (kind === 'socket' && toolOpts.height != null) el.height = toolOpts.height;
+    const twin = kind === 'switch' && twinOfId.value ? byId(design.value!, twinOfId.value) : undefined;
+    if (kind === 'switch') el.controls = [...(twin?.controls ?? [])];
+    const via = viaRiser(project.value!, floor.value!);
+    let moved = 0;
+    mutate((d) => {
+      d.elements.push(el);
+      if (needsSupply(el)) {
+        const src = pickSource(d, wiring.value, el, { direct: toolOpts.direct, viaRiser: via });
+        if (src) setSource(d, el.id, src.id);
+      }
+      // A main box takes over what went to one on another floor.
+      if (kind === 'main_box') {
+        const risers = new Set(risersOf(d).map((r) => r.id));
+        for (const w of [...d.wires]) if (risers.has(w.to) && w.from !== el.id && byId(d, w.from)?.kind !== 'main_box' && !setSource(d, w.from, el.id)) moved++;
+      }
+      connectOrphans(d, wiring.value, { viaRiser: via });
+      rebuildSwitchWires(d, wiring.value);
+    });
+    if (kind === 'main_box' || kind === 'power_entry') connectOtherFloors();
+    if (moved) flash(`${moved} ${moved === 1 ? 'cable' : 'cables'} now ${moved === 1 ? 'goes' : 'go'} to this main box instead of the riser.`);
+    if (kind === 'riser') {
+      const others = project.value!.floors.filter((f) => !linedUp(floor.value!, f));
+      flash(others.length ? `Riser added to every floor. Its place on ${others.map((f) => f.name).join(', ')} is a guess: line up the floors in 1 · Plan.` : 'Riser added to every floor, in the same place.');
+    }
+    if (twin) {
+      setTool('select');
+      selection.value = { type: 'element', id: el.id };
+      flash(`${groupOf(design.value!, el).length} switches now control the same lights and fans.`);
+    } else if (kind === 'switch') {
+      selection.value = { type: 'element', id: el.id };
+      linkingSwitchId.value = el.id;
+      flash('Click the lights and fans this switch controls. Esc when done.');
+    }
+    return el;
+  }
+
+  function connect(childId: string, sourceId: string) {
+    if (!design.value) return false;
+    const child = byId(design.value, childId);
+    if (child && byId(design.value, sourceId)?.kind === 'riser' && needsSupply(child) && !sourceThrough(project.value!, floor.value!, child, sourceId)) {
+      flash(`This riser does not lead to a ${child.kind === 'main_box' ? 'main box or power entry' : 'main box'} that can feed it from another floor.`, 'error');
+      return false;
+    }
+    pushUndo();
+    const err = setSource(design.value, childId, sourceId);
+    if (err) {
+      stacks().undo.pop();
+      syncHistory();
+      flash(err, 'error');
+      return false;
+    }
+    rebuildSwitchWires(design.value, wiring.value);
+    touch();
+    return true;
+  }
+
+  function directToMain(id: string) {
+    const d = design.value;
+    const el = d && byId(d, id);
+    if (!d || !el) return;
+    const main = pickSource(d, wiring.value, el, { direct: true, viaRiser: viaRiser(project.value!, floor.value!) });
+    if (!main) return flash('Place a main box first, or a riser to one on another floor.', 'error');
+    connect(id, main.id);
+  }
+
+  function toggleSwitchLink(switchId: string, lightId: string) {
+    let box: El | null = null;
+    mutate((d) => {
+      const sw = byId(d, switchId);
+      if (!sw) return;
+      const linked = sw.controls?.includes(lightId);
+      // Switches that work together keep the same lights.
+      for (const s of groupOf(d, sw)) s.controls = linked ? s.controls!.filter((id) => id !== lightId) : [...(s.controls ?? []), lightId];
+      if (!linked && wiring.value.switchMode === 'via_box') box = joinSwitchBox(d, lightId, sw.controls!);
+      rebuildSwitchWires(d, wiring.value);
+    });
+    if (box) flash(`The fan is now fed from ${elementName(design.value!, box)}, like the lights on this switch.`);
+  }
+  /** Starts placing another switch for the same lights. */
+  function addTwin(switchId: string) {
+    setTool('switch');
+    twinOfId.value = switchId;
+  }
+  /** Takes a switch out of its group, by unlinking its lights from it alone. */
+  function separateSwitch(switchId: string) {
+    mutate((d) => {
+      const sw = byId(d, switchId);
+      if (sw) sw.controls = [];
+      rebuildSwitchWires(d, wiring.value);
+    });
+  }
+
+  function setBoxType(id: string, type: BoxType) {
+    mutate((d) => {
+      const box = byId(d, id);
+      if (!box) return;
+      box.boxType = type;
+      d.wires = d.wires.filter((w) => w.kind === 'switch' || w.to !== id || allowedSource(byId(d, w.from)!, box));
+      connectOrphans(d, wiring.value, { viaRiser: viaRiser(project.value!, floor.value!) });
+      rebuildSwitchWires(d, wiring.value);
+    });
+  }
+
+  function removeSelection() {
+    const sel = selection.value;
+    if (!sel || !design.value || gestureFloor) return;
+    if (sel.type === 'wall') return removeSelectedWallPart(sel);
+    if (sel.type === 'wire') {
+      const w = design.value.wires.find((x) => x.id === sel.id);
+      if (!w) return flash('This cable comes from another floor: disconnect it there.', 'error');
+      if (w?.kind === 'switch') return flash('Switch runs follow the switch: unlink the lights or fans on the switch instead.', 'error');
+    }
+    mutate((d) => {
+      if (sel.type === 'element') removeElement(d, wiring.value, sel.id);
+      else if (sel.type === 'opening') d.openings = d.openings.filter((o) => o.id !== sel.id);
+      else if (sel.type === 'room') d.rooms = d.rooms.filter((r) => r.id !== sel.id);
+      else if (sel.type === 'wire') d.wires = d.wires.filter((w) => w.id !== sel.id);
+    });
+    selection.value = null;
+    linkingSwitchId.value = null;
+  }
+
+  // ---- wall edits
+  /** Every change to walls other than a drag goes through here: connected walls stay together, and openings and wiring elements follow. */
+  function changeWalls(d: FloorDesign, edit: wallEdit.WallEdit, opts?: Parameters<typeof editWalls>[2]) {
+    const { walls, follow } = editWalls(d.walls, edit, opts);
+    d.openings = carryOpenings(d.openings, d.walls, walls, follow);
+    d.elements = carryElements(d.elements, d.walls, walls, follow);
+    d.walls = walls;
+  }
+  /** Deletes the selected point, else the selected segment, else the whole wall. */
+  function removeSelectedWallPart({ id, point, seg }: { id: string; point?: number; seg?: number }) {
+    const wall = design.value?.walls.find((w) => w.id === id);
+    if (!wall) return;
+    const whole = seg == null || wall.thickness.length === 1;
+    const edit = point != null ? wallEdit.removePoint(id, point) : whole ? wallEdit.removeWall(id) : wallEdit.removeSegment(id, seg);
+    mutate((d) => changeWalls(d, edit));
+    selection.value = null;
+  }
+  function removeWall(id: string) {
+    removeSelectedWallPart({ id });
+  }
+  /** Breaks the selected wall at its selected point. */
+  function splitWallAtSelection() {
+    const sel = selection.value;
+    const wall = sel?.type === 'wall' && design.value?.walls.find((w) => w.id === sel.id);
+    if (!sel || !wall || sel.point == null) return;
+    const closed = isClosed(wall);
+    mutate((d) => changeWalls(d, wallEdit.splitWall(wall.id, sel.point!)));
+    selection.value = { type: 'wall', id: wall.id };
+    flash(`${closed ? 'The outline is open here now' : 'Split into two walls'}. Alt-drag the point to pull the ends apart.`);
+  }
+  /** thickness in plan units; seg is one segment or 'all'. */
+  function setWallThickness(id: string, seg: number | 'all', thickness: number) {
+    mutate((d) => changeWalls(d, wallEdit.setThickness(id, seg, thickness)));
+  }
+  function addWallSegment(a: Pt, b: Pt, thickness: number) {
+    mutate((d) => changeWalls(d, wallEdit.addSegment(a, b, thickness), { hold: [a, b] }));
+  }
+  /**
+   * Last step of dragging a wall point: an end dropped on another wall's end joins it.
+   * ties: the connections the walls had during the drag.
+   */
+  function finishWallDrag(v: Vertex, ties: Ties) {
+    const d = design.value;
+    const at = d?.walls.find((w) => w.id === v.id)?.points[v.idx];
+    if (!d || !at) return;
+    const shape = () => d.walls.length + ':' + d.walls.find((w) => w.id === v.id)?.points.length;
+    const before = shape();
+    const alone = nodeOf(ties, v).length === 1;
+    changeWalls(d, alone ? wallEdit.mergeWalls({ at: [at], keepId: v.id }) : wallEdit.tidy, { ties, hold: [at] });
+    if (!d.walls.some((w) => w.id === v.id)) selection.value = null;
+    else if (shape() !== before) selection.value = { type: 'wall', id: v.id };
+  }
+
+  // ---- doors and windows
+  function addOpening(opening: Omit<Opening, 'id'>) {
+    mutate((d) => d.openings.push({ id: uid(), ...opening }));
+  }
+  function updateOpening(id: string, patch: Partial<Opening>) {
+    mutate((d) => {
+      const o = d.openings.find((x) => x.id === id);
+      if (o) Object.assign(o, patch);
+    });
+  }
+  /** width in plan units. The opening grows from its middle, and shifts if something is in the way. */
+  function setOpeningWidth(id: string, width: number) {
+    const d = design.value;
+    const at = d && placeOpenings(d.openings, d.walls).find((x) => x.opening.id === id);
+    if (!at) return;
+    const pos = findRoom(at.seg, d.walls, d.openings, (at.from + at.to) / 2, width, id);
+    if (pos === null) return flash('There is not enough free wall for that width.', 'error');
+    updateOpening(id, { pos, width });
+  }
+
+  /** Wipes the active floor's drawing ('all') or only its wiring; the plan image, scale and risers, which all floors share, are kept. */
+  function clearFloor(scope: 'all' | 'wiring') {
+    mutate((d) => {
+      d.elements = risersOf(d);
+      d.wires = [];
+      if (scope === 'all') {
+        d.walls = [];
+        d.openings = [];
+        d.rooms = [];
+      }
+    });
+    selection.value = null;
+    setTool('select');
+    flash(`${scope === 'all' ? 'Floor' : 'Wiring'} cleared. Ctrl+Z brings it back.`);
+  }
+
+  function updateWiring(patch: Partial<WiringSettings>) {
+    if (!project.value) return;
+    const before = wiring.value.switchMode;
+    project.value.settings = { ...project.value.settings, wiring: { ...project.value.settings.wiring, ...patch } };
+    if (patch.switchMode && patch.switchMode !== before) {
+      for (const f of project.value.floors) {
+        rebuildSwitchWires(f.design, wiring.value);
+        touch(f.id);
+      }
+    }
+    saveState.value = 'dirty';
+    clearTimeout(settingsTimer);
+    settingsTimer = window.setTimeout(saveSettingsNow, 700);
+  }
+
+  // ---- plan edits
+  function patchFloor(patch: { name?: string; ceiling_height?: number; scale?: number | null }) {
+    if (!floor.value) return;
+    Object.assign(floor.value, patch);
+    if ('scale' in patch) lineUp(floor.value);
+    return track(api.patchFloor(floor.value.id, patch));
+  }
+
+  /** index: position from the bottom. copyFrom: the floor whose walls, doors and windows to start with. */
+  async function addFloor(o: { name: string; ceilingHeight: number; index: number; copyFrom: string | null }) {
+    const p = project.value;
+    if (!p) return;
+    const from = p.floors.find((f) => f.id === o.copyFrom);
+    const copied = from && { design: copyOutline(from.design), scale: effectiveScale(from) };
+    const added = await api.addFloor(p.id, { name: o.name, ceilingHeight: o.ceilingHeight, index: o.index, ...copied });
+    if (project.value !== p) return;
+    // The first floor below the others must not turn into the ground floor.
+    if (added.idx === 0 && !p.floors.some((f) => f.id === p.settings.groundFloor)) {
+      p.settings = { ...p.settings, groundFloor: p.floors[0].id };
+      saveSettingsNow();
+    }
+    added.design = normalize(added.design);
+    p.floors.splice(added.idx, 0, added);
+    p.floors.forEach((f, i) => (f.idx = i));
+    // Through the project, so that later changes to the floor are noticed.
+    const floorNow = p.floors[added.idx];
+    if (putRisers(floorNow.design, mapRisers(groundFloor(p), floorNow))) touch(added.id);
+    setFloor(added.id);
+    setMode('plan');
+  }
+  async function deleteFloor(id: string) {
+    const p = project.value;
+    if (!p) return;
+    // Nothing of it is left to save, and a late save would fail.
+    clearTimeout(floorTimers.get(id));
+    const unsaved = floorTimers.delete(id);
+    try {
+      await api.deleteFloor(id);
+    } catch (err) {
+      if (unsaved) touch(id);
+      throw err;
+    }
+    if (project.value !== p) return;
+    history.delete(id);
+    const at = p.floors.findIndex((f) => f.id === id);
+    p.floors.splice(at, 1);
+    p.floors.forEach((f, i) => (f.idx = i));
+    // The next floor up becomes the ground floor.
+    if (p.settings.groundFloor === id) {
+      p.settings = { ...p.settings, groundFloor: p.floors[Math.min(at, p.floors.length - 1)].id };
+      saveSettingsNow();
+    }
+    if (!inFlight && !floorTimers.size && !settingsTimer) saveState.value = 'saved';
+    if (activeFloorId.value === id) setFloor(p.floors[Math.max(0, at - 1)].id);
+  }
+
+  async function uploadPlan(file: File) {
+    if (!floor.value) return;
+    const target = floor.value;
+    const img = await toImageFile(file);
+    Object.assign(target, await api.uploadPlan(target.id, img.blob, img.name));
+    // On another image, the matching point is somewhere else.
+    if (target.design.anchor) {
+      delete target.design.anchor;
+      touch(target.id);
+    }
+  }
+  async function uploadPlot(file: File) {
+    if (!project.value) return;
+    const img = await toImageFile(file);
+    Object.assign(project.value, await api.uploadPlot(project.value.id, img.blob, img.name));
+  }
+
+  function applyDetection(result: DetectionResult) {
+    mutate((d) => {
+      const found = result.walls.map((w) => ({ id: uid(), points: [{ x: w.x1, y: w.y1 }, { x: w.x2, y: w.y2 }], thickness: [w.thickness], kind: w.kind }));
+      d.walls = wallEdit.applyEdit(found, wallEdit.mergeWalls({ loose: true }));
+      d.openings = attachOpenings(result.openings.map((o) => ({ type: o.type, a: { x: o.x1, y: o.y1 }, b: { x: o.x2, y: o.y2 } })), d.walls);
+      d.rooms = result.rooms.map((r) => ({ id: uid(), name: r.name, x: r.x, y: r.y }));
+    });
+    if (result.metersPerUnit && !floor.value?.scale) patchFloor({ scale: result.metersPerUnit });
+  }
+
+  return {
+    project, activeFloorId, showPlot, mode, tool, toolOpts, selection, linkingSwitchId, connectFromId, twinOfId, notice, saveState, canUndo, canRedo, view, prefs,
+    floor, design, below, wired, wiring, routes, floorSummaries, throughRiser, selectedElement,
+    flash, load, flush, setFloor, setTool, setMode, undo, redo, mutate, beginGesture, endGesture,
+    placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setBoxType, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addOpening, updateOpening, setOpeningWidth, clearFloor, updateWiring,
+    setAnchor, addFloor, deleteFloor, patchFloor, uploadPlan, uploadPlot, applyDetection, supplyWire,
+  };
+});
+
+// While developing, Vite swaps changed code into an open page, but this store would keep running its old
+// code next to new components. Save and reload the page instead.
+if (import.meta.hot) {
+  import.meta.hot.accept(async () => {
+    await useEditor().flush();
+    location.reload();
+  });
+}

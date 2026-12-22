@@ -1,0 +1,735 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { useOpeningDrag } from '../composables/useOpeningDrag';
+import { useOpeningTool } from '../composables/useOpeningTool';
+import { useWallDrag } from '../composables/useWallDrag';
+import { useWallTool } from '../composables/useWallTool';
+import { dist, nearestSegmentIndex, projectOnSegment, projectTopDown } from '../lib/geometry';
+import { spreadCables } from '../lib/lanes';
+import { placement } from '../lib/risers';
+import { surroundings } from '../lib/routing';
+import { attachEnds } from '../lib/ports';
+import { ROLE_LABEL, groupOf, switchRole } from '../lib/switches';
+import { buildJoints, wallOutlines } from '../lib/walls/joints';
+import { wallSegments } from '../lib/walls/model';
+import { placeOpenings } from '../lib/walls/openings';
+import { snapToFace } from '../lib/walls/snapping';
+import { WALL_MOUNTED, byId, cableColor, cableCut, cableType, cableWidth, connectedTo, effectiveScale, elementHeight, elementName, isSupplied, isSwitched, needsSupply, wirePath3D } from '../lib/wiring';
+import { useEditor, type Tool } from '../stores/editor';
+import type { El, ElKind, Pt, Wire } from '../types';
+import ElementSymbol from './ElementSymbol.vue';
+import OpeningSymbol from './OpeningSymbol.vue';
+
+const ed = useEditor();
+const wrap = ref<HTMLDivElement>();
+const svg = ref<SVGSVGElement>();
+
+// ---- viewport
+const vb = reactive({ x: 0, y: 0, w: 2000, h: 1400 });
+const size = reactive({ w: 0, h: 0 });
+/** Plan units per screen pixel. */
+const upp = computed(() => (size.w ? vb.w / size.w : 1));
+
+function toWorld(e: { clientX: number; clientY: number }): Pt {
+  const r = svg.value!.getBoundingClientRect();
+  return { x: vb.x + (e.clientX - r.left) * upp.value, y: vb.y + (e.clientY - r.top) * upp.value };
+}
+
+function fit() {
+  const f = ed.floor;
+  if (!f || !size.w) return;
+  let b = { x: 0, y: 0, w: 2000, h: 1400 };
+  // Everything drawn, and the plan image while it is shown.
+  const pts: Pt[] = [...f.design.elements, ...f.design.rooms];
+  for (const { a, b: end, thickness } of wallSegments(f.design.walls)) {
+    const half = thickness / 2;
+    for (const p of [a, end]) pts.push({ x: p.x - half, y: p.y - half }, { x: p.x + half, y: p.y + half });
+  }
+  if (f.plan_width && f.plan_height && (ed.view.plan || !pts.length)) pts.push({ x: 0, y: 0 }, { x: f.plan_width, y: f.plan_height });
+  if (pts.length) {
+    const xs = pts.map((p) => p.x);
+    const ys = pts.map((p) => p.y);
+    const x = Math.min(...xs);
+    const y = Math.min(...ys);
+    b = { x, y, w: Math.max(Math.max(...xs) - x, 200), h: Math.max(Math.max(...ys) - y, 200) };
+  }
+  const aspect = size.w / size.h;
+  if (b.w / b.h > aspect) {
+    vb.w = b.w * 1.12;
+    vb.h = vb.w / aspect;
+  } else {
+    vb.h = b.h * 1.12;
+    vb.w = vb.h * aspect;
+  }
+  vb.x = b.x + b.w / 2 - vb.w / 2;
+  vb.y = b.y + b.h / 2 - vb.h / 2;
+}
+
+function zoomAt(factor: number, c: Pt) {
+  const w = Math.min(Math.max(vb.w * factor, 30), 400000);
+  const k = w / vb.w;
+  vb.x = c.x - (c.x - vb.x) * k;
+  vb.y = c.y - (c.y - vb.y) * k;
+  vb.w = w;
+  vb.h = vb.h * k;
+}
+const zoomCenter = (factor: number) => zoomAt(factor, { x: vb.x + vb.w / 2, y: vb.y + vb.h / 2 });
+const onWheel = (e: WheelEvent) => zoomAt(Math.exp(e.deltaY * 0.0015), toWorld(e));
+
+let observer: ResizeObserver | null = null;
+onMounted(() => {
+  observer = new ResizeObserver(([entry]) => {
+    const { width, height } = entry.contentRect;
+    if (!width || !height) return;
+    const first = !size.w;
+    const cx = vb.x + vb.w / 2;
+    const cy = vb.y + vb.h / 2;
+    const scale = upp.value;
+    size.w = width;
+    size.h = height;
+    if (first) return fit();
+    vb.w = width * scale;
+    vb.h = height * scale;
+    vb.x = cx - vb.w / 2;
+    vb.y = cy - vb.h / 2;
+  });
+  observer.observe(wrap.value!);
+  window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keyup', onKeyUp);
+});
+onBeforeUnmount(() => {
+  observer?.disconnect();
+  window.removeEventListener('keydown', onKeyDown);
+  window.removeEventListener('keyup', onKeyUp);
+  onUp();
+});
+watch(() => [ed.activeFloorId, ed.floor?.plan_file], fit);
+
+// ---- derived drawing data
+const design = computed(() => ed.design!);
+const floor = computed(() => ed.floor!);
+const scale = computed(() => effectiveScale(floor.value));
+const sym = computed(() => (0.42 / scale.value) * ed.view.symbolScale);
+/** Radius of the ring around an element; sockets, lights, fans and switches are drawn much smaller than the others. */
+const SMALL: ElKind[] = ['socket', 'light', 'fan', 'switch'];
+const ringOf = (el: El, k: number) => sym.value * k * (SMALL.includes(el.kind) ? 0.35 : 1);
+const wallThickness = computed(() => {
+  const t = design.value.walls.flatMap((w) => w.thickness).sort((a, b) => a - b);
+  return t.length ? t[Math.floor(t.length / 2)] : 0.2 / scale.value;
+});
+
+/** Walls as drawn: one filled outline per segment, with mitred corners. */
+const joints = computed(() => buildJoints(design.value.walls));
+const wallShapes = computed(() =>
+  wallOutlines(joints.value).map((o) => ({ seg: o.seg, key: o.seg.wall.id + ':' + o.seg.index, points: o.points.map((p) => p.x + ',' + p.y).join(' ') })),
+);
+const openings = computed(() => placeOpenings(design.value.openings, design.value.walls));
+const selectedOpening = computed(() => (ed.selection?.type === 'opening' ? openings.value.find((o) => o.opening.id === ed.selection!.id) : undefined));
+
+/** The walls of the floor below, with gaps for its doors and windows, moved to where they lie under this floor. */
+const silhouette = computed(() => {
+  const f = ed.view.below ? ed.below : null;
+  if (!f?.design.walls.length) return null;
+  const { k, x, y } = placement(f, floor.value);
+  return {
+    transform: `translate(${x} ${y}) scale(${k})`,
+    walls: wallOutlines(buildJoints(f.design.walls)).map((o) => o.points.map((p) => p.x + ',' + p.y).join(' ')),
+    gaps: placeOpenings(f.design.openings, f.design.walls).map(({ opening, mid, width, seg }) => ({
+      id: opening.id,
+      width,
+      // A little deeper than the wall, so that no thin line is left along its faces.
+      depth: seg.thickness * 1.05,
+      transform: `translate(${mid.x} ${mid.y}) rotate(${(Math.atan2(seg.b.y - seg.a.y, seg.b.x - seg.a.x) * 180) / Math.PI})`,
+    })),
+  };
+});
+
+const KIND_LAYER: Record<ElKind, 'sockets' | 'lights' | 'fans' | 'switches' | 'boxes'> = {
+  socket: 'sockets',
+  light: 'lights',
+  fan: 'fans',
+  switch: 'switches',
+  local_box: 'boxes',
+  main_box: 'boxes',
+  power_entry: 'boxes',
+  riser: 'boxes',
+};
+const showWiring = computed(() => ed.mode === 'wiring');
+const elements = computed(() => (showWiring.value ? design.value.elements.filter((e) => ed.view[KIND_LAYER[e.kind]]) : []));
+/** Cables as drawn: those on a shared route lie side by side. */
+const wires = computed(() => {
+  if (!showWiring.value || !ed.view.wires) return [];
+  const d = ed.wired!;
+  const gap = ed.prefs.cableGap;
+  const cables = d.wires.flatMap((wire) => {
+    const from = byId(d, wire.from);
+    const to = byId(d, wire.to);
+    if (!from || !to) return [];
+    const pts = wirePath3D(d, wire, ed.wiring, floor.value, ed.routes).map(projectTopDown);
+    return [{ id: wire.id, wire, from, to, pts, width: cableWidth(cableCut(d, wire, ed.wiring)) }];
+  });
+  const drawn = spreadCables(attachEnds(cables, sym.value, upp.value, gap), upp.value, gap, surroundings(d, ed.wiring, scale.value), ed.wiring.straightenBelow);
+  return cables
+    .map(({ wire, width }) => {
+      const pts = drawn.get(wire.id)!;
+      return { wire, width, pts, points: pts.map((p) => `${p.x},${p.y}`).join(' '), color: cableColor(cableType(d, wire), ed.wiring) };
+    })
+    // Thick ones first, so that a thin cable stays visible where it crosses one.
+    .sort((a, b) => b.width - a.width);
+});
+/** The cable nearest to the pointer: in a bundle, the areas that react to it overlap. */
+function wireAt(e: MouseEvent, hit: Wire) {
+  const p = toWorld(e);
+  let best = hit;
+  let bestD = Infinity;
+  for (const { wire, pts } of wires.value) {
+    for (let i = 1; i < pts.length; i++) {
+      const d = projectOnSegment(p, pts[i - 1], pts[i]).d;
+      if (d < bestD) [best, bestD] = [wire, d];
+    }
+  }
+  return best;
+}
+const orphans = computed(() => new Set(design.value.elements.filter((e) => needsSupply(e) && !isSupplied(ed.wired!, e.id)).map((e) => e.id)));
+/** What gets a ring because it belongs to the selected switch or local box. */
+const linked = computed(() => {
+  if (!ed.linkingSwitchId && ed.selectedElement?.kind === 'local_box') return connectedTo(design.value, ed.selectedElement.id);
+  const id = ed.linkingSwitchId ?? (ed.selectedElement?.kind === 'switch' ? ed.selectedElement.id : null);
+  const sw = id && byId(design.value, id);
+  return new Set(sw ? [...(sw.controls ?? []), ...groupOf(design.value, sw).map((e) => e.id)] : []);
+});
+const roles = computed(() => new Map(design.value.elements.filter((e) => e.kind === 'switch').map((e) => [e.id, switchRole(design.value, e)])));
+const selectedWire = computed(() => (ed.selection?.type === 'wire' ? design.value.wires.find((w) => w.id === ed.selection!.id) : undefined));
+const isSel = (type: string, id: string) => ed.selection?.type === type && ed.selection.id === id;
+
+function elColor(el: El) {
+  const c = ed.wiring.colors;
+  switch (el.kind) {
+    case 'socket':
+      return c.socket;
+    case 'light':
+      return c.light;
+    case 'fan':
+      return c.fan;
+    case 'switch':
+      return c.switch;
+    case 'local_box':
+      return el.boxType === 'lighting' ? c.light : c.socket;
+    case 'main_box':
+      return c.feeder;
+    case 'riser':
+      return '#0f766e';
+    default:
+      return c.entry;
+  }
+}
+const elLabel = (el: El) => `${elementName(design.value, el)}${(roles.value.get(el.id) ?? 'single') === 'single' ? '' : ' · ' + ROLE_LABEL[roles.value.get(el.id)!].split(' ')[0].toLowerCase()}${el.kind === 'light' || el.kind === 'riser' ? '' : ` · h ${elementHeight(el, ed.wiring, floor.value).toFixed(2)}`}`;
+
+// ---- interaction state
+const PLACE: ElKind[] = ['power_entry', 'main_box', 'local_box', 'socket', 'light', 'fan', 'switch', 'riser'];
+const placeKind = computed(() => (PLACE.includes(ed.tool as ElKind) && !ed.linkingSwitchId ? (ed.tool as ElKind) : null));
+const hover = ref<Pt | null>(null);
+const spaceDown = ref(false);
+const altDown = ref(false);
+const shiftDown = ref(false);
+const calib = reactive({ a: null as Pt | null, b: null as Pt | null, meters: '' });
+/** Ruler: a measurement on screen only. Points are taken exactly where clicked, with no snapping. */
+const ruler = reactive({ a: null as Pt | null, b: null as Pt | null });
+const rulerLine = computed(() => {
+  const a = ruler.a;
+  const b = ruler.b ?? (ed.tool === 'ruler' ? hover.value : null);
+  if (!a || !b) return null;
+  const meters = dist(a, b) * scale.value;
+  const text = meters >= 1 ? meters.toFixed(2) + ' m' : Math.round(meters * 100) + ' cm';
+  return { a, b, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, label: (floor.value.scale ? '' : '≈ ') + text };
+});
+
+type Drag =
+  | { type: 'pan'; sx: number; sy: number; vx: number; vy: number }
+  | { type: 'el'; id: string; sx: number; sy: number; started: boolean }
+  | { type: 'room'; id: string; started: boolean }
+  | { type: 'wall' }
+  | { type: 'opening' }
+  | { type: 'waypoint'; id: string; idx: number; started: boolean };
+let drag: Drag | null = null;
+const panning = ref(false);
+
+/** Snap distance in plan units (the setting is in screen pixels). */
+const snapR = computed(() => ed.prefs.snapDistance * upp.value);
+
+const wallTool = useWallTool({ hover, shiftDown, upp, reach: snapR, thickness: wallThickness });
+const { start: draftStart, preview: draftEnd } = wallTool;
+const wallDrag = useWallDrag({ joints, upp, reach: snapR });
+const { handles: wallHandles, marks: wallMarks } = wallDrag;
+const openingTool = useOpeningTool({ hover, scale, reach: snapR });
+const { preview: openingPreview } = openingTool;
+const openingDrag = useOpeningDrag({ placed: openings, scale });
+
+function mount(kind: ElKind, p: Pt): { pt: Pt; rot: number } {
+  if (WALL_MOUNTED.includes(kind) && !altDown.value && snapR.value > 0) {
+    const s = snapToFace(p, design.value.walls, 1.5 * snapR.value);
+    if (s) return s;
+  }
+  return { pt: p, rot: 0 };
+}
+
+const ghost = computed(() => {
+  if (!hover.value || !placeKind.value || drag) return null;
+  const m = mount(placeKind.value, hover.value);
+  return { id: 'ghost', kind: placeKind.value, x: m.pt.x, y: m.pt.y, rot: m.rot, boxType: ed.toolOpts.boxType } as El;
+});
+
+/** Where the matching point goes: on a wall point nearby, else exactly where clicked. */
+function anchorAt(p: Pt): Pt {
+  const near = design.value.walls.flatMap((w) => w.points).filter((q) => dist(p, q) <= Math.max(snapR.value, wallThickness.value));
+  return near.sort((a, b) => dist(p, a) - dist(p, b))[0] ?? p;
+}
+const anchorPreview = computed(() => (ed.tool === 'anchor' && hover.value ? anchorAt(hover.value) : null));
+
+function startPan(e: PointerEvent) {
+  drag = { type: 'pan', sx: e.clientX, sy: e.clientY, vx: vb.x, vy: vb.y };
+}
+
+function onDown(e: PointerEvent) {
+  svg.value!.setPointerCapture(e.pointerId);
+  if (e.button !== 0 || spaceDown.value) {
+    panning.value = true;
+    return startPan(e);
+  }
+  const p = toWorld(e);
+  if (ed.linkingSwitchId) return startPan(e);
+  if (placeKind.value) {
+    const m = mount(placeKind.value, p);
+    ed.placeElement(placeKind.value, m.pt, m.rot);
+    return;
+  }
+  if (ed.tool === 'wall') return wallTool.click(p);
+  if (openingTool.type.value) return openingTool.click(p);
+  if (ed.tool === 'ruler') {
+    if (!ruler.a || ruler.b) {
+      ruler.a = p;
+      ruler.b = null;
+    } else ruler.b = p;
+    return;
+  }
+  if (ed.tool === 'calibrate') {
+    if (!calib.a || calib.b) {
+      calib.a = p;
+      calib.b = null;
+    } else calib.b = p;
+    return;
+  }
+  if (ed.tool === 'anchor') return ed.setAnchor(anchorAt(p));
+  if (ed.tool === 'connect') ed.connectFromId = null;
+  else ed.selection = null;
+  startPan(e);
+}
+
+function onItemDown(e: PointerEvent, type: 'element' | 'wall' | 'wire' | 'opening' | 'room', id: string, seg?: number) {
+  if (e.button !== 0 || spaceDown.value) return;
+  if (type === 'element') {
+    const el = byId(design.value, id)!;
+    if (ed.linkingSwitchId) {
+      e.stopPropagation();
+      if (isSwitched(el)) ed.toggleSwitchLink(ed.linkingSwitchId, id);
+      return;
+    }
+    if (ed.tool === 'connect') {
+      e.stopPropagation();
+      if (!ed.connectFromId) {
+        if (needsSupply(el)) ed.connectFromId = id;
+        else ed.flash(el.kind === 'switch' ? 'Switches are linked to lights and fans: select the switch and use "Link lights and fans".' : el.kind === 'riser' ? 'Click the element first, then the riser that should feed it.' : 'The power entry has no source.', 'error');
+      } else if (ed.connect(ed.connectFromId, id)) ed.connectFromId = null;
+      return;
+    }
+  }
+  if (ed.tool !== 'select') return;
+  e.stopPropagation();
+  svg.value!.setPointerCapture(e.pointerId);
+  ed.selection = seg == null ? { type, id } : { type, id, seg };
+  if (type === 'element') drag = { type: 'el', id, sx: e.clientX, sy: e.clientY, started: false };
+  else if (type === 'room') drag = { type: 'room', id, started: false };
+  else if (type === 'opening' && openingDrag.start(id, toWorld(e), e)) drag = { type: 'opening' };
+}
+
+function onHandleDown(e: PointerEvent, d: Drag) {
+  if (e.button !== 0) return;
+  e.stopPropagation();
+  svg.value!.setPointerCapture(e.pointerId);
+  drag = d;
+}
+
+function onWallHandleDown(e: PointerEvent) {
+  if (e.button === 0 && wallDrag.start(toWorld(e), e)) onHandleDown(e, { type: 'wall' });
+}
+
+function onOpeningEdgeDown(e: PointerEvent, id: string, edge: 'a' | 'b') {
+  if (e.button === 0 && openingDrag.start(id, toWorld(e), e, edge)) onHandleDown(e, { type: 'opening' });
+}
+
+function begin(d: { started: boolean }) {
+  if (!d.started) {
+    d.started = true;
+    ed.beginGesture();
+  }
+}
+
+function onMove(e: PointerEvent) {
+  const p = toWorld(e);
+  hover.value = p;
+  shiftDown.value = e.shiftKey;
+  altDown.value = e.altKey;
+  if (!drag) return;
+  if (drag.type === 'pan') {
+    vb.x = drag.vx - (e.clientX - drag.sx) * upp.value;
+    vb.y = drag.vy - (e.clientY - drag.sy) * upp.value;
+    if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 3) panning.value = true;
+    return;
+  }
+  if (drag.type === 'el') {
+    if (!drag.started && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return;
+    begin(drag);
+    const el = byId(design.value, drag.id);
+    if (!el) return;
+    const m = mount(el.kind, p);
+    el.x = m.pt.x;
+    el.y = m.pt.y;
+    el.rot = m.rot;
+  } else if (drag.type === 'room') {
+    begin(drag);
+    const { id } = drag;
+    const room = design.value.rooms.find((r) => r.id === id);
+    if (room) Object.assign(room, p);
+  } else if (drag.type === 'wall') {
+    wallDrag.move(p, e);
+  } else if (drag.type === 'opening') {
+    openingDrag.move(p, e);
+  } else if (drag.type === 'waypoint') {
+    begin(drag);
+    const { id, idx } = drag;
+    const wire = design.value.wires.find((w) => w.id === id);
+    if (wire?.waypoints[idx]) wire.waypoints[idx] = p;
+  }
+}
+
+function onUp() {
+  if (drag?.type === 'wall') wallDrag.end();
+  else if (drag?.type === 'opening') openingDrag.end();
+  drag = null;
+  panning.value = false;
+  ed.endGesture();
+}
+
+function addWaypoint(e: MouseEvent, wire: Wire) {
+  if (ed.tool !== 'select') return;
+  if (wire.through?.leg) return ed.flash('This cable comes from another floor. Its way from the riser is always automatic.');
+  // The cable may be drawn beside its route: put the bend on the route itself, so that it stays straight until dragged.
+  const path = ed.routes.get(wire.id) ?? [];
+  const idx = nearestSegmentIndex(toWorld(e), path);
+  const p = projectOnSegment(toWorld(e), path[idx], path[idx + 1]).pt;
+  ed.mutate((d) => {
+    const target = d.wires.find((w) => w.id === wire.id);
+    if (!target) return;
+    const pts = path.slice(1, -1).map((q) => ({ ...q }));
+    pts.splice(idx, 0, p);
+    target.waypoints = pts;
+  });
+  ed.selection = { type: 'wire', id: wire.id };
+}
+/**
+ * Double-click adds a bend to a cable or removes one. Pressing captures the pointer, so the browser reports the
+ * double-click on the whole drawing: look up what is really under it.
+ */
+function onDblClick(e: MouseEvent) {
+  const under = document.elementFromPoint(e.clientX, e.clientY);
+  const bend = under?.getAttribute('data-bend');
+  if (bend != null && selectedWire.value) removeWaypoint(selectedWire.value, Number(bend));
+  else if (under?.closest('.wire') && wires.value.length) addWaypoint(e, wireAt(e, wires.value[0].wire));
+}
+function removeWaypoint(wire: Wire, idx: number) {
+  ed.mutate((d) => d.wires.find((w) => w.id === wire.id)?.waypoints.splice(idx, 1));
+}
+
+function resetCalib() {
+  calib.a = calib.b = null;
+  calib.meters = '';
+}
+function applyCalib() {
+  const meters = Number(String(calib.meters).replace(',', '.'));
+  if (!calib.a || !calib.b || !(meters > 0)) return ed.flash('Enter the real distance in meters.', 'error');
+  const d = dist(calib.a, calib.b);
+  if (d < 1) return ed.flash('Pick two points further apart.', 'error');
+  ed.patchFloor({ scale: meters / d });
+  resetCalib();
+  ed.setTool('select');
+  ed.flash('Scale set.');
+}
+watch(
+  () => ed.tool,
+  () => {
+    wallTool.cancel();
+    resetCalib();
+    ruler.a = ruler.b = null;
+  },
+);
+
+// ---- keyboard
+const SHORTCUTS: Record<'plan' | 'wiring', Record<string, Tool>> = {
+  plan: { v: 'select', w: 'wall', d: 'door', n: 'window', c: 'calibrate', r: 'ruler', m: 'anchor' },
+  wiring: { v: 'select', e: 'power_entry', m: 'main_box', b: 'local_box', s: 'socket', l: 'light', a: 'fan', k: 'switch', c: 'connect', r: 'ruler', u: 'riser' },
+};
+function onKeyDown(e: KeyboardEvent) {
+  if (e.key === 'Alt') {
+    // Alt is a drag modifier here; without this, Chrome on Windows moves focus to its menu.
+    altDown.value = true;
+    e.preventDefault();
+    return;
+  }
+  const t = e.target as HTMLElement;
+  if (t.closest('input, textarea, select, [contenteditable]')) return;
+  if (e.code === 'Space') {
+    spaceDown.value = true;
+    e.preventDefault();
+    return;
+  }
+  const key = e.key.toLowerCase();
+  if (e.ctrlKey || e.metaKey) {
+    if (key === 'z') {
+      e.preventDefault();
+      e.shiftKey ? ed.redo() : ed.undo();
+    } else if (key === 'y') {
+      e.preventDefault();
+      ed.redo();
+    }
+    return;
+  }
+  if (e.key === 'Escape') {
+    if (calib.a) resetCalib();
+    else if (ruler.a) ruler.a = ruler.b = null;
+    else if (wallTool.start.value) wallTool.cancel();
+    else if (ed.linkingSwitchId) ed.linkingSwitchId = null;
+    else if (ed.connectFromId) ed.connectFromId = null;
+    else if (ed.tool !== 'select') ed.setTool('select');
+    else ed.selection = null;
+  } else if (e.key === 'Delete' || e.key === 'Backspace') ed.removeSelection();
+  else if (key === 'f') fit();
+  else if (key === 'g') {
+    if (ed.below) ed.view.below = !ed.view.below;
+  }
+  else if (SHORTCUTS[ed.mode][key]) {
+    const tool = SHORTCUTS[ed.mode][key];
+    if ((tool !== 'riser' && tool !== 'anchor') || ed.project!.floors.length > 1) ed.setTool(tool);
+  }
+}
+function onKeyUp(e: KeyboardEvent) {
+  if (e.key === 'Alt') {
+    altDown.value = false;
+    e.preventDefault();
+  }
+  if (e.code === 'Space') spaceDown.value = false;
+}
+
+// ---- HUD
+const WALL_DRAG_HINT = {
+  snapped: 'Release to connect here',
+  tied: 'Connected: both walls move together · hold Alt to pull them apart',
+  resting: 'Attached: the end slides along that wall · hold Alt to detach',
+};
+const hint = computed(() => {
+  if (wallDrag.state.value) return WALL_DRAG_HINT[wallDrag.state.value];
+  if (ed.linkingSwitchId) return 'Click lights and fans to link or unlink them · Esc when done';
+  if (ed.tool === 'connect') return ed.connectFromId ? 'Now click what should feed it' : 'Click the element to re-feed';
+  if (ed.tool === 'wall') return wallTool.start.value ? 'Click to add a point · click an existing point or wall to finish · Esc to stop · Shift for free angle' : 'Click to start a wall';
+  if (openingTool.type.value) return `Click a wall to place a ${openingTool.type.value} · Esc when done`;
+  if (ed.tool === 'ruler') return ruler.a && !ruler.b ? 'Click the second point · Esc to clear' : ruler.b ? 'Click to measure again · Esc to clear' : 'Click two points to measure the distance';
+  if (ed.tool === 'calibrate') return calib.b ? 'Enter the real distance between the two points' : calib.a ? 'Click the second point' : 'Click two points a known distance apart';
+  if (ed.tool === 'anchor') return 'Click a point that is the same on every floor, such as an outer corner of the house';
+  if (ed.twinOfId) return 'Click where the other switch for these lights and fans goes · Esc to cancel';
+  if (placeKind.value === 'riser') return 'Click where cables pass through the slab · the riser appears on every floor';
+  if (placeKind.value) return WALL_MOUNTED.includes(placeKind.value) ? 'Click to place · snaps to walls · hold Alt to place freely' : 'Click to place';
+  return '';
+});
+const scaleBar = computed(() => {
+  const metersPerPx = upp.value * scale.value;
+  const target = metersPerPx * 110;
+  const pow = Math.pow(10, Math.floor(Math.log10(target)));
+  const nice = [1, 2, 5, 10].map((n) => n * pow).filter((n) => n <= target).pop() ?? pow;
+  return { px: nice / metersPerPx, label: nice >= 1 ? `${nice} m` : `${Math.round(nice * 100)} cm` };
+});
+const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : ed.tool === 'select' ? 'default' : 'crosshair'));
+</script>
+
+<template>
+  <div ref="wrap" class="canvas-wrap">
+    <svg
+      v-if="size.w"
+      ref="svg"
+      class="canvas"
+      :viewBox="`${vb.x} ${vb.y} ${vb.w} ${vb.h}`"
+      :style="{ cursor }"
+      @wheel.prevent="onWheel"
+      @pointerdown="onDown"
+      @pointermove="onMove"
+      @pointerup="onUp"
+      @pointercancel="onUp"
+      @pointerleave="hover = null"
+      @contextmenu.prevent="wallTool.cancel()"
+      @dblclick="onDblClick"
+    >
+      <defs>
+        <pattern id="grid" :width="1 / scale" :height="1 / scale" patternUnits="userSpaceOnUse">
+          <path :d="`M ${1 / scale} 0 L 0 0 0 ${1 / scale}`" class="grid-line" />
+        </pattern>
+      </defs>
+
+      <rect :x="vb.x" :y="vb.y" :width="vb.w" :height="vb.h" fill="url(#grid)" />
+      <image v-if="floor.plan_file && ed.view.plan" class="plan" :href="`/uploads/${floor.plan_file}`" x="0" y="0" :width="floor.plan_width!" :height="floor.plan_height!" :opacity="ed.view.planOpacity" />
+
+      <g v-if="silhouette" class="below" :transform="silhouette.transform" :opacity="ed.view.belowOpacity">
+        <mask id="below-gaps">
+          <polygon v-for="(points, i) in silhouette.walls" :key="i" :points="points" fill="#fff" stroke="none" />
+          <rect v-for="g in silhouette.gaps" :key="g.id" :x="-g.width / 2" :y="-g.depth / 2" :width="g.width" :height="g.depth" :transform="g.transform" fill="#000" />
+        </mask>
+        <g mask="url(#below-gaps)">
+          <polygon v-for="(points, i) in silhouette.walls" :key="i" :points="points" />
+        </g>
+      </g>
+
+      <g v-if="ed.view.walls">
+        <polygon
+          v-for="l in wallShapes"
+          :key="l.key"
+          class="wall"
+          :class="{ selected: isSel('wall', l.seg.wall.id), seg: isSel('wall', l.seg.wall.id) && (ed.selection!.seg ?? l.seg.index) === l.seg.index, editable: ed.mode === 'plan' && ed.tool === 'select' }"
+          :points="l.points"
+          @pointerdown="ed.mode === 'plan' && onItemDown($event, 'wall', l.seg.wall.id, l.seg.index)"
+        />
+      </g>
+
+      <g v-if="ed.view.openings">
+        <OpeningSymbol
+          v-for="o in openings"
+          :key="o.opening.id"
+          :at="o"
+          :scale="scale"
+          :grab="14 * upp"
+          :class="{ selected: isSel('opening', o.opening.id), editable: ed.mode === 'plan' && ed.tool === 'select' }"
+          @pointerdown="ed.mode === 'plan' && onItemDown($event, 'opening', o.opening.id)"
+        />
+        <OpeningSymbol v-if="openingPreview" :at="openingPreview" :scale="scale" :grab="0" class="ghost" />
+      </g>
+
+      <g v-if="ed.view.rooms">
+        <text
+          v-for="r in design.rooms"
+          :key="r.id"
+          class="room"
+          :class="{ selected: isSel('room', r.id) }"
+          :x="r.x" :y="r.y"
+          :font-size="13 * upp"
+          text-anchor="middle"
+          @pointerdown="ed.mode === 'plan' && onItemDown($event, 'room', r.id)"
+        >{{ r.name }}</text>
+      </g>
+
+      <g>
+        <g v-for="w in wires" :key="w.wire.id" class="wire">
+          <polyline v-if="isSel('wire', w.wire.id)" class="halo" :points="w.points" :stroke-width="w.width + 8" />
+          <polyline class="line" :points="w.points" :stroke="w.color" :stroke-width="w.width" :stroke-dasharray="w.wire.kind === 'switch' ? '6 4' : undefined" />
+          <polyline class="hit" :points="w.points" :stroke-width="Math.max(12, w.width + 6)" @pointerdown="onItemDown($event, 'wire', wireAt($event, w.wire).id)" />
+        </g>
+      </g>
+
+      <g>
+        <g
+          v-for="el in elements"
+          :key="el.id"
+          class="el"
+          :class="{ dim: ed.linkingSwitchId && !isSwitched(el) && el.id !== ed.linkingSwitchId }"
+          :data-kind="el.kind"
+          @pointerdown="onItemDown($event, 'element', el.id)"
+        >
+          <circle v-if="isSel('element', el.id) || ed.connectFromId === el.id" class="ring sel" :cx="el.x" :cy="el.y" :r="ringOf(el, 1.3)" />
+          <circle v-else-if="linked.has(el.id)" class="ring link" :cx="el.x" :cy="el.y" :r="ringOf(el, 1.1)" />
+          <circle v-else-if="orphans.has(el.id)" class="ring warn" :cx="el.x" :cy="el.y" :r="ringOf(el, 1.1)" />
+          <ElementSymbol :el="el" :size="sym" :color="elColor(el)" :role="roles.get(el.id)" />
+          <text v-if="ed.view.labels" class="el-label" :x="el.x" :y="el.y + sym * 1.5 + 10 * upp" :font-size="10.5 * upp" text-anchor="middle">{{ elLabel(el) }}</text>
+        </g>
+      </g>
+
+      <g v-if="ghost" class="ghost">
+        <ElementSymbol :el="ghost" :size="sym" :color="elColor(ghost)" :role="ed.twinOfId ? 'two_way' : 'single'" />
+      </g>
+
+      <g v-if="ed.mode === 'plan'">
+        <g v-for="h in wallHandles" :key="h.key" @pointerdown="onWallHandleDown($event)">
+          <circle class="handle-hit" :cx="h.p.x" :cy="h.p.y" :r="8 * upp" />
+          <circle v-if="h.part === 'm'" class="handle" :class="{ active: ed.selection?.point === h.idx }" :cx="h.p.x" :cy="h.p.y" :r="h.r" />
+          <rect v-else class="handle corner" :x="h.p.x - h.r * 0.8" :y="h.p.y - h.r * 0.8" :width="h.r * 1.6" :height="h.r * 1.6" />
+        </g>
+      </g>
+      <g v-if="selectedOpening && ed.mode === 'plan'">
+        <g v-for="edge in (['a', 'b'] as const)" :key="edge" @pointerdown="onOpeningEdgeDown($event, selectedOpening.opening.id, edge)">
+          <circle class="handle-hit" :cx="selectedOpening[edge].x" :cy="selectedOpening[edge].y" :r="8 * upp" />
+          <circle class="handle" :cx="selectedOpening[edge].x" :cy="selectedOpening[edge].y" :r="5 * upp" />
+        </g>
+      </g>
+      <g v-if="wallMarks" class="snap-marks">
+        <circle v-for="(q, i) in wallMarks.near" :key="i" :cx="q.x" :cy="q.y" :r="3 * upp" />
+        <circle v-if="wallMarks.hit" class="hit" :cx="wallMarks.hit.x" :cy="wallMarks.hit.y" :r="9 * upp" />
+      </g>
+      <g v-if="selectedWire">
+        <circle
+          v-for="(p, i) in selectedWire.waypoints"
+          :key="i"
+          class="handle"
+          :cx="p.x" :cy="p.y" :r="5 * upp"
+          @pointerdown="onHandleDown($event, { type: 'waypoint', id: selectedWire.id, idx: i, started: false })"
+          :data-bend="i"
+        />
+      </g>
+
+      <g v-if="draftStart" class="draft">
+        <line v-if="draftEnd" :x1="draftStart.x" :y1="draftStart.y" :x2="draftEnd.x" :y2="draftEnd.y" :stroke-width="wallThickness" />
+        <circle :cx="draftStart.x" :cy="draftStart.y" :r="4 * upp" />
+      </g>
+      <g v-if="rulerLine" class="ruler">
+        <line :x1="rulerLine.a.x" :y1="rulerLine.a.y" :x2="rulerLine.b.x" :y2="rulerLine.b.y" />
+        <circle :cx="rulerLine.a.x" :cy="rulerLine.a.y" :r="3.5 * upp" />
+        <circle :cx="rulerLine.b.x" :cy="rulerLine.b.y" :r="3.5 * upp" />
+        <text :x="rulerLine.mx" :y="rulerLine.my - 8 * upp" :font-size="13 * upp" text-anchor="middle">{{ rulerLine.label }}</text>
+      </g>
+      <g v-if="ed.mode === 'plan' && ed.project!.floors.length > 1" class="anchor">
+        <g v-for="(p, i) in [design.anchor, anchorPreview]" :key="i">
+          <template v-if="p">
+            <circle :cx="p.x" :cy="p.y" :r="8 * upp" />
+            <line :x1="p.x - 13 * upp" :y1="p.y" :x2="p.x + 13 * upp" :y2="p.y" />
+            <line :x1="p.x" :y1="p.y - 13 * upp" :x2="p.x" :y2="p.y + 13 * upp" />
+          </template>
+        </g>
+      </g>
+      <g v-if="calib.a" class="calib">
+        <line v-if="calib.b || hover" :x1="calib.a.x" :y1="calib.a.y" :x2="(calib.b ?? hover!).x" :y2="(calib.b ?? hover!).y" />
+        <circle :cx="calib.a.x" :cy="calib.a.y" :r="4 * upp" />
+        <circle v-if="calib.b" :cx="calib.b.x" :cy="calib.b.y" :r="4 * upp" />
+      </g>
+    </svg>
+
+    <div v-if="hint" class="hud hint">{{ hint }}</div>
+
+    <form v-if="calib.b" class="hud calib-form" @submit.prevent="applyCalib">
+      <label>Real distance, m <input v-model="calib.meters" type="text" inputmode="decimal" placeholder="e.g. 4.2" v-focus /></label>
+      <button class="btn primary" type="submit">Apply</button>
+      <button class="btn" type="button" @click="resetCalib">Cancel</button>
+    </form>
+
+    <div class="hud zoom">
+      <button class="btn icon" title="Zoom out" @click="zoomCenter(1.25)">−</button>
+      <button class="btn icon" title="Zoom in" @click="zoomCenter(0.8)">+</button>
+      <button class="btn" title="Fit to view (F)" @click="fit">Fit</button>
+    </div>
+    <div class="hud scalebar" :class="{ rough: !floor.scale }" :title="floor.scale ? '' : 'Scale is not calibrated yet'">
+      <span :style="{ width: scaleBar.px + 'px' }"></span>{{ floor.scale ? '' : '≈ ' }}{{ scaleBar.label }}
+    </div>
+  </div>
+</template>
