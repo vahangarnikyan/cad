@@ -20,20 +20,29 @@ export const DEFAULT_WIRING: WiringSettings = {
   groupExtraPercent: 25,
   straightenBelow: 5,
   wallDistance: 0.3,
-  colors: { entry: '#111827', feeder: '#2563eb', socket: '#dc2626', light: '#d97706', fan: '#0891b2', switch: '#7c3aed', motor: '#be185d' },
+  colors: { entry: '#dfe6e7', feeder: '#4f9dff', socket: '#ff6f6b', light: '#ffb84a', fan: '#3fd0dc', switch: '#b39bff', motor: '#f07fb6' },
   cuts: { entry: 10, socket_feeder: 2.5, light_feeder: 2.5, socket: 2.5, motor: 2.5, light: 1.5, fan: 1.5, switch: 1.5 },
   switchCores: { two_way: 4, intermediate: 5 },
-  conductors: { phase: '#dc2626', neutral: '#1d4ed8', earth: '#65a30d' },
+  conductors: { phase: '#f0706b', neutral: '#4f9dff', earth: '#57c173' },
 };
+
+/** The defaults from before the plan was dark. Projects saved them along with any colour that was chosen. */
+const OLD_COLORS = { entry: '#111827', feeder: '#2563eb', socket: '#dc2626', light: '#d97706', fan: '#0891b2', switch: '#7c3aed', motor: '#be185d' };
+const OLD_CONDUCTORS = { phase: '#dc2626', neutral: '#1d4ed8', earth: '#65a30d' };
+/** The defaults, with the colours that were chosen: one that equals its old default was not. */
+const chosen = <T extends Record<string, string>>(defaults: T, old: T, saved?: Partial<T>): T => ({
+  ...defaults,
+  ...Object.fromEntries(Object.entries(saved ?? {}).filter(([k, v]) => v?.toLowerCase() !== old[k])),
+});
 
 export function resolveWiring(partial?: Partial<WiringSettings>): WiringSettings {
   return {
     ...DEFAULT_WIRING,
     ...partial,
-    colors: { ...DEFAULT_WIRING.colors, ...partial?.colors },
+    colors: chosen(DEFAULT_WIRING.colors, OLD_COLORS, partial?.colors),
     cuts: { ...DEFAULT_WIRING.cuts, ...partial?.cuts },
     switchCores: { ...DEFAULT_WIRING.switchCores, ...partial?.switchCores },
-    conductors: { ...DEFAULT_WIRING.conductors, ...partial?.conductors },
+    conductors: chosen(DEFAULT_WIRING.conductors, OLD_CONDUCTORS, partial?.conductors),
   };
 }
 
@@ -331,7 +340,7 @@ export function elementHeight(el: El, settings: WiringSettings, floor: Floor) {
 }
 
 /** Assumed scale for an uncalibrated plan: its long side spans 15 m. */
-export function effectiveScale(floor: Floor) {
+export function effectiveScale(floor: Pick<Floor, 'scale' | 'plan_width' | 'plan_height'>) {
   if (floor.scale) return floor.scale;
   const long = Math.max(floor.plan_width ?? 0, floor.plan_height ?? 0);
   return long ? 15 / long : 0.01;

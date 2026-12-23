@@ -78,3 +78,12 @@ describe('connectedTo', () => {
     expect([...connectedTo(d, 'L')].sort()).toEqual(['f', 'k1', 'l1', 'l2']);
   });
 });
+
+describe('cable colours', () => {
+  it('shows a saved old default as the new one, and keeps what was chosen', () => {
+    const old = { entry: '#111827', feeder: '#2563eb', socket: '#DC2626', light: '#00ff00' } as never;
+    expect(resolveWiring({ colors: old }).colors).toEqual({ ...DEFAULT_WIRING.colors, light: '#00ff00' });
+    expect(resolveWiring({ conductors: { phase: '#dc2626', neutral: '#123456', earth: '#65a30d' } }).conductors).toEqual({ ...DEFAULT_WIRING.conductors, neutral: '#123456' });
+  });
+  it('keeps an old default that was chosen for something else', () => expect(resolveWiring({ colors: { fan: '#dc2626' } as never }).colors.fan).toBe('#dc2626'));
+});

@@ -4,6 +4,7 @@ import { elementName } from '../lib/wiring';
 import { useEditor } from '../stores/editor';
 import BoxPanel from './BoxPanel.vue';
 import SidePanel from './SidePanel.vue';
+import TabBar from './ui/TabBar.vue';
 
 /** The sidebar: Properties, which are always there, and panels that were opened, as tabs. */
 const ed = useEditor();
@@ -14,7 +15,7 @@ watch(
   () => ed.frontPanel?.id,
   () => {
     const active = document.activeElement as HTMLElement | null;
-    if (active && root.value?.querySelector('.side-content')?.contains(active)) active.blur();
+    if (active && root.value?.querySelector('.side-in-front')?.contains(active)) active.blur();
   },
   { flush: 'sync' },
 );
@@ -22,10 +23,10 @@ watch(
 // ---- width: automatic until it is dragged, apart for Properties and the panels
 const WIDTH_KEY = 'area53.side';
 type Kind = 'properties' | 'panel';
-const AUTO = 300;
+const AUTO = 328;
 const MIN: Record<Kind, number> = { properties: 280, panel: 400 };
 /** The toolbar, and what the plan keeps in any case. */
-const REST = 76 + 300;
+const REST = 80 + 300;
 const own = reactive<Partial<Record<Kind, number>>>(load());
 function load() {
   try {
@@ -60,9 +61,9 @@ const onUp = () => (grip = null);
 </script>
 
 <template>
-  <aside ref="root" class="side" :style="{ width: width + 'px' }">
+  <aside ref="root" class="side" aria-label="Properties" :style="{ width: width + 'px' }">
     <div
-      class="side-edge"
+      class="edge"
       role="separator"
       aria-orientation="vertical"
       aria-label="Width of the sidebar"
@@ -79,16 +80,16 @@ const onUp = () => (grip = null);
       @keydown.left.prevent="setWidth(width + 20)"
       @keydown.right.prevent="setWidth(width - 20)"
     ></div>
-    <div v-if="ed.openPanels.length" class="panel-tabs" role="tablist" aria-label="Panels">
-      <div class="panel-tab" :class="{ active: !ed.frontPanel }">
-        <button type="button" role="tab" :aria-selected="!ed.frontPanel" @click="ed.showPanel(null)">Properties</button>
-      </div>
-      <div v-for="p in ed.openPanels" :key="p.id" class="panel-tab" :class="{ active: ed.frontPanel?.id === p.id }" @mousedown.middle.prevent @auxclick.middle="ed.closePanel(p.id)">
-        <button type="button" role="tab" :aria-selected="ed.frontPanel?.id === p.id" :title="titleOf(p)" @click="ed.showPanel(p.id)">{{ titleOf(p) }}</button>
-        <button type="button" class="close" title="Close" :aria-label="`Close ${titleOf(p)}`" @click="ed.closePanel(p.id)">×</button>
-      </div>
-    </div>
-    <div class="side-content">
+    <TabBar
+      v-if="ed.openPanels.length"
+      label="Panels"
+      cards
+      :tabs="[{ value: null as string | null, label: 'Properties' }, ...ed.openPanels.map((p) => ({ value: p.id, label: titleOf(p), closable: true }))]"
+      :model-value="ed.frontPanel?.id ?? null"
+      @update:model-value="ed.showPanel($event)"
+      @close="(id) => id && ed.closePanel(id)"
+    />
+    <div class="side-in-front">
       <!-- Kept behind a panel, so that a running detection and what was typed in stay. -->
       <SidePanel v-show="!ed.frontPanel" />
       <BoxPanel v-if="ed.frontBox" :key="ed.frontBox.id" :box="ed.frontBox" @need="(w) => (need = w)" />

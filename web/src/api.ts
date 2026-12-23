@@ -1,22 +1,12 @@
-import type { AiModel, AppSettings, DetectionResult, Floor, FloorDesign, Project, ProjectSummary, ProjectType } from './types';
+import type { Billing, DetectionResult, Device, Floor, FloorDesign, LoadedProject, Me, Project, ProjectSummary, ProjectType } from './types';
+import { createClient } from './http';
 
-async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
-  const init: RequestInit = { method };
-  if (body instanceof FormData) init.body = body;
-  else if (body !== undefined) {
-    init.headers = { 'content-type': 'application/json' };
-    init.body = JSON.stringify(body);
-  }
-  let res: Response;
-  try {
-    res = await fetch(url, init);
-  } catch {
-    throw new Error('The server is not reachable.');
-  }
-  const data = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(data?.error || `Request failed (${res.status}).`);
-  return data as T;
-}
+let loggedOut = () => {};
+/** What happens when the login has ended. */
+export const onLoggedOut = (fn: () => void) => void (loggedOut = fn);
+const { request, keepFresh } = createClient('/api/auth/refresh', () => loggedOut());
+export { keepFresh };
+const ok = (method: string, url: string, body?: unknown) => request<{ ok: true }>(method, url, body);
 
 function fileForm(file: Blob, name: string) {
   const form = new FormData();
@@ -27,10 +17,11 @@ function fileForm(file: Blob, name: string) {
 export const api = {
   listProjects: () => request<ProjectSummary[]>('GET', '/api/projects'),
   createProject: (body: { name: string; type: ProjectType; floors: { name: string; ceilingHeight: number }[] }) =>
-    request<Project>('POST', '/api/projects', body),
-  getProject: (id: string) => request<Project>('GET', `/api/projects/${id}`),
+    request<LoadedProject>('POST', '/api/projects', body),
+  getProject: (id: string) => request<LoadedProject>('GET', `/api/projects/${id}`),
   patchProject: (id: string, body: { name?: string; settings?: Project['settings'] }) => request('PATCH', `/api/projects/${id}`, body),
   deleteProject: (id: string) => request('DELETE', `/api/projects/${id}`),
+  makeEditable: (id: string) => ok('POST', `/api/projects/${id}/make-editable`, {}),
   uploadPlot: (id: string, file: Blob, name: string) =>
     request<Pick<Project, 'plot_file' | 'plot_width' | 'plot_height'>>('POST', `/api/projects/${id}/plot`, fileForm(file, name)),
   addFloor: (projectId: string, body: { name: string; ceilingHeight: number; index: number; scale?: number | null; design?: FloorDesign }) =>
@@ -39,8 +30,29 @@ export const api = {
   patchFloor: (id: string, body: Partial<Pick<Floor, 'name' | 'ceiling_height' | 'scale' | 'design'>>) => request('PATCH', `/api/floors/${id}`, body),
   uploadPlan: (id: string, file: Blob, name: string) =>
     request<Pick<Floor, 'plan_file' | 'plan_width' | 'plan_height'>>('POST', `/api/floors/${id}/plan`, fileForm(file, name)),
-  getSettings: () => request<AppSettings>('GET', '/api/settings'),
-  patchSettings: (body: { aiModel: string | null }) => request<AppSettings>('PATCH', '/api/settings', body),
-  listAiModels: () => request<AiModel[]>('GET', '/api/ai/models'),
   detectWalls: (id: string) => request<DetectionResult>('POST', `/api/floors/${id}/detect-walls`, {}),
+
+  login: (body: { email: string; password: string }) => ok('POST', '/api/auth/login', body),
+  logout: () => ok('POST', '/api/auth/logout', {}),
+  register: (body: { email: string; password: string; name: string }) => ok('POST', '/api/auth/register', body),
+  resend: (body: { email: string; password: string }) => ok('POST', '/api/auth/resend', body),
+  verify: (token: string) => ok('POST', '/api/auth/verify', { token }),
+  confirmEmail: (token: string) => ok('POST', '/api/auth/confirm-email', { token }),
+  forgot: (email: string) => ok('POST', '/api/auth/forgot', { email }),
+  reset: (body: { token: string; password: string }) => ok('POST', '/api/auth/reset', body),
+
+  me: () => request<Me>('GET', '/api/account/me'),
+  rename: (name: string) => ok('PATCH', '/api/account/me', { name }),
+  changePassword: (body: { current: string; password: string }) => ok('POST', '/api/account/password', body),
+  changeEmail: (body: { email: string; password: string }) => ok('POST', '/api/account/email', body),
+  devices: () => request<Device[]>('GET', '/api/account/sessions'),
+  endDevice: (id: string) => ok('DELETE', `/api/account/sessions/${id}`),
+  endOtherDevices: () => ok('POST', '/api/account/sessions/end-others', {}),
+  deleteAccount: (password: string) => ok('POST', '/api/account/delete-account', { password }),
+
+  billing: () => request<Billing>('GET', '/api/billing'),
+  createOrder: (body: { kind: 'new'; period: 'month' | 'year'; quantity: number; projectIds: string[] } | { kind: 'add'; quantity: number }) =>
+    request<{ id: string; ref: string }>('POST', '/api/billing/orders', body),
+  getOrder: (id: string) => request<{ id: string; status: 'pending' | 'paid' | 'refunded' }>('GET', `/api/billing/orders/${id}`),
+  fakePay: (id: string) => ok('POST', `/api/billing/orders/${id}/fake-pay`, {}),
 };

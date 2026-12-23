@@ -6,7 +6,7 @@ import { buildJoints } from '../lib/walls/joints';
 import { placeOpenings } from '../lib/walls/openings';
 import { snapSeparator } from '../lib/walls/separators';
 import { useEditor } from '../stores/editor';
-import type { Dimension, Opening, Project, Pt, Wall } from '../types';
+import type { Dimension, LoadedProject, Opening, Pt, Wall } from '../types';
 import { useDimensionDrag } from './useDimensionDrag';
 import { useDimensionTool } from './useDimensionTool';
 import { useOpeningDrag } from './useOpeningDrag';
@@ -27,7 +27,7 @@ function setup(dimensions: Dimension[] = []) {
   const ed = useEditor();
   const openings: Opening[] = [{ id: 'o', type: 'door', wall: 'w', seg: 0, pos: 100, width: 40 }];
   const design = { walls: [wall('w', [0, 0], [400, 0])], openings, rooms: [], separators: [{ id: 's', points: [{ x: 50, y: 200 }, { x: 50, y: 400 }] }], dimensions, elements: [], wires: [] };
-  ed.project = { id: 'p', name: '', settings: {}, floors: [{ id: 'f', name: '', scale: 1, design }] } as unknown as Project;
+  ed.project = { id: 'p', editable: true, name: '', settings: {}, floors: [{ id: 'f', name: '', scale: 1, design }] } as unknown as LoadedProject;
   ed.activeFloorId = 'f';
   const snapTo = (p: Pt, from: Pt | null) => snapSeparator(p, ed.design!.walls, ed.design!.separators!, from ? [from] : [], 8);
   const o = { snapTo, upp: ref(1), reach: ref(8), margin: ref(12) };

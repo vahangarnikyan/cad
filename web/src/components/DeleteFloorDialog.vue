@@ -2,6 +2,8 @@
 import { ref } from 'vue';
 import { useEditor } from '../stores/editor';
 import type { Floor } from '../types';
+import AppAlert from './ui/AppAlert.vue';
+import AppDialog from './ui/AppDialog.vue';
 
 const props = defineProps<{ floor: Floor }>();
 const emit = defineEmits<{ close: [] }>();
@@ -24,17 +26,9 @@ async function remove() {
 </script>
 
 <template>
-  <Teleport to="body">
-    <div class="overlay" @pointerdown.self="emit('close')" @keydown.esc="emit('close')">
-      <div class="dialog narrow">
-        <h2>Delete “{{ floor.name }}”?</h2>
-        <p class="muted">Its walls, wiring and plan image are deleted for good. Undo does not bring them back.</p>
-        <p v-if="error" class="callout error">{{ error }}</p>
-        <div class="dialog-actions">
-          <button class="btn" v-focus @click="emit('close')">Cancel</button>
-          <button class="btn danger" :disabled="busy" @click="remove">Delete floor</button>
-        </div>
-      </div>
-    </div>
-  </Teleport>
+  <AppDialog :title="`Delete “${floor.name}”?`" @close="emit('close')" @submit="remove">
+    <p>Its walls, wiring and plan image are deleted for good. Undo does not bring them back.</p>
+    <AppAlert v-if="error" tone="danger">{{ error }}</AppAlert>
+    <template #action><button class="btn danger" :disabled="busy">Delete floor</button></template>
+  </AppDialog>
 </template>

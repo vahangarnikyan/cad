@@ -1,12 +1,17 @@
 import { randomUUID } from 'node:crypto';
-import fs from 'node:fs/promises';
 import path from 'node:path';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
-import sharp from 'sharp';
+import type { FastifyInstance } from 'fastify';
 import * as z from 'zod/v4';
-import { AiError, detectWalls, listModels } from './ai.js';
+import { EDITABLE, editable, editableFloor, owned, readable } from './access.js';
+import { detectWalls } from './ai.js';
+import { requireLogin } from './auth/sessions.js';
+import { takeSlot } from './billing/subscriptions.js';
 import { config } from './config.js';
-import type { Db } from './db.js';
+import type { Context } from './context.js';
+import type { User } from './auth/sessions.js';
+import { HttpError } from './errors.js';
+import { deleteFiles, storeImage } from './files.js';
+import { loadSettings } from './settings.js';
 
 const ProjectCreate = z.object({
   name: z.string().trim().min(1).max(120),
@@ -34,131 +39,98 @@ const FloorCreate = z.object({
   scale: z.number().positive().nullable().optional(),
   design: z.record(z.string(), z.unknown()).optional(),
 });
-const SettingsPatch = z.object({ aiModel: z.string().trim().min(1).max(100).nullable() });
 const Id = z.object({ id: z.uuid() });
 
-class HttpError extends Error {
-  constructor(public statusCode: number, message: string) {
-    super(message);
-  }
-}
+/** What the small picture of project p shows: the walls and openings of its ground floor, or else of the lowest floor with walls. */
+const PREVIEW = `(
+  select jsonb_build_object('scale', f.scale, 'plan_width', f.plan_width, 'plan_height', f.plan_height, 'walls', f.design->'walls', 'openings', coalesce(f.design->'openings', '[]'))
+  from floors f where f.project_id = p.id and f.design #> '{walls,0}' is not null
+  order by coalesce(f.id::text = p.settings->>'groundFloor', false) desc, f.idx limit 1)`;
 
-const IMAGE_TYPES: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
+export function projectRoutes(app: FastifyInstance, ctx: Context) {
+  const { db } = ctx;
+  app.addHook('onRequest', requireLogin(db, 'web'));
 
-/** Stores an uploaded image (EXIF rotation applied) and returns its name and size. */
-async function storeImage(req: FastifyRequest) {
-  const part = await req.file();
-  if (!part) throw new HttpError(400, 'No file uploaded.');
-  const ext = IMAGE_TYPES[part.mimetype];
-  if (!ext) throw new HttpError(415, 'Upload a PNG, JPEG or WebP image (PDFs are converted in the browser).');
-  const input = await part.toBuffer();
-  let out: Buffer;
-  let info: { width: number; height: number };
-  try {
-    ({ data: out, info } = await sharp(input).rotate().toBuffer({ resolveWithObject: true }));
-  } catch {
-    throw new HttpError(400, 'The file could not be read as an image.');
-  }
-  const name = `${randomUUID()}.${ext}`;
-  await fs.mkdir(config.uploadDir, { recursive: true });
-  await fs.writeFile(path.join(config.uploadDir, name), out);
-  return { name, width: info.width, height: info.height };
-}
-
-async function removeUpload(name: string | null | undefined) {
-  if (name) await fs.rm(path.join(config.uploadDir, path.basename(name)), { force: true });
-}
-
-export function registerRoutes(app: FastifyInstance, db: Db) {
-  app.setErrorHandler((err: any, _req, reply) => {
-    if (err instanceof z.ZodError) return reply.code(400).send({ error: 'Invalid request: ' + err.issues.map((i) => `${i.path.join('.')} ${i.message}`).join('; ') });
-    if (err instanceof HttpError || err instanceof AiError) return reply.code(err instanceof AiError ? err.status : err.statusCode).send({ error: err.message });
-    if (err.statusCode && err.statusCode < 500) return reply.code(err.statusCode).send({ error: err.message });
-    app.log.error(err);
-    return reply.code(500).send({ error: 'Internal server error.' });
-  });
-
-  const loadProject = async (id: string) => {
-    const { rows } = await db.query('select * from projects where id = $1', [id]);
-    if (!rows[0]) throw new HttpError(404, 'Project not found.');
+  const loadProject = async (user: User, id: string) => {
+    const project = await readable(db, user, id);
     const floors = await db.query('select * from floors where project_id = $1 order by idx', [id]);
-    return { ...rows[0], floors: floors.rows };
+    return { ...project, floors: floors.rows };
   };
-  const loadFloor = async (id: string) => {
-    const { rows } = await db.query('select * from floors where id = $1', [id]);
-    if (!rows[0]) throw new HttpError(404, 'Floor not found.');
-    return rows[0];
-  };
+  const floorsOf = async (id: string) => (await db.query('select * from floors where project_id = $1', [id])).rows;
 
-  const loadSettings = async () => {
-    const { rows } = await db.query<{ data: { aiModel?: string | null } }>('select data from app_settings where id = 1');
-    return { aiModel: rows[0]?.data.aiModel ?? null, aiKeyConfigured: !!config.geminiApiKey };
-  };
-
-  app.get('/api/health', async () => ({ ok: true, db: db.kind }));
-
-  app.get('/api/settings', loadSettings);
-  app.patch('/api/settings', async (req) => {
-    const body = SettingsPatch.parse(req.body);
-    await db.query('update app_settings set data = $1::jsonb where id = 1', [JSON.stringify({ aiModel: body.aiModel })]);
-    return loadSettings();
-  });
-  app.get('/api/ai/models', async () => listModels());
-
-  app.get('/api/projects', async () => {
-    const { rows } = await db.query(
-      `select p.id, p.name, p.type, p.created_at, p.updated_at,
-              (select count(*)::int from floors f where f.project_id = p.id) as floor_count
-       from projects p order by p.updated_at desc`,
-    );
-    return rows;
+  app.get('/projects', async ({ user }) => {
+    const list = (where: string, param: string) =>
+      db.query(
+        `select p.id, p.name, p.type, p.created_at, p.updated_at, ${EDITABLE} as editable,
+                (select count(*)::int from floors f where f.project_id = p.id) as floor_count,
+                ${PREVIEW} as preview
+         from projects p where ${where} order by p.updated_at desc`,
+        [param],
+      );
+    const { rows } = await list('p.owner_id = $1', user.id);
+    const { sampleProjectId } = await loadSettings(db);
+    if (rows.length || !sampleProjectId) return rows.map((p) => ({ ...p, sample: false }));
+    return (await list('p.id = $1', sampleProjectId)).rows.map((p) => ({ ...p, sample: true, editable: false }));
   });
 
-  app.post('/api/projects', async (req, reply) => {
+  app.post('/projects', async (req, reply) => {
     const body = ProjectCreate.parse(req.body);
     const id = randomUUID();
-    await db.query('insert into projects (id, name, type) values ($1, $2, $3)', [id, body.name, body.type]);
-    for (const [idx, f] of body.floors.entries()) {
-      await db.query('insert into floors (id, project_id, idx, name, ceiling_height) values ($1, $2, $3, $4, $5)', [randomUUID(), id, idx, f.name, f.ceilingHeight]);
-    }
-    return reply.code(201).send(await loadProject(id));
+    await db.tx(async (q) => {
+      await q.query('insert into projects (id, owner_id, name, type) values ($1, $2, $3, $4)', [id, req.user.id, body.name, body.type]);
+      await takeSlot(q, req.user.id, id);
+      for (const [idx, f] of body.floors.entries()) {
+        await q.query('insert into floors (id, project_id, idx, name, ceiling_height) values ($1, $2, $3, $4, $5)', [randomUUID(), id, idx, f.name, f.ceilingHeight]);
+      }
+    });
+    return reply.code(201).send(await loadProject(req.user, id));
   });
 
-  app.get('/api/projects/:id', async (req) => loadProject(Id.parse(req.params).id));
+  app.get('/projects/:id', async (req) => loadProject(req.user, Id.parse(req.params).id));
 
-  app.patch('/api/projects/:id', async (req) => {
+  /** Gives a read-only project a free place in the subscription. */
+  app.post('/projects/:id/make-editable', async (req) => {
+    const { id } = Id.parse(req.params);
+    await owned(db, req.user, id);
+    await db.tx((q) => takeSlot(q, req.user.id, id));
+    return { ok: true };
+  });
+
+  app.patch('/projects/:id', async (req) => {
     const { id } = Id.parse(req.params);
     const body = ProjectPatch.parse(req.body);
-    await loadProject(id);
+    await editable(db, req.user, id);
     if (body.name !== undefined) await db.query('update projects set name = $2, updated_at = now() where id = $1', [id, body.name]);
     if (body.settings !== undefined) await db.query('update projects set settings = $2::jsonb, updated_at = now() where id = $1', [id, JSON.stringify(body.settings)]);
     return { ok: true };
   });
 
-  app.delete('/api/projects/:id', async (req) => {
+  app.delete('/projects/:id', async (req) => {
     const { id } = Id.parse(req.params);
-    const project = await loadProject(id);
+    // Also when it is read-only: people decide about their own data. Its place in the subscription becomes free.
+    const project = await owned(db, req.user, id);
+    const floors = await floorsOf(id);
     await db.query('delete from projects where id = $1', [id]);
-    await removeUpload(project.plot_file);
-    for (const f of project.floors) await removeUpload(f.plan_file);
+    await deleteFiles([project.plot_file, ...floors.map((f) => f.plan_file)]);
     return { ok: true };
   });
 
-  app.post('/api/projects/:id/plot', async (req) => {
+  app.post('/projects/:id/plot', async (req) => {
     const { id } = Id.parse(req.params);
-    const project = await loadProject(id);
+    const project = await editable(db, req.user, id);
     const img = await storeImage(req);
     await db.query('update projects set plot_file = $2, plot_width = $3, plot_height = $4, updated_at = now() where id = $1', [id, img.name, img.width, img.height]);
-    await removeUpload(project.plot_file);
+    await deleteFiles([project.plot_file]);
     return { plot_file: img.name, plot_width: img.width, plot_height: img.height };
   });
 
-  app.post('/api/projects/:id/floors', async (req, reply) => {
+  app.post('/projects/:id/floors', async (req, reply) => {
     const { id } = Id.parse(req.params);
     const body = FloorCreate.parse(req.body);
-    const project = await loadProject(id);
-    if (project.floors.length >= 100) throw new HttpError(400, 'A project can have at most 100 floors.');
-    const index = Math.min(body.index, project.floors.length);
+    await editable(db, req.user, id);
+    const floors = await floorsOf(id);
+    if (floors.length >= 100) throw new HttpError(400, 'A project can have at most 100 floors.');
+    const index = Math.min(body.index, floors.length);
     const { rows } = await db.query(
       `with moved as (update floors set idx = idx + 1 where project_id = $2 and idx >= $3),
             edited as (update projects set updated_at = now() where id = $2)
@@ -168,9 +140,9 @@ export function registerRoutes(app: FastifyInstance, db: Db) {
     return reply.code(201).send(rows[0]);
   });
 
-  app.delete('/api/floors/:id', async (req) => {
+  app.delete('/floors/:id', async (req) => {
     const { id } = Id.parse(req.params);
-    const floor = await loadFloor(id);
+    const floor = await editableFloor(db, req.user, id);
     const { rows } = await db.query(
       `with gone as (delete from floors where id = $1 and (select count(*) from floors where project_id = $2) > 1 returning idx),
             moved as (update floors set idx = floors.idx - 1 from gone where floors.project_id = $2 and floors.idx > gone.idx),
@@ -179,14 +151,14 @@ export function registerRoutes(app: FastifyInstance, db: Db) {
       [id, floor.project_id],
     );
     if (!rows.length) throw new HttpError(409, 'The last floor of a project cannot be deleted.');
-    await removeUpload(floor.plan_file);
+    await deleteFiles([floor.plan_file]);
     return { ok: true };
   });
 
-  app.patch('/api/floors/:id', async (req) => {
+  app.patch('/floors/:id', async (req) => {
     const { id } = Id.parse(req.params);
     const body = FloorPatch.parse(req.body);
-    const floor = await loadFloor(id);
+    const floor = await editableFloor(db, req.user, id);
     const sets: string[] = [];
     const params: unknown[] = [id];
     const set = (col: string, value: unknown, cast = '') => {
@@ -204,21 +176,35 @@ export function registerRoutes(app: FastifyInstance, db: Db) {
     return { ok: true };
   });
 
-  app.post('/api/floors/:id/plan', async (req) => {
+  app.post('/floors/:id/plan', async (req) => {
     const { id } = Id.parse(req.params);
-    const floor = await loadFloor(id);
+    const floor = await editableFloor(db, req.user, id);
     const img = await storeImage(req);
     await db.query('update floors set plan_file = $2, plan_width = $3, plan_height = $4, updated_at = now() where id = $1', [id, img.name, img.width, img.height]);
-    await removeUpload(floor.plan_file);
+    await deleteFiles([floor.plan_file]);
     return { plan_file: img.name, plan_width: img.width, plan_height: img.height };
   });
 
-  app.post('/api/floors/:id/detect-walls', async (req) => {
+  app.post('/floors/:id/detect-walls', async (req) => {
     const { id } = Id.parse(req.params);
-    const floor = await loadFloor(id);
+    const floor = await editableFloor(db, req.user, id);
     if (!floor.plan_file) throw new HttpError(400, 'Upload a floor plan first.');
-    const { aiModel } = await loadSettings();
-    if (!aiModel) throw new HttpError(400, 'Choose an AI model first: Projects page → Settings.');
+    const { aiModel } = await loadSettings(db);
+    if (!aiModel) throw new HttpError(503, 'Wall detection is not set up yet.');
+    ctx.limits.hit(`detect:${req.user.id}`, 20, 60);
     return detectWalls(path.join(config.uploadDir, path.basename(floor.plan_file)), aiModel);
+  });
+}
+
+/** Plans and plots, for who may see the project they belong to. */
+export function uploadRoutes(app: FastifyInstance, { db }: Context) {
+  app.addHook('onRequest', requireLogin(db, 'web'));
+  app.get('/:file', async (req, reply) => {
+    const { file } = z.object({ file: z.string().regex(/^[0-9a-f-]{36}\.(png|jpg|webp)$/) }).parse(req.params);
+    const { rows } = await db.query('select id from projects where plot_file = $1 union select project_id from floors where plan_file = $1', [file]);
+    if (!rows[0]) throw new HttpError(404, 'File not found.');
+    await readable(db, req.user, rows[0].id);
+    // A file never changes: a new upload gets a new name.
+    return reply.header('cache-control', 'private, max-age=2592000, immutable').sendFile(file, { cacheControl: false });
   });
 }

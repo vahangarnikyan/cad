@@ -1,0 +1,110 @@
+import { createPinia, setActivePinia } from 'pinia';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import type { LoadedProject } from '../types';
+import { useEditor } from './editor';
+
+const calls: string[] = [];
+let editable = false;
+let answer: () => Response = () => Response.json({ ok: true });
+
+/** As the server has it. The wall is stored the old way, so loading converts it. */
+const stored = () => ({
+  id: 'p', name: 'House', type: 'house', settings: {}, plot_file: null, plot_width: null, plot_height: null, sample: false, editable,
+  floors: [{ id: 'f', project_id: 'p', idx: 0, name: 'Ground', ceiling_height: 2.7, plan_file: null, plan_width: null, plan_height: null, scale: 0.01,
+    design: { walls: [{ id: 'w', a: { x: 0, y: 0 }, b: { x: 400, y: 0 }, thickness: 10 }], openings: [], rooms: [{ id: 'r', name: 'Hall', x: 5, y: 5 }], elements: [], wires: [] } }],
+}) as unknown as LoadedProject;
+
+beforeEach(() => {
+  calls.length = 0;
+  editable = false;
+  answer = () => Response.json({ ok: true });
+  vi.useFakeTimers();
+  vi.stubGlobal('window', globalThis);
+  vi.stubGlobal('navigator', {});
+  vi.stubGlobal('document', { hidden: true, addEventListener: () => {} });
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    calls.push(`${init.method} ${url}`);
+    return url === '/api/projects/p' && init.method === 'GET' ? Response.json(stored()) : answer();
+  });
+  setActivePinia(createPinia());
+});
+const changes = () => calls.filter((c) => !c.startsWith('GET'));
+
+describe('a read-only project', () => {
+  it('is converted for looking at it, but not saved', async () => {
+    const ed = useEditor();
+    await ed.load('p');
+    expect(ed.design!.walls[0].points).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(5000);
+    await ed.flush();
+    expect(changes()).toEqual([]);
+  });
+  it('takes no change, whichever way it comes', async () => {
+    const ed = useEditor();
+    await ed.load('p');
+    const before = JSON.stringify(ed.project);
+    ed.selection = { type: 'wall', id: 'w' };
+    ed.removeSelection();
+    ed.removeWall('w');
+    ed.addRoom('X', { x: 1, y: 1 });
+    ed.addWallSegment({ x: 0, y: 0 }, { x: 0, y: 300 }, 10);
+    ed.placeElement('socket', { x: 5, y: 5 }, 0);
+    ed.addOpening({ type: 'door', wall: 'w', seg: 0, pos: 100, width: 80 });
+    ed.addDimension({ a: { x: 0, y: 0 }, b: { x: 9, y: 9 }, dir: 'x', off: 0 });
+    ed.addSeparatorPiece({ x: 0, y: 0 }, { x: 9, y: 9 });
+    ed.setAnchor({ x: 1, y: 1 });
+    ed.connect('a', 'b');
+    ed.updateWiring({ slackPercent: 50 });
+    ed.clearFloor('all');
+    ed.applyDetection({ walls: [], openings: [], rooms: [], metersPerUnit: 1 } as any);
+    ed.beginGesture();
+    ed.endGesture();
+    ed.undo();
+    ed.redo();
+    await ed.patchFloor({ name: 'X', scale: 5 });
+    await ed.addFloor({ name: 'Up', ceilingHeight: 3, index: 1, copyFrom: null });
+    await ed.deleteFloor('f');
+    await ed.uploadPlan(new File([], 'a.png'));
+    await ed.uploadPlot(new File([], 'a.png'));
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(JSON.stringify(ed.project)).toBe(before);
+    expect(changes()).toEqual([]);
+  });
+  it('only has tools for looking', async () => {
+    const ed = useEditor();
+    await ed.load('p');
+    ed.setTool('wall');
+    expect(ed.tool).toBe('select');
+    ed.setTool('ruler');
+    expect(ed.tool).toBe('ruler');
+  });
+});
+
+describe('an editable project', () => {
+  it('saves changes', async () => {
+    editable = true;
+    const ed = useEditor();
+    await ed.load('p');
+    ed.addRoom('X', { x: 1, y: 1 });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(changes()).toEqual(['PATCH /api/floors/f']);
+    expect(ed.saveState).toBe('saved');
+  });
+  it('turns read-only when the subscription ends, and shows what is saved', async () => {
+    editable = true;
+    const ed = useEditor();
+    await ed.load('p');
+    await vi.advanceTimersByTimeAsync(5000);
+    editable = false;
+    answer = () => Response.json({ error: 'Read-only.', code: 'READ_ONLY' }, { status: 403 });
+    ed.addRoom('X', { x: 1, y: 1 });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(ed.readOnly).toBe(true);
+    expect(ed.design!.rooms.map((r) => r.name)).toEqual(['Hall']);
+    expect(ed.notice?.text).toMatch(/read-only now/);
+    calls.length = 0;
+    ed.addRoom('Y', { x: 1, y: 1 });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(changes()).toEqual([]);
+  });
+});

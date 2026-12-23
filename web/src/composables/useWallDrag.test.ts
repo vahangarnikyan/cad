@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { computed, ref } from 'vue';
 import { buildJoints, type Part } from '../lib/walls/joints';
 import { useEditor } from '../stores/editor';
-import type { Project, Pt, Wall } from '../types';
+import type { LoadedProject, Pt, Wall } from '../types';
 import { useWallDrag } from './useWallDrag';
 
 const wall = (id: string, thickness: number, ...points: [number, number][]): Wall => ({ id, points: points.map(([x, y]) => ({ x, y })), thickness: points.slice(1).map(() => thickness) });
@@ -15,7 +15,7 @@ beforeEach(() => setActivePinia(createPinia()));
 function setup(walls: Wall[], { reach = 12, align = 8, visible = (_: Pt): boolean => true } = {}) {
   const ed = useEditor();
   const design = { walls, openings: [], rooms: [], separators: [], elements: [], wires: [] };
-  ed.project = { id: 'p', name: '', settings: {}, floors: [{ id: 'f', name: '', design }] } as unknown as Project;
+  ed.project = { id: 'p', editable: true, name: '', settings: {}, floors: [{ id: 'f', name: '', design }] } as unknown as LoadedProject;
   ed.activeFloorId = 'f';
   ed.selection = { type: 'wall', id: 'w' };
   const joints = computed(() => buildJoints(ed.design!.walls));

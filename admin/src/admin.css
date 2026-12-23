@@ -1,0 +1,12 @@
+/* what the admin app needs besides the styles of the editor */
+.site { max-width: 1180px; }
+.filters { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 14px 10px; margin-bottom: 14px; }
+.filters .field { --behind: var(--bg); }
+.page-head h1 { overflow-wrap: anywhere; }
+.table td { white-space: nowrap; }
+.table td.wrap { min-width: 130px; white-space: normal; overflow-wrap: anywhere; }
+.table td.wrap:first-child { min-width: 190px; }
+.widget h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.sub { padding: 14px 16px; border-radius: var(--r-control); box-shadow: inset 0 0 0 1px var(--raised); display: flex; flex-direction: column; gap: 12px; }
+.sub .btn { margin-left: auto; }
+@media (max-width: 560px) { .filters { grid-template-columns: 1fr; } }

@@ -1,19 +1,15 @@
-import fs from 'node:fs/promises';
-import multipart from '@fastify/multipart';
-import fastifyStatic from '@fastify/static';
-import Fastify from 'fastify';
-import { config } from './config.js';
+import { buildApp } from './app.js';
+import { cleanUp, sendReminders } from './billing/reminders.js';
+import { checkConfig, config } from './config.js';
 import { createDb } from './db.js';
-import { registerRoutes } from './routes.js';
 
-const app = Fastify({ logger: { level: 'info' }, bodyLimit: 20 * 1024 * 1024 });
-
-await fs.mkdir(config.uploadDir, { recursive: true });
+checkConfig();
 const db = await createDb();
-app.log.info(`database: ${db.kind}`);
+const { app, ctx } = await buildApp(db);
+app.log.info(`database: ${db.kind}, payments: ${ctx.payments?.name ?? 'none'}`);
 
-await app.register(multipart, { limits: { fileSize: 40 * 1024 * 1024, files: 1 } });
-await app.register(fastifyStatic, { root: config.uploadDir, prefix: '/uploads/', immutable: true, maxAge: '30d' });
-registerRoutes(app, db);
+const hourly = () => Promise.all([sendReminders(ctx), cleanUp(ctx)]).catch((err) => app.log.error(err, 'hourly work failed'));
+setInterval(hourly, 60 * 60 * 1000);
+void hourly();
 
 await app.listen({ port: config.port, host: '127.0.0.1' });

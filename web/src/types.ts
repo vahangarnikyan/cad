@@ -243,23 +243,24 @@ export interface Project {
   floors: Floor[];
 }
 
+/** As the server gives it to this user. */
+export interface LoadedProject extends Project {
+  editable: boolean;
+  /** An example, there for everybody to look at. */
+  sample: boolean;
+}
 export interface ProjectSummary {
   id: string;
+  editable: boolean;
+  sample: boolean;
   name: string;
   type: ProjectType;
   floor_count: number;
   updated_at: string;
+  /** Walls, doors and windows of one floor, for the picture. null: nothing is drawn yet. */
+  preview: (Pick<Floor, 'scale' | 'plan_width' | 'plan_height'> & Pick<FloorDesign, 'walls' | 'openings'>) | null;
 }
 
-export interface AppSettings {
-  aiModel: string | null;
-  aiKeyConfigured: boolean;
-}
-export interface AiModel {
-  id: string;
-  name: string;
-  description: string;
-}
 
 export interface DetectionResult {
   notes: string;
@@ -269,4 +270,40 @@ export interface DetectionResult {
   metersPerUnit: number | null;
   scaleBasis: string;
   model: string;
+}
+
+export interface Me {
+  id: string;
+  email: string;
+  name: string;
+  plan: { active: boolean; endsAt: string | null; freeSlots: number };
+}
+export interface Device {
+  id: string;
+  device: string;
+  ip: string;
+  last_seen_at: string;
+  current: boolean;
+}
+export interface Subscription {
+  id: string;
+  quantity: number;
+  period: 'month' | 'year' | 'grant';
+  starts_at: string;
+  ends_at: string;
+  /** False when it starts later. */
+  active: boolean;
+  projects: string[];
+}
+/** Prices and amounts are in the smallest unit of the currency. */
+export interface Billing {
+  currency: string;
+  prices: { month: number | null; year: number | null };
+  minimum: number;
+  maxProjects: number;
+  provider: { name: 'paddle'; token: string; sandbox: boolean } | { name: 'fake' } | null;
+  subscriptions: Subscription[];
+  /** What another project costs until the end of the current period. */
+  add: { endsAt: string; price: number | null } | null;
+  orders: { id: string; kind: 'new' | 'add'; period: 'month' | 'year'; quantity: number; amount: number; currency: string; status: 'paid' | 'refunded'; created_at: string; paid_at: string | null }[];
 }

@@ -1,6 +1,8 @@
 import { defineStore } from 'pinia';
 import { computed, reactive, ref, watch } from 'vue';
 import { api } from '../api';
+import { ApiError } from '../http';
+import { useSession } from './session';
 import { areaOfElement, areaShapes, findAreas, nameAreas, type Area } from '../lib/areas';
 import { copyOutline, floorBelow } from '../lib/floors';
 import { groundFloor, linedUp, mapRisers, putRisers, risersOf, sourceThrough, viaRiser, wiredDesign } from '../lib/risers';
@@ -34,7 +36,7 @@ import { effectiveScale,
   supplyWire,
   wireLength,
 } from '../lib/wiring';
-import type { BoxType, CircuitSetup, DetectionResult, Dimension, El, ElKind, Floor, FloorDesign, Opening, PanelSetup, Project, Pt, WiringSettings } from '../types';
+import type { BoxType, CircuitSetup, DetectionResult, Dimension, El, ElKind, Floor, FloorDesign, LoadedProject, Opening, PanelSetup, Pt, WiringSettings } from '../types';
 
 export type Tool = 'select' | 'wall' | Opening['type'] | 'calibrate' | 'ruler' | 'anchor' | 'room' | 'separator' | 'dimension' | 'connect' | ElKind;
 /** For a wall: seg is the segment that was clicked, point a selected point of the polyline. For an area: id is its key. */
@@ -111,7 +113,12 @@ function normalize(d: Partial<FloorDesign> | null | undefined): FloorDesign {
 }
 
 export const useEditor = defineStore('editor', () => {
-  const project = ref<Project | null>(null);
+  const project = ref<LoadedProject | null>(null);
+  /**
+   * Without a place in an active subscription, a project can only be looked at. Every change goes through mutate,
+   * a gesture, or one of the functions that talk to the server, and all of those check this.
+   */
+  const readOnly = computed(() => !project.value?.editable);
   const activeFloorId = ref<string | null>(null);
   const showPlot = ref(false);
   const mode = ref<'plan' | 'wiring'>('plan');
@@ -258,9 +265,34 @@ export const useEditor = defineStore('editor', () => {
       if (!inFlight && !floorTimers.size && !settingsTimer) saveState.value = 'saved';
     } catch (err) {
       inFlight--;
+      if (err instanceof ApiError && err.code === 'READ_ONLY') return void (await lostEditing());
       saveState.value = 'error';
       flash('Saving failed: ' + (err as Error).message, 'error');
     }
+  }
+  /** The subscription ended while editing: goes back to what was saved, for reading only. */
+  async function lostEditing() {
+    const p = project.value;
+    if (!p?.editable) return;
+    p.editable = false;
+    for (const timer of floorTimers.values()) clearTimeout(timer);
+    floorTimers.clear();
+    clearTimeout(settingsTimer);
+    settingsTimer = 0;
+    gestureFloor = null;
+    const at = { floor: activeFloorId.value, mode: mode.value };
+    setTool('select');
+    flash('This project is read-only now, because it has no active subscription. Your last change was not saved.', 'error');
+    void useSession().load().catch(() => {});
+    try {
+      await load(p.id);
+      if (at.floor && project.value?.floors.some((f) => f.id === at.floor)) setFloor(at.floor);
+      mode.value = at.mode;
+    } catch {
+      // Not reachable: what is on the screen can still be looked at.
+      project.value = p;
+    }
+    saveState.value = 'saved';
   }
   function saveFloorNow(id: string) {
     clearTimeout(floorTimers.get(id));
@@ -269,7 +301,7 @@ export const useEditor = defineStore('editor', () => {
     if (f) return track(api.patchFloor(id, { design: f.design }));
   }
   function touch(id = activeFloorId.value) {
-    if (!id) return;
+    if (!id || readOnly.value) return;
     saveState.value = 'dirty';
     clearTimeout(floorTimers.get(id));
     floorTimers.set(id, window.setTimeout(() => saveFloorNow(id), 700));
@@ -304,7 +336,7 @@ export const useEditor = defineStore('editor', () => {
     syncHistory();
   }
   function restore(from: string[], to: string[]) {
-    if (!floor.value || !from.length) return;
+    if (!floor.value || !from.length || readOnly.value) return;
     const risers = riserKey();
     const anchor = JSON.stringify(floor.value.design.anchor);
     to.push(JSON.stringify(floor.value.design));
@@ -331,7 +363,7 @@ export const useEditor = defineStore('editor', () => {
   }
   /** One undoable change to the active floor's design. */
   function mutate(fn: (d: FloorDesign) => void) {
-    if (!design.value) return;
+    if (!design.value || readOnly.value) return;
     pushUndo();
     const risers = riserKey();
     fn(design.value);
@@ -346,6 +378,7 @@ export const useEditor = defineStore('editor', () => {
   let gestureFloor: string | null = null;
   let gestureRisers = '';
   function beginGesture() {
+    if (readOnly.value) return;
     pushUndo();
     gestureRisers = riserKey();
     gestureFloor = activeFloorId.value;
@@ -466,6 +499,7 @@ export const useEditor = defineStore('editor', () => {
     syncHistory();
   }
   function setTool(t: Tool) {
+    if (readOnly.value && t !== 'select' && t !== 'ruler') return;
     tool.value = t;
     twinOfId.value = null;
     linkingSwitchId.value = null;
@@ -481,6 +515,7 @@ export const useEditor = defineStore('editor', () => {
 
   // ---- wiring edits
   function placeElement(kind: ElKind, pt: Pt, rot: number) {
+    if (readOnly.value) return;
     const el: El = { id: uid(), kind, x: pt.x, y: pt.y, rot };
     if (kind === 'local_box') el.boxType = toolOpts.boxType;
     if (kind === 'socket' && toolOpts.height != null) el.height = toolOpts.height;
@@ -521,7 +556,7 @@ export const useEditor = defineStore('editor', () => {
   }
 
   function connect(childId: string, sourceId: string) {
-    if (!design.value) return false;
+    if (!design.value || readOnly.value) return false;
     const child = byId(design.value, childId);
     if (child && byId(design.value, sourceId)?.kind === 'riser' && needsSupply(child) && !sourceThrough(project.value!, floor.value!, child, sourceId)) {
       flash(`This riser does not lead to a ${child.kind === 'main_box' ? 'main box or power entry' : 'main box'} that can feed it from another floor.`, 'error');
@@ -607,7 +642,7 @@ export const useEditor = defineStore('editor', () => {
 
   function removeSelection() {
     const sel = selection.value;
-    if (!sel || !design.value || gestureFloor) return;
+    if (!sel || !design.value || gestureFloor || readOnly.value) return;
     if (sel.type === 'area') return flash('An area follows from the walls around it: delete a wall or a label instead.');
     if (sel.type === 'wall') return removeSelectedWallPart(sel);
     if (sel.type === 'wire') {
@@ -749,6 +784,7 @@ export const useEditor = defineStore('editor', () => {
 
   /** Wipes the active floor's drawing ('all') or only its wiring; the plan image, scale and risers, which all floors share, are kept. */
   function clearFloor(scope: 'all' | 'wiring') {
+    if (readOnly.value) return;
     mutate((d) => {
       // Motors belong to their doors, and stay without a cable.
       d.elements = d.elements.filter((e) => e.kind === 'riser' || (scope === 'wiring' && e.kind === 'roller_motor'));
@@ -767,7 +803,7 @@ export const useEditor = defineStore('editor', () => {
   }
 
   function updateWiring(patch: Partial<WiringSettings>) {
-    if (!project.value) return;
+    if (!project.value || readOnly.value) return;
     const before = wiring.value.switchMode;
     project.value.settings = { ...project.value.settings, wiring: { ...project.value.settings.wiring, ...patch } };
     if (patch.switchMode && patch.switchMode !== before) {
@@ -783,7 +819,7 @@ export const useEditor = defineStore('editor', () => {
 
   // ---- plan edits
   function patchFloor(patch: { name?: string; ceiling_height?: number; scale?: number | null }) {
-    if (!floor.value) return;
+    if (!floor.value || readOnly.value) return;
     Object.assign(floor.value, patch);
     if ('scale' in patch) lineUp(floor.value);
     return track(api.patchFloor(floor.value.id, patch));
@@ -792,7 +828,7 @@ export const useEditor = defineStore('editor', () => {
   /** index: position from the bottom. copyFrom: the floor whose walls, doors and windows to start with. */
   async function addFloor(o: { name: string; ceilingHeight: number; index: number; copyFrom: string | null }) {
     const p = project.value;
-    if (!p) return;
+    if (!p || readOnly.value) return;
     const from = p.floors.find((f) => f.id === o.copyFrom);
     const copied = from && { design: copyOutline(from.design), scale: effectiveScale(from) };
     const added = await api.addFloor(p.id, { name: o.name, ceilingHeight: o.ceilingHeight, index: o.index, ...copied });
@@ -814,7 +850,7 @@ export const useEditor = defineStore('editor', () => {
   }
   async function deleteFloor(id: string) {
     const p = project.value;
-    if (!p) return;
+    if (!p || readOnly.value) return;
     // Nothing of it is left to save, and a late save would fail.
     clearTimeout(floorTimers.get(id));
     const unsaved = floorTimers.delete(id);
@@ -839,7 +875,7 @@ export const useEditor = defineStore('editor', () => {
   }
 
   async function uploadPlan(file: File) {
-    if (!floor.value) return;
+    if (!floor.value || readOnly.value) return;
     const target = floor.value;
     const img = await toImageFile(file);
     Object.assign(target, await api.uploadPlan(target.id, img.blob, img.name));
@@ -850,7 +886,7 @@ export const useEditor = defineStore('editor', () => {
     }
   }
   async function uploadPlot(file: File) {
-    if (!project.value) return;
+    if (!project.value || readOnly.value) return;
     const img = await toImageFile(file);
     Object.assign(project.value, await api.uploadPlot(project.value.id, img.blob, img.name));
   }
@@ -868,7 +904,7 @@ export const useEditor = defineStore('editor', () => {
   }
 
   return {
-    project, activeFloorId, showPlot, mode, tool, toolOpts, selection, linkingSwitchId, connectFromId, twinOfId, openPanels, frontPanel, frontBox, circuitId, groupId, notice, saveState, canUndo, canRedo, view, prefs,
+    project, readOnly, activeFloorId, showPlot, mode, tool, toolOpts, selection, linkingSwitchId, connectFromId, twinOfId, openPanels, frontPanel, frontBox, circuitId, groupId, notice, saveState, canUndo, canRedo, view, prefs,
     floor, design, areas, areasOf, selectedArea, below, wired, wiring, routes, floorSummaries, throughRiser, selectedElement,
     showPanel, openPanel, closePanel, pickInBox, flash, load, flush, setFloor, setTool, setMode, undo, redo, mutate, beginGesture, endGesture,
     placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addSeparatorPiece, finishSeparatorDrag, addDimension, facingIn, setOpeningType, addOpening, updateOpening, setOpeningWidth, addRoom, clearFloor, updateWiring,

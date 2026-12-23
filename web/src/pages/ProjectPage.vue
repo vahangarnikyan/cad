@@ -5,6 +5,12 @@ import AddFloorDialog from '../components/AddFloorDialog.vue';
 import PlanCanvas from '../components/PlanCanvas.vue';
 import SettingsDialog from '../components/SettingsDialog.vue';
 import SideBar from '../components/SideBar.vue';
+import AppAlert from '../components/ui/AppAlert.vue';
+import AppIcon from '../components/ui/AppIcon.vue';
+import ChoiceGroup from '../components/ui/ChoiceGroup.vue';
+import IconButton from '../components/ui/IconButton.vue';
+import TabBar from '../components/ui/TabBar.vue';
+import type { IconName } from '../components/ui/icons';
 import { useEditor, type Tool } from '../stores/editor';
 
 const props = defineProps<{ id: string }>();
@@ -30,45 +36,74 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload));
 
 const hasPlot = computed(() => ed.project?.type !== 'apartment');
 
-const TOOLS: Record<'plan' | 'wiring', { id: Tool; label: string; key: string; glyph: string }[]> = {
+/** In groups, with a line between them. */
+const TOOLS: Record<'plan' | 'wiring', { id: Tool; label: string; key: string; icon: IconName }[][]> = {
   plan: [
-    { id: 'select', label: 'Select', key: 'V', glyph: '↖' },
-    { id: 'wall', label: 'Wall', key: 'W', glyph: '▬' },
-    { id: 'separator', label: 'Separator', key: 'S', glyph: '┆' },
-    { id: 'door', label: 'Door', key: 'D', glyph: '🚪' },
-    { id: 'window', label: 'Window', key: 'N', glyph: '🪟' },
-    { id: 'roller', label: 'Roller door', key: 'O', glyph: '▤' },
-    { id: 'room', label: 'Label', key: 'T', glyph: 'T' },
-    { id: 'calibrate', label: 'Scale', key: 'C', glyph: '↔' },
-    { id: 'ruler', label: 'Ruler', key: 'R', glyph: '📏' },
-    { id: 'dimension', label: 'Dimension', key: 'L', glyph: '⟷' },
-    { id: 'anchor', label: 'Line up', key: 'M', glyph: '⌖' },
+    [{ id: 'select', label: 'Select', key: 'V', icon: 'select' }],
+    [
+      { id: 'wall', label: 'Wall', key: 'W', icon: 'wall' },
+      { id: 'separator', label: 'Separator', key: 'S', icon: 'separator' },
+    ],
+    [
+      { id: 'door', label: 'Door', key: 'D', icon: 'door' },
+      { id: 'window', label: 'Window', key: 'N', icon: 'window' },
+      { id: 'roller', label: 'Roller door', key: 'O', icon: 'roller' },
+    ],
+    [{ id: 'room', label: 'Label', key: 'T', icon: 'label' }],
+    [
+      { id: 'calibrate', label: 'Scale', key: 'C', icon: 'scale' },
+      { id: 'ruler', label: 'Ruler', key: 'R', icon: 'ruler' },
+      { id: 'dimension', label: 'Dimension', key: 'L', icon: 'dimension' },
+      { id: 'anchor', label: 'Line up', key: 'M', icon: 'lineUp' },
+    ],
   ],
   wiring: [
-    { id: 'select', label: 'Select', key: 'V', glyph: '↖' },
-    { id: 'power_entry', label: 'Entry', key: 'E', glyph: '⚡' },
-    { id: 'main_box', label: 'Main box', key: 'M', glyph: '▮' },
-    { id: 'local_box', label: 'Local box', key: 'B', glyph: '▢' },
-    { id: 'socket', label: 'Socket', key: 'S', glyph: '◗' },
-    { id: 'light', label: 'Light', key: 'L', glyph: '⊗' },
-    { id: 'fan', label: 'Fan', key: 'A', glyph: '✣' },
-    { id: 'switch', label: 'Switch', key: 'K', glyph: '⏻' },
-    { id: 'riser', label: 'Riser', key: 'U', glyph: '↕' },
-    { id: 'connect', label: 'Connect', key: 'C', glyph: '⤳' },
-    { id: 'ruler', label: 'Ruler', key: 'R', glyph: '📏' },
+    [{ id: 'select', label: 'Select', key: 'V', icon: 'select' }],
+    [
+      { id: 'power_entry', label: 'Entry', key: 'E', icon: 'entry' },
+      { id: 'main_box', label: 'Main box', key: 'M', icon: 'mainBox' },
+      { id: 'local_box', label: 'Local box', key: 'B', icon: 'localBox' },
+    ],
+    [
+      { id: 'socket', label: 'Socket', key: 'S', icon: 'socket' },
+      { id: 'light', label: 'Light', key: 'L', icon: 'light' },
+      { id: 'fan', label: 'Fan', key: 'A', icon: 'fan' },
+      { id: 'switch', label: 'Switch', key: 'K', icon: 'switch' },
+    ],
+    [
+      { id: 'riser', label: 'Riser', key: 'U', icon: 'riser' },
+      { id: 'connect', label: 'Connect', key: 'C', icon: 'connect' },
+    ],
+    [{ id: 'ruler', label: 'Ruler', key: 'R', icon: 'ruler' }],
   ],
 };
 /** Some tools only make sense with more than one floor. */
-const tools = computed(() => TOOLS[ed.mode].filter((t) => (t.id !== 'riser' && t.id !== 'anchor') || (ed.project?.floors.length ?? 0) > 1));
+const usable = (t: { id: Tool }) => (ed.readOnly ? t.id === 'select' || t.id === 'ruler' : (t.id !== 'riser' && t.id !== 'anchor') || (ed.project?.floors.length ?? 0) > 1);
+const tools = computed(() => TOOLS[ed.mode].map((group) => group.filter(usable)).filter((group) => group.length));
+
+const PLOT = 'plot';
+const tabs = computed(() => [...(hasPlot.value ? [{ value: PLOT, label: 'Plot' }] : []), ...ed.project!.floors.map((f) => ({ value: f.id, label: f.name }))]);
+function openTab(id: string) {
+  if (id === PLOT) ed.showPlot = true;
+  else ed.setFloor(id);
+}
+const STEPS = [
+  { value: 'plan' as const, label: '1 · Plan' },
+  { value: 'wiring' as const, label: '2 · Wiring' },
+];
 const SAVE_TEXT = { saved: 'Saved', dirty: 'Unsaved changes', saving: 'Saving…', error: 'Save failed' };
 
 // ---- plot
-const plotInput = ref<HTMLInputElement>();
 const plotBusy = ref(false);
-async function onPlotFile(e: Event) {
-  const file = (e.target as HTMLInputElement).files?.[0];
-  (e.target as HTMLInputElement).value = '';
-  if (!file) return;
+function onPlotFile(e: Event) {
+  const input = e.target as HTMLInputElement;
+  void uploadPlot(input.files?.[0]);
+  input.value = '';
+}
+const plotOver = ref(false);
+async function uploadPlot(file?: File) {
+  plotOver.value = false;
+  if (!file || plotBusy.value) return;
   plotBusy.value = true;
   try {
     await ed.uploadPlot(file);
@@ -81,58 +116,64 @@ async function onPlotFile(e: Event) {
 </script>
 
 <template>
-  <div v-if="error" class="page">
-    <p class="callout error">{{ error }}</p>
-    <RouterLink class="btn" to="/">Back to projects</RouterLink>
-  </div>
-  <div v-else-if="!ed.project" class="page"><p class="muted">Loading…</p></div>
+  <div v-if="error" class="site"><div class="sheets lone">
+    <AppAlert tone="danger">{{ error }}</AppAlert>
+    <div><RouterLink class="btn" to="/">Back to projects</RouterLink></div>
+  </div></div>
+  <div v-else-if="!ed.project" class="site"><p class="muted lone">Loading…</p></div>
   <div v-else class="editor">
     <header class="topbar">
-      <RouterLink class="back" to="/" title="All projects">←</RouterLink>
-      <strong class="title">{{ ed.project.name }}</strong>
-      <nav class="tabs">
-        <button v-if="hasPlot" :class="{ active: ed.showPlot }" @click="ed.showPlot = true">Plot</button>
-        <button v-for="f in ed.project.floors" :key="f.id" :class="{ active: !ed.showPlot && f.id === ed.activeFloorId }" @click="ed.setFloor(f.id)">{{ f.name }}</button>
-      </nav>
-      <button class="btn icon ghost" title="Add floor" aria-label="Add floor" @click="addingFloor = true">+</button>
-      <div class="spacer"></div>
+      <RouterLink class="btn icon quiet" to="/" aria-label="All projects"><AppIcon name="back" /><span class="tip below start" aria-hidden="true">All projects</span></RouterLink>
+      <strong class="name" :title="ed.project.name">{{ ed.project.name }}</strong>
+      <TabBar label="Floors" :tabs="tabs" :model-value="ed.showPlot ? PLOT : ed.activeFloorId ?? ''" @update:model-value="openTab">
+        <button v-if="!ed.readOnly" type="button" class="btn icon quiet" title="Add a floor" aria-label="Add a floor" @click="addingFloor = true"><AppIcon name="plus" /></button>
+      </TabBar>
+      <span class="space"></span>
       <template v-if="!ed.showPlot">
-        <div class="segmented stage">
-          <button :class="{ active: ed.mode === 'plan' }" @click="ed.setMode('plan')">1 · Plan</button>
-          <button :class="{ active: ed.mode === 'wiring' }" @click="ed.setMode('wiring')">2 · Wiring</button>
+        <ChoiceGroup label="Step" :options="STEPS" :model-value="ed.mode" @update:model-value="ed.setMode" />
+        <div v-if="!ed.readOnly" class="group" role="group" aria-label="Undo and redo">
+          <IconButton icon="undo" label="Undo" keys="Ctrl Z" :disabled="!ed.canUndo" @click="ed.undo()" />
+          <IconButton icon="redo" label="Redo" keys="Ctrl Y" :disabled="!ed.canRedo" @click="ed.redo()" />
         </div>
-        <button class="btn icon" title="Undo (Ctrl+Z)" :disabled="!ed.canUndo" @click="ed.undo()">↶</button>
-        <button class="btn icon" title="Redo (Ctrl+Y)" :disabled="!ed.canRedo" @click="ed.redo()">↷</button>
       </template>
-      <span class="save" :class="ed.saveState">{{ SAVE_TEXT[ed.saveState] }}</span>
-      <button class="btn" title="Settings" @click="showSettings = true">⚙ Settings</button>
+      <template v-if="ed.readOnly">
+        <span class="badge" title="You can look around, measure and read the lists, but not change anything.">{{ ed.project.sample ? 'Sample, read-only' : 'Read-only' }}</span>
+        <RouterLink class="btn" to="/subscription">{{ ed.project.sample ? 'Subscribe' : 'Make editable' }}</RouterLink>
+      </template>
+      <span v-else class="saved" :class="{ danger: ed.saveState === 'error', busy: ed.saveState === 'saving' }" role="status">
+        <AppIcon v-if="ed.saveState === 'saved' || ed.saveState === 'error'" :name="ed.saveState === 'saved' ? 'tick' : 'close'" :size="16" />
+        <i v-else class="dot"></i>{{ SAVE_TEXT[ed.saveState] }}
+      </span>
+      <IconButton class="quiet" icon="settings" label="Settings" tip="below end" @click="showSettings = true" />
     </header>
 
     <div v-if="ed.showPlot" class="plot">
-      <input ref="plotInput" type="file" accept="image/png,image/jpeg,image/webp,application/pdf" hidden @change="onPlotFile" />
-      <div class="plot-bar">
-        <span class="muted">Site plot for this {{ ed.project.type === 'house' ? 'house' : 'building' }}. Placing the building on the plot comes in a later step.</span>
-        <button class="btn" :disabled="plotBusy" @click="plotInput?.click()">{{ plotBusy ? 'Uploading…' : ed.project.plot_file ? 'Replace plot' : 'Upload plot' }}</button>
-      </div>
-      <div class="plot-view">
-        <img v-if="ed.project.plot_file" :src="`/uploads/${ed.project.plot_file}`" alt="Plot plan" />
-        <p v-else class="muted">No plot uploaded yet (PNG, JPEG, WebP or PDF).</p>
-      </div>
+      <p class="hint">Site plot for this {{ ed.project.type === 'house' ? 'house' : 'building' }}. Placing the building on the plot comes in a later step.</p>
+      <img v-if="ed.project.plot_file" :src="`/uploads/${ed.project.plot_file}`" alt="Plot plan" />
+      <label v-if="!ed.readOnly" class="upload" :class="{ over: plotOver, large: !ed.project.plot_file }" @dragover.prevent="plotOver = true" @dragleave="plotOver = false" @drop.prevent="uploadPlot($event.dataTransfer?.files[0])">
+        <AppIcon name="upload" />
+        <strong>{{ plotBusy ? 'Uploading…' : ed.project.plot_file ? 'Replace the plot' : 'Upload the site plot' }}</strong>
+        <span class="hint">Drop a file here or click to choose one. PNG, JPEG, WebP or PDF</span>
+        <input type="file" accept="image/png,image/jpeg,image/webp,application/pdf" :disabled="plotBusy" @change="onPlotFile" />
+      </label>
+      <p v-else-if="!ed.project.plot_file" class="muted">No plot uploaded yet.</p>
     </div>
 
     <div v-else-if="ed.floor" class="workspace">
-      <nav class="toolbar">
-        <button v-for="t in tools" :key="t.id" :class="{ active: ed.tool === t.id }" :title="`${t.label} (${t.key})`" @click="ed.setTool(t.id)">
-          <span class="glyph">{{ t.glyph }}</span>
-          <span>{{ t.label }}</span>
-        </button>
-      </nav>
+      <div class="toolbar" role="toolbar" aria-orientation="vertical" :aria-label="ed.mode === 'plan' ? 'Plan tools' : 'Wiring tools'">
+        <template v-for="(group, i) in tools" :key="ed.mode + i">
+          <hr v-if="i" />
+          <button v-for="t in group" :key="t.id" type="button" class="tool" :aria-pressed="ed.tool === t.id" :aria-keyshortcuts="t.key" :title="`${t.label} (${t.key})`" @click="ed.setTool(t.id)">
+            <AppIcon :name="t.icon" /><span>{{ t.label }}</span>
+          </button>
+        </template>
+      </div>
       <PlanCanvas :key="ed.floor.id" />
       <SideBar />
     </div>
 
     <AddFloorDialog v-if="addingFloor" @close="addingFloor = false" />
     <SettingsDialog v-if="showSettings" @close="showSettings = false" />
-    <div v-if="ed.notice" class="toast" :class="ed.notice.kind" role="status">{{ ed.notice.text }}</div>
+    <div class="toasts"><AppAlert v-if="ed.notice" :key="ed.notice.text" :tone="ed.notice.kind === 'error' ? 'danger' : 'info'" closable @close="ed.notice = null">{{ ed.notice.text }}</AppAlert></div>
   </div>
 </template>

@@ -26,6 +26,8 @@ import { useEditor, type Tool } from '../stores/editor';
 import type { Dimension, El, ElKind, Pt, Wire } from '../types';
 import ElementSymbol from './ElementSymbol.vue';
 import OpeningSymbol from './OpeningSymbol.vue';
+import IconButton from './ui/IconButton.vue';
+import TextField from './ui/TextField.vue';
 
 const ed = useEditor();
 const wrap = ref<HTMLDivElement>();
@@ -93,6 +95,8 @@ function zoomAt(factor: number, c: Pt) {
   vb.w = w;
   vb.h = vb.h * k;
 }
+/** How large the floor is shown: 100% is when all of it just fits. */
+const zoomLevel = computed(() => (wholeFloor()?.w ?? vb.w) / vb.w);
 const zoomCenter = (factor: number) => zoomAt(factor, { x: vb.x + vb.w / 2, y: vb.y + vb.h / 2 });
 const onWheel = (e: WheelEvent) => zoomAt(Math.exp(e.deltaY * 0.0015), toWorld(e));
 
@@ -255,7 +259,7 @@ function elColor(el: El) {
     case 'roller_motor':
       return c.motor;
     case 'riser':
-      return '#0f766e';
+      return '#4fd1b5';
     default:
       return c.entry;
   }
@@ -522,6 +526,8 @@ function onMove(e: PointerEvent) {
     if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 3) panning.value = true;
     return;
   }
+  // From here on, dragging changes the design.
+  if (ed.readOnly) return;
   if (drag.type === 'el') {
     if (!drag.started && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return;
     begin(drag);
@@ -565,7 +571,7 @@ function onUp(e?: PointerEvent) {
 }
 
 function addWaypoint(e: MouseEvent, wire: Wire) {
-  if (ed.tool !== 'select') return;
+  if (ed.tool !== 'select' || ed.readOnly) return;
   if (wire.through?.leg) return ed.flash('This cable comes from another floor. Its way from the riser is always automatic.');
   // The cable may be drawn beside its route: put the bend on the route itself, so that it stays straight until dragged.
   const path = ed.routes.get(wire.id) ?? [];
@@ -634,8 +640,11 @@ function onKeyDown(e: KeyboardEvent) {
     return;
   }
   const t = e.target as HTMLElement;
-  if (t.closest('input, textarea, select, [contenteditable]')) return;
+  // A choice like Plan or Wiring keeps the focus after a click: the keys of the tools go on working.
+  if (t.closest('input:not([type=radio]), textarea, [role=combobox], [contenteditable]')) return;
   if (e.code === 'Space') {
+    // Reached with Tab, a button is pressed with it.
+    if (t.closest('button, a, input')?.matches(':focus-visible')) return;
     spaceDown.value = true;
     e.preventDefault();
     return;
@@ -662,6 +671,7 @@ function onKeyDown(e: KeyboardEvent) {
     else if (ed.tool !== 'select') ed.setTool('select');
     else ed.pickInBox(null);
   } else if (e.key === 'Delete' || e.key === 'Backspace') {
+    if (ed.readOnly) return;
     if (!ed.selection && ed.circuitId) ed.flash('Breakers follow the cables: disconnect the cable, or delete what it feeds.');
     else ed.removeSelection();
   }
@@ -726,11 +736,11 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
 </script>
 
 <template>
-  <div ref="wrap" class="canvas-wrap">
+  <main ref="wrap" class="drawing" aria-label="Plan">
     <svg
       v-if="size.w"
       ref="svg"
-      class="canvas"
+      class="plan"
       :viewBox="`${vb.x} ${vb.y} ${vb.w} ${vb.h}`"
       :style="{ cursor }"
       @wheel.prevent="onWheel"
@@ -744,12 +754,12 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
     >
       <defs>
         <pattern id="grid" :width="1 / scale" :height="1 / scale" patternUnits="userSpaceOnUse">
-          <path :d="`M ${1 / scale} 0 L 0 0 0 ${1 / scale}`" class="grid-line" />
+          <path :d="`M ${1 / scale} 0 L 0 0 0 ${1 / scale}`" class="grid" />
         </pattern>
       </defs>
 
       <rect :x="vb.x" :y="vb.y" :width="vb.w" :height="vb.h" fill="url(#grid)" />
-      <image v-if="floor.plan_file && ed.view.plan" class="plan" :href="`/uploads/${floor.plan_file}`" x="0" y="0" :width="floor.plan_width!" :height="floor.plan_height!" :opacity="ed.view.planOpacity" />
+      <image v-if="floor.plan_file && ed.view.plan" class="paper" :href="`/uploads/${floor.plan_file}`" x="0" y="0" :width="floor.plan_width!" :height="floor.plan_height!" :opacity="ed.view.planOpacity" />
 
       <g v-if="ed.view.areas">
         <path v-for="a in areaShapes" :key="a.area.key" class="area" :class="{ selected: ed.selectedArea?.key === a.area.key }" :d="a.path" fill-rule="evenodd" />
@@ -864,26 +874,26 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
         <ElementSymbol :el="ghost" :size="sym" :color="elColor(ghost)" :role="ed.twinOfId ? 'two_way' : 'single'" />
       </g>
 
-      <g v-if="ed.mode === 'plan'">
+      <g v-if="ed.mode === 'plan' && !ed.readOnly">
         <g v-for="h in wallHandles" :key="h.key" @pointerdown="onWallHandleDown($event)">
           <circle class="handle-hit" :cx="h.p.x" :cy="h.p.y" :r="8 * upp" />
           <circle v-if="h.part === 'm'" class="handle" :class="{ active: ed.selection?.point === h.idx }" :cx="h.p.x" :cy="h.p.y" :r="h.r" />
           <rect v-else class="handle corner" :x="h.p.x - h.r * 0.8" :y="h.p.y - h.r * 0.8" :width="h.r * 1.6" :height="h.r * 1.6" />
         </g>
       </g>
-      <g v-if="selectedOpening && ed.mode === 'plan'">
+      <g v-if="selectedOpening && ed.mode === 'plan' && !ed.readOnly">
         <g v-for="edge in (['a', 'b'] as const)" :key="edge" @pointerdown="onOpeningEdgeDown($event, selectedOpening.opening.id, edge)">
           <circle class="handle-hit" :cx="selectedOpening[edge].x" :cy="selectedOpening[edge].y" :r="8 * upp" />
           <circle class="handle" :cx="selectedOpening[edge].x" :cy="selectedOpening[edge].y" :r="5 * upp" />
         </g>
       </g>
-      <g v-if="ed.mode === 'plan' && ed.view.areas">
+      <g v-if="ed.mode === 'plan' && ed.view.areas && !ed.readOnly">
         <g v-for="(p, i) in separatorHandles" :key="i" @pointerdown="onSeparatorHandleDown($event, i)">
           <circle class="handle-hit" :cx="p.x" :cy="p.y" :r="8 * upp" />
           <circle class="handle" :cx="p.x" :cy="p.y" :r="5 * upp" />
         </g>
       </g>
-      <g v-if="selectedDimension && ed.mode === 'plan' && ed.view.dimensions">
+      <g v-if="selectedDimension && ed.mode === 'plan' && ed.view.dimensions && !ed.readOnly">
         <g v-for="end in (['a', 'b'] as const)" :key="end" @pointerdown="onDimensionPointDown($event, selectedDimension.id, end)">
           <circle class="handle-hit" :cx="selectedDimension[end].x" :cy="selectedDimension[end].y" :r="8 * upp" />
           <circle class="handle" :cx="selectedDimension[end].x" :cy="selectedDimension[end].y" :r="4 * upp" />
@@ -905,7 +915,7 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
         <circle v-for="(q, i) in wallMarks.near" :key="i" :cx="q.x" :cy="q.y" :r="3 * upp" />
         <circle v-if="wallMarks.hit" class="hit" :cx="wallMarks.hit.x" :cy="wallMarks.hit.y" :r="9 * upp" />
       </g>
-      <g v-if="selectedWire">
+      <g v-if="selectedWire && !ed.readOnly">
         <circle
           v-for="(p, i) in selectedWire.waypoints"
           :key="i"
@@ -960,27 +970,28 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
       </g>
     </svg>
 
-    <div v-if="hint" class="hud hint">{{ hint }}</div>
+    <div v-if="hint" class="hint-bar floating" role="status">{{ hint }}</div>
 
-    <form v-if="calib.b" class="hud calib-form" @submit.prevent="applyCalib">
-      <label>Real distance, {{ ed.prefs.units }} <input v-model="calib.length" type="text" inputmode="decimal" :placeholder="`e.g. ${toUnit(4.2, ed.prefs.units)}`" v-focus /></label>
+    <form v-if="calib.b" class="over-plan floating" @submit.prevent="applyCalib">
+      <TextField v-model="calib.length" label="Real distance" :unit="ed.prefs.units" inputmode="decimal" v-focus />
       <button class="btn primary" type="submit">Apply</button>
       <button class="btn" type="button" @click="resetCalib">Cancel</button>
     </form>
 
-    <form v-if="newLabel.at" :key="newLabel.at.x + ',' + newLabel.at.y" class="hud label-form" :style="{ left: (newLabel.at.x - vb.x) / upp + 'px', top: (newLabel.at.y - vb.y) / upp + 'px' }" @submit.prevent="finishLabel">
-      <input v-model="newLabel.name" type="text" maxlength="60" list="room-names" placeholder="Kitchen" aria-label="Room name" v-focus @keydown.esc.stop.prevent="cancelLabel" />
+    <form v-if="newLabel.at" :key="newLabel.at.x + ',' + newLabel.at.y" class="over-plan label floating" :style="{ left: (newLabel.at.x - vb.x) / upp + 'px', top: (newLabel.at.y - vb.y) / upp + 'px' }" @submit.prevent="finishLabel">
+      <TextField v-model="newLabel.name" label="Room name" maxlength="60" list="room-names" v-focus @keydown.esc.stop.prevent="cancelLabel" />
       <button class="btn primary" type="submit">Add</button>
       <datalist id="room-names"><option v-for="n in ROOM_NAMES" :key="n" :value="n" /></datalist>
     </form>
 
-    <div class="hud zoom">
-      <button class="btn icon" title="Zoom out" :disabled="vb.w >= widest * 0.999" @click="zoomCenter(1.25)">−</button>
-      <button class="btn icon" title="Zoom in" @click="zoomCenter(0.8)">+</button>
-      <button class="btn" title="Fit to view (F)" @click="fit">Fit</button>
+    <div class="group floating" role="group" aria-label="Zoom">
+      <IconButton icon="minus" label="Zoom out" tip="up" :disabled="vb.w >= widest * 0.999" @click="zoomCenter(1.25)" />
+      <button type="button" class="btn value" title="Zoom to 100%" @click="zoomCenter(zoomLevel)">{{ Math.round(zoomLevel * 100) }}%</button>
+      <IconButton icon="plus" label="Zoom in" tip="up" @click="zoomCenter(0.8)" />
+      <IconButton icon="fit" label="Fit to view" keys="F" tip="up" @click="fit" />
     </div>
-    <div class="hud scalebar" :class="{ rough: !floor.scale }" :title="floor.scale ? '' : 'Scale is not calibrated yet'">
-      <span :style="{ width: scaleBar.px + 'px' }"></span>{{ floor.scale ? '' : '≈ ' }}{{ scaleBar.label }}
+    <div class="scale-bar floating" :class="{ warning: !floor.scale }" :title="floor.scale ? '' : 'Scale is not calibrated yet'">
+      <i :style="{ width: scaleBar.px + 'px' }"></i>{{ floor.scale ? '' : '≈ ' }}{{ scaleBar.label }}
     </div>
-  </div>
+  </main>
 </template>

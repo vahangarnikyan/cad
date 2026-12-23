@@ -6,17 +6,44 @@ Plan and engineer building developments: projects, floor plans turned into vecto
 
 ```
 npm install
+npm run create-admin -- you@example.com
 npm run dev
 ```
 
-Open http://localhost:5173. The API runs on port 3053.
+- Web app: http://localhost:5173
+- Admin app: http://localhost:5174
+- API: port 3053
+
+`create-admin` makes an account for the admin app and prints a link to set its password (open it while `npm run dev` is running). Stop the server before running it on the embedded database. Run it again for an existing admin to get a new link.
+
+Admins and users of the editor are separate accounts, also with the same address. To work in the editor, register there like everybody, then give that user a subscription in the admin app, under Users.
+
+Without SMTP settings, emails (confirmation and password links) are written to the server log.
 
 ## Configuration (`server/.env`, see `server/.env.example`)
 
-- `DATABASE_URL` — Postgres connection string. When empty, an embedded Postgres (PGlite) in `server/.pgdata` is used.
-- `GEMINI_API_KEY` — key for AI wall detection. The model is chosen in the app: Projects page → Settings.
+- `DATABASE_URL`: Postgres connection string. When empty, an embedded Postgres (PGlite) in `server/.pgdata` is used.
+- `GEMINI_API_KEY`: key for AI wall detection. The model is chosen in the admin app.
+- Logins, email and Paddle: see the example file. They are required with `NODE_ENV=production`.
+
+## Accounts and subscriptions
+
+- A subscription is paid once, for a month or a year, and for a number of projects. It does not renew by itself.
+- A project can be edited while it has a place in an active subscription (`subscription_projects`). Otherwise it is read-only. This is worked out on every request: see `server/src/access.ts`.
+- Creating a project takes a place, deleting it frees the place. Projects cannot be switched during a period.
+- Adding projects costs the part of the period that is left. A renewal starts when the current period ends, and brings its own choice of projects.
+- Users without projects see the sample project, which is chosen on the page of its owner in the admin app.
+- Admins have tables of their own (`admins`, `admin_sessions`, ...). Both apps share the login code in `server/src/auth/`; `TABLES` in `sessions.ts` says which tables belong to which app.
 
 ## Layout
 
-- `server/` — Fastify API: projects, floors, uploads, wall detection (`src/ai.ts`).
-- `web/` — Vue 3 editor. Wiring rules, routing and cable lengths live in `src/lib/wiring.ts`; the SVG editor is `src/components/PlanCanvas.vue`.
+- `server/`: Fastify API. `src/routes.ts` has the projects, floors, uploads and wall detection; `src/auth/` logins and accounts; `src/billing/` subscriptions, orders and Paddle; `src/admin/` what the admin app uses.
+- `web/`: Vue 3 editor. Wiring rules, routing and cable lengths live in `src/lib/wiring.ts`; the SVG editor is `src/components/PlanCanvas.vue`.
+- `admin/`: Vue 3 admin app: users, subscriptions, orders, prices. It shares styles and helpers with `web/`.
+
+## Test
+
+```
+npm test
+npm run typecheck
+```

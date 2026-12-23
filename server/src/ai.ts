@@ -57,7 +57,7 @@ function translate(err: unknown): never {
   if (err instanceof AiError) throw err;
   if (err instanceof ApiError) {
     if (err.status === 401 || err.status === 403) throw new AiError('Gemini rejected the API key. Check GEMINI_API_KEY in server/.env.', 503);
-    if (err.status === 404) throw new AiError('The selected Gemini model is not available. Pick another one in Settings.', 400);
+    if (err.status === 404) throw new AiError('The selected Gemini model is not available. Pick another one in the admin app.', 400);
     if (err.status === 429) throw new AiError('Gemini rate limit or quota reached. Try again later or pick another model.', 429);
     throw new AiError(`Gemini API error ${err.status}: ${err.message}`.slice(0, 400), 502);
   }
@@ -146,7 +146,7 @@ export async function detectWalls(filePath: string, model: string): Promise<Dete
   try {
     parsed = Detection.parse(JSON.parse(text ?? ''));
   } catch {
-    throw new AiError('The model returned geometry that could not be read. Try again or pick a stronger model in Settings.', 502);
+    throw new AiError('The model returned geometry that could not be read. Try again.', 502);
   }
 
   const r1 = (v: number) => Math.round(v * 10) / 10;

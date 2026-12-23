@@ -1,0 +1,725 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Area53 UI kit</title>
+<link rel="stylesheet" href="kit.css">
+<style>
+  /* This page only, not part of the kit. */
+  html { scroll-behavior: smooth; scroll-padding-top: 32px; }
+  .page { max-width: 1060px; margin: 0 auto; padding: 40px 24px 80px; display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 48px; }
+  nav ol { position: sticky; top: 40px; margin: 0; padding: 0; list-style: none; }
+  nav a { display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: var(--r-control); color: var(--muted); text-decoration: none; }
+  nav a span { min-width: 18px; font-variant-numeric: tabular-nums; }
+  nav a:hover { color: var(--text); }
+  nav a[aria-current] { background: var(--surface); color: var(--text); font-weight: 600; }
+  nav svg { margin-left: auto; color: var(--soft-text); }
+  main { display: flex; flex-direction: column; gap: 44px; }
+  h1 { margin: 0 0 14px; font-size: 19px; font-weight: 600; line-height: 1.3; }
+  .part { gap: 22px; }
+  .row { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 16px; }
+  .row > .label { line-height: var(--h); color: var(--text); font-weight: 600; }
+  .line { display: flex; flex-wrap: wrap; gap: 10px 14px; align-items: flex-start; }
+  .line .dropdown { flex: 1 1 180px; }
+  .line.checks { gap: 12px 26px; }
+  .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 20px 12px; align-items: start; }
+  .row:has(> .checks, > .pair > .check, > .pair > .check-list, > div > .settings) > .label { line-height: 20px; }
+  .row:has(> div > .choices) > .label { line-height: 44px; }
+  .focused { outline: 2px solid var(--focus); outline-offset: 2px; }
+  .stack { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+  .row:has(> .pair > .slider) > .label { line-height: 20px; }
+  .row:has(> .stack > .tabs) > .label { line-height: 40px; }
+  .tab-text { padding: 6px 12px; color: var(--muted); }
+  .opened { border-radius: var(--r-widget); box-shadow: 0 0 0 1px var(--raised); }
+  .opened .tab-text { padding: 18px; }
+  .bench { display: flex; flex-direction: column; gap: 26px; }
+  .block { display: flex; flex-direction: column; gap: 10px; }
+  .block > .label { color: var(--text); font-weight: 600; }
+  .bench .topbar, .bench .toolbar { border-radius: var(--r-widget); }
+  .saves { gap: 12px 28px; }
+  .dimmed { padding: 32px; border-radius: var(--r-widget); background: #1b2123; display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start; }
+  .dimmed .dialog { width: 330px; max-width: 100%; margin: 0; }
+  .to-screens { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--raised); }
+  .to-screens a { color: var(--soft-text); font-weight: 600; }
+  .sides { gap: 20px; }
+  .sides .side { border-radius: var(--r-widget); max-width: 100%; overflow: hidden; }
+  .sheet-of-plan { border-radius: var(--r-widget); background: var(--well); }
+  .sheet-of-plan svg { display: block; width: 100%; }
+  .key { display: flex; align-items: center; gap: 9px; }
+  .bars { display: flex; flex-wrap: wrap; gap: 24px 40px; }
+  .bars figure { margin: 0; }
+  .bars figcaption { margin-bottom: 8px; font-size: 13px; color: var(--muted); }
+  .canvas { position: relative; height: 220px; border-radius: var(--r-widget); background: var(--well); background-image: linear-gradient(#ffffff0a 1px, transparent 1px), linear-gradient(90deg, #ffffff0a 1px, transparent 1px); background-size: 24px 24px; }
+  .canvas .hint-bar { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 28px); }
+  .canvas .group { position: absolute; left: 14px; bottom: 14px; }
+  .wide { grid-column: 1 / -1; }
+  .field:has(.typing) { --fill: #20272a; --line: var(--focus); }
+  .input.typing { box-shadow: inset 0 0 0 2px var(--line); }
+  .example { width: 320px; max-width: 100%; }
+  @media (max-width: 820px) { .page { grid-template-columns: minmax(0, 1fr); } nav { display: none; } }
+  @media (max-width: 520px) { .row { grid-template-columns: minmax(0, 1fr); gap: 14px; } .row > .label { line-height: inherit; } .row > .label:empty { display: none; } }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+<div class="page">
+<nav aria-label="Sections"><ol>
+  <li><a href="#buttons"><span>1</span>Buttons<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="approved"><path d="M2.5 7.5l3 3 6-7"/></svg></a></li>
+  <li><a href="#button-groups"><span>2</span>Button groups<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="approved"><path d="M2.5 7.5l3 3 6-7"/></svg></a></li>
+  <li><a href="#text-field"><span>3</span>Text field<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="approved"><path d="M2.5 7.5l3 3 6-7"/></svg></a></li>
+  <li><a href="#number-field"><span>4</span>Number field<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="approved"><path d="M2.5 7.5l3 3 6-7"/></svg></a></li>
+  <li><a href="#dropdown"><span>5</span>Dropdown<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="approved"><path d="M2.5 7.5l3 3 6-7"/></svg></a></li>
+  <li><a href="#checkbox"><span>6</span>Checkbox<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="approved"><path d="M2.5 7.5l3 3 6-7"/></svg></a></li>
+  <li><a href="#radio-button"><span>7</span>Radio button<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="approved"><path d="M2.5 7.5l3 3 6-7"/></svg></a></li>
+  <li><a href="#switch"><span>8</span>Switch<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="approved"><path d="M2.5 7.5l3 3 6-7"/></svg></a></li>
+  <li><a href="#alert"><span>9</span>Alert<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="approved"><path d="M2.5 7.5l3 3 6-7"/></svg></a></li>
+  <li><a href="#tabs"><span>10</span>Tabs<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="approved"><path d="M2.5 7.5l3 3 6-7"/></svg></a></li>
+  <li><a href="#toolbar"><span>11</span>Toolbar, top bar<svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="approved"><path d="M2.5 7.5l3 3 6-7"/></svg></a></li>
+  <li><a href="#dialog"><span>12</span>Dialog</a></li>
+  <li><a href="#table"><span>13</span>Tables, values</a></li>
+  <li><a href="#card"><span>14</span>Cards, pages</a></li>
+  <li><a href="#panel"><span>15</span>Side panel</a></li>
+  <li><a href="#drawing"><span>16</span>Plan colours</a></li>
+  <li><a href="#example"><span>17</span>Example</a></li>
+  <li class="to-screens"><a href="#screens">Screens</a></li>
+</ol></nav>
+<main>
+  <section id="buttons">
+    <h1>1. Buttons</h1>
+    <div class="widget part">
+      <div class="row"><span class="label">Neutral</span><div class="line">
+        <button type="button" class="btn primary">Primary</button>
+        <button type="button" class="btn">Secondary</button>
+        <button type="button" class="btn quiet">Quiet</button>
+      </div></div>
+      <div class="row"><span class="label">Colours</span><div class="line">
+        <button type="button" class="btn danger">Danger</button>
+        <button type="button" class="btn warning">Warning</button>
+        <button type="button" class="btn info">Info</button>
+        <button type="button" class="btn success">Success</button>
+      </div></div>
+      <div class="row"><span class="label">Disabled</span><div class="line">
+        <button type="button" class="btn primary" disabled>Primary</button>
+        <button type="button" class="btn" disabled>Secondary</button>
+        <button type="button" class="btn quiet" disabled>Quiet</button>
+      </div></div>
+      <div class="row"><span class="label"></span><div class="line">
+        <button type="button" class="btn danger" disabled>Danger</button>
+        <button type="button" class="btn warning" disabled>Warning</button>
+        <button type="button" class="btn info" disabled>Info</button>
+        <button type="button" class="btn success" disabled>Success</button>
+      </div></div>
+    </div>
+  </section>
+  <section id="button-groups">
+    <h1>2. Button groups</h1>
+    <div class="widget part">
+      <div class="row"><span class="label">Actions</span><div class="line">
+        <div class="group" role="group" aria-label="Edit">
+          <button type="button" class="btn">Copy</button>
+          <button type="button" class="btn">Duplicate</button>
+          <button type="button" class="btn">Rotate</button>
+        </div>
+        <div class="group" role="group" aria-label="Cable">
+          <button type="button" class="btn">Reset route</button>
+          <button type="button" class="btn danger">Disconnect</button>
+        </div>
+      </div></div>
+      <div class="row"><span class="label">With icons</span><div class="line">
+        <div class="group" role="group" aria-label="History">
+          <button type="button" class="btn icon" aria-label="Undo"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.5h6.5a3.5 3.5 0 0 1 0 7H6M6 3.5l-3 3 3 3"/></svg></button>
+          <button type="button" class="btn icon" aria-label="Redo"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 6.5H6.5a3.5 3.5 0 0 0 0 7H10M10 3.5l3 3-3 3"/></svg></button>
+        </div>
+        <div class="group" role="group" aria-label="Zoom">
+          <button type="button" class="btn icon" aria-label="Zoom out"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9"/></svg></button>
+          <button type="button" class="btn value" aria-label="Zoom to 100%">100%</button>
+          <button type="button" class="btn icon" aria-label="Zoom in"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9M8 3.5v9"/></svg></button>
+        </div>
+        <div class="group" role="group" aria-label="Add">
+          <button type="button" class="btn"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9M8 3.5v9"/></svg>Socket</button>
+          <button type="button" class="btn"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9M8 3.5v9"/></svg>Light</button>
+        </div>
+      </div></div>
+      <div class="row"><span class="label">With a menu</span><div class="line">
+        <div class="group" role="group" aria-label="Add floor">
+          <button type="button" class="btn primary">Add floor</button>
+          <div class="split"><button type="button" class="btn icon primary" aria-label="More ways" aria-haspopup="menu" aria-expanded="false" aria-controls="more1"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg></button>
+            <ul class="menu" id="more1" role="menu" hidden><li role="menuitem" tabindex="-1">Copy the floor below</li><li role="menuitem" tabindex="-1">Upload a plan</li></ul></div>
+        </div>
+        <div class="group" role="group" aria-label="Export">
+          <button type="button" class="btn ">Export</button>
+          <div class="split"><button type="button" class="btn icon " aria-label="More ways" aria-haspopup="menu" aria-expanded="false" aria-controls="more2"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg></button>
+            <ul class="menu" id="more2" role="menu" hidden><li role="menuitem" tabindex="-1">As PDF</li><li role="menuitem" tabindex="-1">As an image</li><li role="menuitem" tabindex="-1">Parts list</li></ul></div>
+        </div>
+      </div></div>
+      <div class="row"><span class="label">One choice</span><div class="line">
+        <div class="segmented" role="radiogroup" aria-label="Box type"><label><input type="radio" name="Box type" checked><span>Sockets</span></label><label><input type="radio" name="Box type"><span>Lighting</span></label></div>
+        <div class="segmented" role="radiogroup" aria-label="Period"><label><input type="radio" name="Period"><span>Day</span></label><label><input type="radio" name="Period" checked><span>Month</span></label><label><input type="radio" name="Period"><span>Year</span></label></div>
+      </div></div>
+      <div class="row"><span class="label">Several</span><div class="line">
+        <div class="segmented" role="group" aria-label="Shown on the plan"><label><input type="checkbox" name="Shown on the plan" checked><span>Sockets</span></label><label><input type="checkbox" name="Shown on the plan" checked><span>Lights</span></label><label><input type="checkbox" name="Shown on the plan"><span>Switches</span></label><label><input type="checkbox" name="Shown on the plan" checked><span>Cables</span></label></div>
+      </div></div>
+      <div class="row"><span class="label">Colours</span><div class="line">
+        <div class="group" role="group" aria-label="Danger,">
+          <button type="button" class="btn danger">Yes</button>
+          <button type="button" class="btn danger">No</button>
+        </div>
+        <div class="group" role="group" aria-label="Warning,">
+          <button type="button" class="btn warning">Yes</button>
+          <button type="button" class="btn warning">No</button>
+        </div>
+        <div class="group" role="group" aria-label="Info,">
+          <button type="button" class="btn info">Yes</button>
+          <button type="button" class="btn info">No</button>
+        </div>
+        <div class="group" role="group" aria-label="Success,">
+          <button type="button" class="btn success">Yes</button>
+          <button type="button" class="btn success">No</button>
+        </div>
+      </div></div>
+      <div class="row"><span class="label">Vertical</span><div class="line">
+        <div class="group vertical" role="group" aria-label="Zoom">
+          <button type="button" class="btn icon" aria-label="Zoom in"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9M8 3.5v9"/></svg></button>
+          <button type="button" class="btn icon" aria-label="Zoom out"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9"/></svg></button>
+        </div>
+        <div class="group vertical" role="group" aria-label="Floor">
+          <button type="button" class="btn icon" aria-label="Floor up"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 9.5L8 6l3.5 3.5"/></svg></button>
+          <button type="button" class="btn icon" aria-label="Floor down"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 6.5L8 10l3.5-3.5"/></svg></button>
+        </div>
+        <div class="group vertical" role="group" aria-label="Arrange">
+          <button type="button" class="btn">Bring to front</button>
+          <button type="button" class="btn">Send to back</button>
+        </div>
+      </div></div>
+      <div class="row"><span class="label">Disabled</span><div class="line">
+        <div class="group" role="group" aria-label="History">
+          <button type="button" class="btn icon" aria-label="Undo"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.5h6.5a3.5 3.5 0 0 1 0 7H6M6 3.5l-3 3 3 3"/></svg></button>
+          <button type="button" class="btn icon" aria-label="Redo" disabled><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 6.5H6.5a3.5 3.5 0 0 0 0 7H10M10 3.5l3 3-3 3"/></svg></button>
+        </div>
+        <div class="group" role="group" aria-label="Edit">
+          <button type="button" class="btn" disabled>Copy</button>
+          <button type="button" class="btn" disabled>Duplicate</button>
+        </div>
+        <div class="segmented" role="radiogroup" aria-label="Unavailable"><label><input type="radio" name="Unavailable" checked disabled><span>Sockets</span></label><label><input type="radio" name="Unavailable" disabled><span>Lighting</span></label></div>
+      </div></div>
+    </div>
+  </section>
+  <section id="text-field">
+    <h1>3. Text field</h1>
+    <div class="widget part">
+      <div class="row"><span class="label">States</span><div class="pair">
+          <label class="field"><span class="label">Empty</span><span class="input"><input type="text" placeholder="Socket 4"></span></label>
+          <label class="field"><span class="label">Filled</span><span class="input"><input type="text" value="Kitchen" placeholder=" "></span></label>
+          <label class="field"><span class="label">Typing</span><span class="input typing"><input type="text" value="Kitchen" placeholder=" "></span></label>
+          <label class="field"><span class="label">Disabled</span><span class="input"><input type="text" value="Kitchen" disabled placeholder=" "></span></label>
+          <label class="field"><span class="label">Read-only</span><span class="input"><input type="text" value="Kitchen" readonly placeholder=" "></span></label>
+      </div></div>
+      <div class="row"><span class="label">Messages</span><div class="pair">
+          <label class="field"><span class="label">Project name</span><span class="input"><input type="text" value="My house" aria-describedby="h6" placeholder=" "></span><span class="hint" id="h6">Only you can see it.</span></label>
+          <label class="field danger"><span class="label">Email</span><span class="input"><input type="text" value="anna@example" aria-describedby="h7" aria-invalid="true" placeholder=" "></span><span class="hint" id="h7">Enter the full address, like anna@example.com.</span></label>
+          <label class="field warning"><span class="label">Label</span><span class="input"><input type="text" value="Socket 4" aria-describedby="h8" placeholder=" "></span><span class="hint" id="h8">Another socket has this label too.</span></label>
+          <label class="field success"><span class="label">New password</span><span class="input"><input type="text" value="correct-horse" aria-describedby="h9" placeholder=" "></span><span class="hint" id="h9">Long enough.</span></label>
+      </div></div>
+      <div class="row"><span class="label">With icons</span><div class="pair">
+          <label class="field"><span class="label">Email</span><span class="input"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="1.75" y="3.25" width="12.5" height="9.5" rx="1.5"/><path d="M2.5 4.5L8 9l5.5-4.5"/></svg><input type="email" placeholder="name@example.com"></span></label>
+          <div class="field"><label class="label" for="find">Find a project</label><div class="input"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg><input id="find" type="search" placeholder="Name" value="House"><button type="button" class="in-button clear" aria-label="Clear"><svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button></div></div>
+          <div class="field"><label class="label" for="pass">Password</label><div class="input"><input id="pass" type="password" value="correct-horse" autocomplete="off" placeholder=" "><button type="button" class="in-button show" aria-label="Show password" aria-pressed="false"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8S4 3.75 8 3.75 14.5 8 14.5 8 12 12.25 8 12.25 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="1.9"/></svg></button></div></div>
+      </div></div>
+      <div class="row"><span class="label">With a button</span><div class="pair">
+          <div class="field"><label class="label" for="link">Link to the plan</label><div class="group"><div class="input"><input id="link" type="text" readonly value="https://example.com/p/my-house" placeholder=" "></div><button type="button" class="btn">Copy</button></div></div>
+          <div class="field"><label class="label" for="floor">New floor</label><div class="group"><div class="input"><input id="floor" type="text" placeholder="Name"></div><button type="button" class="btn primary">Add</button></div></div>
+      </div></div>
+      <div class="row"><span class="label">Long text</span><div class="pair">
+          <label class="field"><span class="label">Note</span><span class="input"><textarea id="note" maxlength="300" style="--min-rows: 2; --max-rows: 6" placeholder="Anything the electrician should know"></textarea></span><span class="hint end" id="left">0 / 300</span></label>
+          <label class="field"><span class="label">Comment</span><span class="input"><textarea style="--min-rows: 1; --max-rows: 4" placeholder=" "></textarea></span><span class="hint">Starts as one row, grows to 4.</span></label>
+          <label class="field wide"><span class="label">Note, full</span><span class="input"><textarea style="--min-rows: 2; --max-rows: 4" placeholder=" ">The main box goes behind the kitchen door.
+Leave space for two more rows.
+Outside sockets on their own breaker.
+Ask before drilling into the north wall.
+The bathroom fan needs a run-on timer.
+Call a day ahead.</textarea></span><span class="hint">At its 4 rows, so it scrolls.</span></label>
+      </div></div>
+    </div>
+  </section>
+  <section id="number-field">
+    <h1>4. Number field</h1>
+    <div class="widget part">
+      <div class="row"><span class="label">States</span><div class="pair">
+          <label class="field"><span class="label">Empty</span><span class="input"><input type="number" step="0.05" placeholder="2.30"><span class="unit">m</span></span></label>
+          <label class="field"><span class="label">Filled</span><span class="input"><input type="number" value="2.30" step="0.05" placeholder=" "><span class="unit">m</span></span></label>
+          <label class="field"><span class="label">Typing</span><span class="input typing"><input type="number" value="2.30" step="0.05" placeholder=" "><span class="unit">m</span></span></label>
+          <label class="field"><span class="label">Disabled</span><span class="input"><input type="number" value="2.30" disabled placeholder=" "><span class="unit">m</span></span></label>
+          <label class="field"><span class="label">Read-only</span><span class="input"><input type="number" value="2.30" readonly placeholder=" "><span class="unit">m</span></span></label>
+      </div></div>
+      <div class="row"><span class="label">Units</span><div class="pair">
+          <label class="field"><span class="label">Height above floor</span><span class="input"><input type="number" value="2.30" min="0" step="0.05" placeholder=" "><span class="unit">m</span></span></label>
+          <label class="field"><span class="label">Socket spacing</span><span class="input"><input type="number" value="71" min="0" placeholder=" "><span class="unit">mm</span></span></label>
+          <label class="field"><span class="label">Cable size</span><span class="input"><input type="number" value="2.5" min="0.5" step="0.5" placeholder=" "><span class="unit">mm²</span></span></label>
+          <label class="field"><span class="label">Breaker</span><span class="input"><input type="number" value="16" min="1" placeholder=" "><span class="unit">A</span></span></label>
+          <label class="field"><span class="label">Spare cable</span><span class="input"><input type="number" value="10" min="0" max="100" placeholder=" "><span class="unit">%</span></span></label>
+          <label class="field"><span class="label">Outlets</span><span class="input"><input type="number" value="4" min="1" placeholder=" "></span></label>
+      </div></div>
+      <div class="row"><span class="label">Counter</span><div class="pair">
+          <div class="field"><label class="label" for="c1">Rows</label><div class="input count"><button type="button" class="in-button" data-step="-1" aria-label="One less"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M2 6h8"/></svg></button><input id="c1" type="number" value="3" min="1" max="6" placeholder=" "><button type="button" class="in-button" data-step="1" aria-label="One more"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M2 6h8M6 2v8"/></svg></button></div></div>
+          <div class="field"><label class="label" for="c2">At the lowest</label><div class="input count"><button type="button" class="in-button" data-step="-1" aria-label="One less"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M2 6h8"/></svg></button><input id="c2" type="number" value="1" min="1" max="6" placeholder=" "><button type="button" class="in-button" data-step="1" aria-label="One more"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M2 6h8M6 2v8"/></svg></button></div></div>
+          <div class="field"><label class="label" for="c3">At the highest</label><div class="input count"><button type="button" class="in-button" data-step="-1" aria-label="One less"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M2 6h8"/></svg></button><input id="c3" type="number" value="6" min="1" max="6" placeholder=" "><button type="button" class="in-button" data-step="1" aria-label="One more"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M2 6h8M6 2v8"/></svg></button></div></div>
+          <div class="field"><label class="label" for="c4">Disabled</label><div class="input count"><button type="button" class="in-button" data-step="-1" aria-label="One less" disabled><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M2 6h8"/></svg></button><input id="c4" type="number" value="3" min="1" max="6" placeholder=" " disabled><button type="button" class="in-button" data-step="1" aria-label="One more" disabled><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M2 6h8M6 2v8"/></svg></button></div></div>
+      </div></div>
+      <div class="row"><span class="label">Limits</span><div class="pair">
+          <label class="field" id="limits"><span class="label">Wall thickness</span><span class="input"><input type="number" value="0.20" min="0.01" max="2" step="0.01" placeholder=" "><span class="unit">m</span></span><span class="hint">Between 0.01 and 2 m.</span></label>
+          <label class="field danger"><span class="label">Wall thickness</span><span class="input"><input type="number" value="5" min="0.01" max="2" step="0.01" aria-invalid="true" placeholder=" "><span class="unit">m</span></span><span class="hint">Enter 0.01 to 2 m.</span></label>
+          <label class="field warning"><span class="label">Breaker</span><span class="input"><input type="number" value="32" placeholder=" "><span class="unit">A</span></span><span class="hint">High for a 2.5 mm² cable.</span></label>
+      </div></div>
+      <div class="row"><span class="label">Together</span><div class="pair">
+          <div class="group" role="group" aria-label="Window size">
+          <label class="field"><span class="label">Width</span><span class="input"><input type="number" value="1.20" min="0" step="0.05" placeholder=" "><span class="unit">m</span></span></label>
+          <label class="field"><span class="label">Height</span><span class="input"><input type="number" value="1.40" min="0" step="0.05" placeholder=" "><span class="unit">m</span></span></label>
+          </div>
+          <div class="group" role="group" aria-label="Box size">
+          <label class="field"><span class="label">Rows</span><span class="input"><input type="number" value="3" min="1" placeholder=" "></span></label>
+          <label class="field"><span class="label">Per row</span><span class="input"><input type="number" value="12" min="1" placeholder=" "></span></label>
+          </div>
+      </div></div>
+      <div class="row"><span class="label">Slider</span><div class="pair">
+          <label class="slider"><span>Snap distance</span><output>10 px</output><input type="range" min="0" max="40" value="10" data-unit="px"><span class="hint">0 turns it off.</span></label>
+          <label class="slider"><span>Disabled</span><output>10 px</output><input type="range" min="0" max="40" value="10" data-unit="px" disabled></label>
+      </div></div>
+    </div>
+  </section>
+  <section id="dropdown">
+    <h1>5. Dropdown</h1>
+    <div class="widget part">
+      <div class="row"><span class="label">States</span><div class="pair">
+          <div class="field"><span class="label" id="d1">Empty</span><div class="dropdown" data-label="d1" data-list="units"></div></div>
+          <div class="field"><span class="label" id="d2">Chosen</span><div class="dropdown" data-label="d2" data-list="units" data-value="0"></div></div>
+          <div class="field"><span class="label" id="d3">Disabled</span><div class="dropdown" data-label="d3" data-list="units" data-value="0" data-disabled></div></div>
+          <div class="field"><span class="label" id="d4">Read-only</span><div class="dropdown" data-label="d4" data-list="units" data-value="0" data-readonly></div></div>
+      </div></div>
+      <div class="row"><span class="label">Messages</span><div class="pair">
+          <div class="field"><span class="label" id="d5">Units</span><div class="dropdown" data-label="d5" data-list="units" data-value="0"></div><span class="hint">For the whole project.</span></div>
+          <div class="field danger"><span class="label" id="d6">Fed from</span><div class="dropdown" data-label="d6" data-list="boxes"></div><span class="hint">Choose where the cable starts.</span></div>
+          <div class="field warning"><span class="label" id="d7">Cable size</span><div class="dropdown" data-label="d7" data-list="sizes" data-value="0"></div><span class="hint">Thin for a 20 A breaker.</span></div>
+      </div></div>
+      <div class="row"><span class="label">In the list</span><div class="pair">
+          <div class="field"><span class="label" id="d8">Cable size</span><div class="dropdown" data-label="d8" data-list="sizes" data-value="1"></div></div>
+          <div class="field"><span class="label" id="d9">Cable colour</span><div class="dropdown" data-label="d9" data-list="colours" data-value="2"></div></div>
+          <div class="field"><span class="label" id="d10">Fed from</span><div class="dropdown" data-label="d10" data-list="boxes" data-value="1"></div></div>
+      </div></div>
+      <div class="row"><span class="label">Many options</span><div class="pair">
+          <div class="field"><span class="label" id="d11">Room</span><div class="dropdown" data-label="d11" data-list="rooms" data-value="4" data-search></div></div>
+          <div class="field"><span class="label" id="d12">Shown on the plan</span><div class="dropdown" data-label="d12" data-list="layers" data-value="0,1,3" data-multiple></div></div>
+      </div></div>
+    </div>
+  </section>
+  <section id="checkbox">
+    <h1>6. Checkbox</h1>
+    <div class="widget part">
+      <div class="row"><span class="label">States</span><div class="line checks">
+        <label class="check"><input type="checkbox"> Off</label>
+        <label class="check"><input type="checkbox" checked> On</label>
+        <label class="check"><input type="checkbox" data-some> Some</label>
+        <label class="check"><input type="checkbox" class="focused"> Focused</label>
+      </div></div>
+      <div class="row"><span class="label">Disabled</span><div class="line checks">
+        <label class="check"><input type="checkbox" disabled> Off</label>
+        <label class="check"><input type="checkbox" checked disabled> On</label>
+        <label class="check"><input type="checkbox" data-some disabled> Some</label>
+      </div></div>
+      <div class="row"><span class="label">Colours</span><div class="line checks">
+        <label class="check danger"><input type="checkbox" checked> Danger</label>
+        <label class="check warning"><input type="checkbox" checked> Warning</label>
+        <label class="check info"><input type="checkbox" checked> Info</label>
+        <label class="check success"><input type="checkbox" checked> Success</label>
+      </div></div>
+      <div class="row"><span class="label"></span><div class="line checks">
+        <label class="check danger"><input type="checkbox"> Danger</label>
+        <label class="check warning"><input type="checkbox"> Warning</label>
+        <label class="check info"><input type="checkbox"> Info</label>
+        <label class="check success"><input type="checkbox"> Success</label>
+      </div></div>
+      <div class="row"><span class="label">With a note</span><div class="pair">
+        <label class="check"><input type="checkbox" checked><span>Run-on timer<small>Needs a constant live wire, so the cable has 4 wires.</small></span></label>
+        <label class="check"><input type="checkbox"><span>Show room names<small>On the plan and in the exported PDF.</small></span></label>
+      </div></div>
+      <div class="row"><span class="label">Mistake</span><div class="pair">
+        <label class="check"><input type="checkbox" aria-invalid="true" id="terms"><span>I accept the terms<small>Accept the terms to continue.</small></span></label>
+      </div></div>
+      <div class="row"><span class="label">List</span><div class="line checks">
+        <div class="check-list" id="layers">
+          <label class="check"><input type="checkbox" data-all> Everything on the plan</label>
+          <div class="check-list">
+          <label class="check"><input type="checkbox" checked> Sockets</label>
+          <label class="check"><input type="checkbox" checked> Lights</label>
+          <label class="check"><input type="checkbox"> Switches</label>
+          <label class="check"><input type="checkbox"> Cables</label>
+          </div>
+        </div>
+      </div></div>
+      <div class="row"><span class="label">With a frame</span><div class="">
+        <div class="choices">
+        <label class="check"><input type="checkbox" checked><span>My house<small>2 floors</small></span><em>Changed today</em></label>
+        <label class="check"><input type="checkbox" checked><span>Garage<small>1 floor</small></span><em>Changed 3 December</em></label>
+        <label class="check"><input type="checkbox"><span>Summer house<small>1 floor, no wiring yet</small></span><em>Changed 18 November</em></label>
+        <label class="check"><input type="checkbox" disabled><span>Office<small>No places left in the subscription</small></span></label>
+        </div>
+      </div></div>
+    </div>
+  </section>
+  <section id="radio-button">
+    <h1>7. Radio button</h1>
+    <div class="widget part">
+      <div class="row"><span class="label">States</span><div class="line checks">
+        <label class="check"><input type="radio" name="ra"> Off</label>
+        <label class="check"><input type="radio" name="ra" checked> On</label>
+        <label class="check"><input type="radio" name="rb" class="focused"> Focused</label>
+      </div></div>
+      <div class="row"><span class="label">Disabled</span><div class="line checks">
+        <label class="check"><input type="radio" name="rc" disabled> Off</label>
+        <label class="check"><input type="radio" name="rc" checked disabled> On</label>
+      </div></div>
+      <div class="row"><span class="label">Colours</span><div class="line checks">
+        <label class="check danger"><input type="radio" name="t-danger" checked> Danger</label>
+        <label class="check warning"><input type="radio" name="t-warning" checked> Warning</label>
+        <label class="check info"><input type="radio" name="t-info" checked> Info</label>
+        <label class="check success"><input type="radio" name="t-success" checked> Success</label>
+      </div></div>
+      <div class="row"><span class="label"></span><div class="line checks">
+        <label class="check danger"><input type="radio" name="u-danger"> Danger</label>
+        <label class="check warning"><input type="radio" name="u-warning"> Warning</label>
+        <label class="check info"><input type="radio" name="u-info"> Info</label>
+        <label class="check success"><input type="radio" name="u-success"> Success</label>
+      </div></div>
+      <div class="row"><span class="label">List</span><div class="pair">
+        <div class="check-list" role="radiogroup" aria-label="Units">
+        <label class="check"><input type="radio" name="units" checked> Metres</label>
+        <label class="check"><input type="radio" name="units"> Centimetres</label>
+        <label class="check"><input type="radio" name="units"> Millimetres</label>
+        </div>
+        <div class="check-list" role="radiogroup" aria-label="Cable route">
+        <label class="check"><input type="radio" name="route" checked><span>Along the ceiling<small>Shorter, and out of the way of sockets.</small></span></label>
+        <label class="check"><input type="radio" name="route"><span>Along the floor<small>Easier to reach before the floor is laid.</small></span></label>
+        </div>
+      </div></div>
+      <div class="row"><span class="label">Mistake</span><div class="pair">
+        <div class="check-list" id="start" role="radiogroup" aria-label="Where the cable starts" aria-describedby="start-hint">
+        <label class="check"><input type="radio" name="start" aria-invalid="true"> Main box</label>
+        <label class="check"><input type="radio" name="start" aria-invalid="true"> Another box</label>
+          <span class="hint" id="start-hint">Choose where the cable starts.</span>
+        </div>
+      </div></div>
+      <div class="row"><span class="label">With a frame</span><div>
+        <div class="choices" role="radiogroup" aria-label="Period">
+        <label class="check"><input type="radio" name="period" checked><span>One year<small>Two months free</small></span><em>€100</em></label>
+        <label class="check"><input type="radio" name="period"><span>One month<small>Does not renew by itself</small></span><em>€10</em></label>
+        </div>
+      </div></div>
+      <div class="row"><span class="label">Side by side</span><div>
+        <div class="choices across" role="radiogroup" aria-label="New floor">
+        <label class="check"><input type="radio" name="new" checked><span>Upload a plan<small>PDF or image</small></span></label>
+        <label class="check"><input type="radio" name="new"><span>Copy a floor<small>With its walls</small></span></label>
+        <label class="check"><input type="radio" name="new"><span>Start empty<small>Draw it yourself</small></span></label>
+        </div>
+      </div></div>
+    </div>
+  </section>
+  <section id="switch">
+    <h1>8. Switch</h1>
+    <div class="widget part">
+      <div class="row"><span class="label">States</span><div class="line checks">
+        <label class="check"><input type="checkbox" role="switch" class="switch"> Off</label>
+        <label class="check"><input type="checkbox" role="switch" class="switch" checked> On</label>
+        <label class="check"><input type="checkbox" role="switch" class="switch focused"> Focused</label>
+      </div></div>
+      <div class="row"><span class="label">Disabled</span><div class="line checks">
+        <label class="check"><input type="checkbox" role="switch" class="switch" disabled> Off</label>
+        <label class="check"><input type="checkbox" role="switch" class="switch" checked disabled> On</label>
+      </div></div>
+      <div class="row"><span class="label">Colours</span><div class="line checks">
+        <label class="check danger"><input type="checkbox" role="switch" class="switch" checked> Danger</label>
+        <label class="check warning"><input type="checkbox" role="switch" class="switch" checked> Warning</label>
+        <label class="check info"><input type="checkbox" role="switch" class="switch" checked> Info</label>
+        <label class="check success"><input type="checkbox" role="switch" class="switch" checked> Success</label>
+      </div></div>
+      <div class="row"><span class="label"></span><div class="line checks">
+        <label class="check danger"><input type="checkbox" role="switch" class="switch"> Danger</label>
+        <label class="check warning"><input type="checkbox" role="switch" class="switch"> Warning</label>
+        <label class="check info"><input type="checkbox" role="switch" class="switch"> Info</label>
+        <label class="check success"><input type="checkbox" role="switch" class="switch"> Success</label>
+      </div></div>
+      <div class="row"><span class="label">With a note</span><div class="pair">
+        <label class="check"><input type="checkbox" role="switch" class="switch" checked><span>Show wires<small>Between the breakers in the main box.</small></span></label>
+        <label class="check"><input type="checkbox" role="switch" class="switch"><span>Snap to walls<small>Hold Alt to turn it off for a moment.</small></span></label>
+      </div></div>
+      <div class="row"><span class="label">Settings</span><div>
+        <div class="settings">
+          <label class="check"><span>Show dimensions<small>On every wall of the plan</small></span><input type="checkbox" role="switch" class="switch" checked></label>
+          <label class="check"><span>Show the floor below<small>Faded, to line up walls</small></span><input type="checkbox" role="switch" class="switch"></label>
+          <label class="check"><span>Email me before the subscription ends<small>A week before, and on the day before</small></span><input type="checkbox" role="switch" class="switch" checked></label>
+          <label class="check"><span>Main breaker<small>Turned off by the box this one is fed from</small></span><input type="checkbox" role="switch" class="switch" disabled></label>
+        </div>
+      </div></div>
+    </div>
+  </section>
+  <section id="alert">
+    <h1>9. Alert</h1>
+    <div class="widget part">
+      <div class="row"><span class="label">Message</span><div class="stack">
+        <div class="alert danger"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="10" fill="currentColor"/><path class="mark" d="M6.8 6.8l6.4 6.4M13.2 6.8l-6.4 6.4"/></svg><strong>Changes are not saved</strong><p>The server cannot be reached. Keep this page open so nothing is lost.</p></div>
+        <div class="alert warning"><svg viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" stroke="currentColor" stroke-width="3" stroke-linejoin="round" d="M10 3.2 17.6 16.4H2.4z"/><path class="mark" d="M10 7.6v3.8M10 14.6v.01"/></svg><strong>First floor is not lined up</strong><p>The riser's place there is a guess. Mark a matching point on both floors.</p></div>
+        <div class="alert info"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="10" fill="currentColor"/><path class="mark" d="M10 9.4v4.8M10 5.9v.01"/></svg><strong>The riser is on every floor</strong><p>Moving or deleting it here does the same on the other floors.</p></div>
+        <div class="alert success"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="10" fill="currentColor"/><path class="mark" d="M5.8 10.4l2.9 2.9 5.5-6.3"/></svg><strong>Everything is connected</strong><p>All 24 sockets and lights have a cable to the main box.</p></div>
+      </div></div>
+      <div class="row"><span class="label">With buttons</span><div class="stack">
+        <div class="alert danger"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="10" fill="currentColor"/><path class="mark" d="M6.8 6.8l6.4 6.4M13.2 6.8l-6.4 6.4"/></svg><strong>Changes are not saved</strong><p>The server cannot be reached.</p><div class="buttons"><button type="button" class="btn">Try again</button><button type="button" class="btn">Save a copy</button></div></div>
+        <div class="alert warning"><svg viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" stroke="currentColor" stroke-width="3" stroke-linejoin="round" d="M10 3.2 17.6 16.4H2.4z"/><path class="mark" d="M10 7.6v3.8M10 14.6v.01"/></svg><strong>Subscription ends in 3 days</strong><button type="button" class="close" aria-label="Close"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8"/></svg></button><p>After that, your projects can be opened but not changed.</p><div class="buttons"><button type="button" class="btn">Renew</button></div></div>
+      </div></div>
+      <div class="row"><span class="label">One line</span><div class="stack">
+        <div class="alert danger line"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="10" fill="currentColor"/><path class="mark" d="M6.8 6.8l6.4 6.4M13.2 6.8l-6.4 6.4"/></svg><p>This socket is not connected.</p><button type="button" class="btn">Connect</button></div>
+        <div class="alert warning line"><svg viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" stroke="currentColor" stroke-width="3" stroke-linejoin="round" d="M10 3.2 17.6 16.4H2.4z"/><path class="mark" d="M10 7.6v3.8M10 14.6v.01"/></svg><p>This breaker is high for a 2.5 mm² cable.</p></div>
+        <div class="alert info line"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="10" fill="currentColor"/><path class="mark" d="M10 9.4v4.8M10 5.9v.01"/></svg><p>Hold Alt to move only this point.</p><button type="button" class="close" aria-label="Close"><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8"/></svg></button></div>
+        <div class="alert success line"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="10" fill="currentColor"/><path class="mark" d="M5.8 10.4l2.9 2.9 5.5-6.3"/></svg><p>All walls are closed.</p></div>
+      </div></div>
+      <div class="row"><span class="label">Pop-up</span><div class="line">
+        <button type="button" class="btn" data-toast="success">Success</button>
+        <button type="button" class="btn" data-toast="info">With undo</button>
+        <button type="button" class="btn" data-toast="warning">Warning</button>
+        <button type="button" class="btn" data-toast="danger">Error</button>
+      </div></div>
+    </div>
+  </section>
+  <section id="tabs">
+    <h1>10. Tabs</h1>
+    <div class="widget part">
+      <div class="row"><span class="label">Sections</span><div class="stack">
+          <div class="tabs" role="tablist" aria-label="Side panel"><button type="button" class="tab" role="tab" aria-selected="true" tabindex="0" aria-controls="side" data-text="What you clicked on the plan.">Item</button><button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="side" data-text="Cable lengths, and 3 things to look at.">Summary<span class="badge danger" aria-label="3 to look at">3</span></button><button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="side" data-text="Heights and other settings for this project.">Setup</button><button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="side" data-text="The size and colour of each kind of cable.">Cables</button><button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="side" data-text="What is shown on the plan.">View</button><button type="button" class="tab" role="tab" aria-selected="false" disabled>Disabled</button></div>
+          <div class="tab-text" id="side" role="tabpanel">What you clicked on the plan.</div>
+      </div></div>
+      <div class="row"><span class="label">With icons</span><div class="stack">
+          <div class="tabs" role="tablist" aria-label="View"><button type="button" class="tab" role="tab" aria-selected="true" tabindex="0"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 2.5h11v11h-11zM2.5 8h5M7.5 5.5V8M10.5 13.5V10"/></svg>Plan</button><button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.8 1.8L3.5 9h4l-.8 5.2L12.500 7h-4z"/></svg>Wiring</button><button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.500 4h8M5.500 8h8M5.500 12h8M2.500 4h.01M2.500 8h.01M2.500 12h.01"/></svg>Parts<span class="badge">24</span></button></div>
+      </div></div>
+      <div class="row"><span class="label">Full width</span><div class="stack">
+          <div class="tabs full" role="tablist" aria-label="Period"><button type="button" class="tab" role="tab" aria-selected="true" tabindex="0">Active</button><button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1">Ended</button><button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1">Orders</button></div>
+      </div></div>
+      <div class="row"><span class="label">Floors</span><div class="stack">
+          <div class="tabs" role="tablist" aria-label="Floors"><button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1">Basement</button><button type="button" class="tab" role="tab" aria-selected="true" tabindex="0">Ground floor</button><button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1">First floor</button><button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1">Second floor</button><button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1">Third floor</button><button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1">Attic</button><button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1">Roof terrace</button><button type="button" class="btn icon quiet" aria-label="Add a floor"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 8h9M8 3.500v9"/></svg></button></div>
+      </div></div>
+      <div class="row"><span class="label">Open and close</span><div class="stack">
+          <div class="opened">
+          <div class="tabs cards" role="tablist" aria-label="Open boxes"><span role="presentation"><button type="button" class="tab" role="tab" aria-selected="true" tabindex="0" aria-controls="boxes" data-text="This tab is always there."><span>Side panel</span></button></span><span role="presentation"><button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="boxes" data-text="3 rows with 12 places each."><span>Main box</span></button><button type="button" class="close" aria-label="Close Main box" tabindex="-1"><svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8"/></svg></button></span><span role="presentation"><button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="boxes" data-text="1 row with 8 places."><span>Main box, garage</span></button><button type="button" class="close" aria-label="Close Main box, garage" tabindex="-1"><svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8"/></svg></button></span></div>
+          <div class="tab-text" id="boxes" role="tabpanel">This tab is always there.</div>
+          </div>
+      </div></div>
+    </div>
+  </section>
+  <section id="toolbar">
+    <h1>11. Toolbar and top bar</h1>
+    <div class="bench">
+      <div class="block"><span class="label">Top bar</span>
+          <div class="topbar"><button type="button" class="btn icon quiet" aria-label="All projects"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.500L6.500 10l5.500 5.500"/></svg><span class="tip below" aria-hidden="true">All projects</span></button><span class="name">My house</span><div class="tabs" role="tablist" aria-label="Floors"><button type="button" class="tab" role="tab" aria-selected="true" tabindex="0">Ground floor</button><button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1">First floor</button><button type="button" class="btn icon quiet" aria-label="Add a floor"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.500 10h11M10 4.500v11"/></svg></button></div><span class="space"></span><div class="segmented" role="radiogroup" aria-label="Step"><label><input type="radio" name="mode1"><span>1 · Plan</span></label><label><input type="radio" name="mode1" checked><span>2 · Wiring</span></label></div><div class="group" role="group" aria-label="History"><button type="button" class="btn icon" aria-label="Undo"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h8a4 4 0 0 1 0 8H8M7.200 4.800L4 8l3.200 3.200"/></svg><span class="tip below" aria-hidden="true">Undo <kbd>Ctrl Z</kbd></span></button><button type="button" class="btn icon" aria-label="Redo" disabled><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 8H8a4 4 0 0 0 0 8h4M12.800 4.800L16 8l-3.200 3.200"/></svg><span class="tip below" aria-hidden="true">Redo <kbd>Ctrl Y</kbd></span></button></div><span class="saved"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.500 7.500l3 3 6-7"/></svg>Saved</span><button type="button" class="btn icon quiet" aria-label="Settings"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h7.500M15 6h2M3 14h2M9.500 14H17"/><circle cx="12.800" cy="6" r="2.200"/><circle cx="7.200" cy="14" r="2.200"/></svg><span class="tip below end" aria-hidden="true">Settings</span></button></div>
+      </div>
+      <div class="block"><span class="label">Top bar, read-only</span>
+          <div class="topbar"><button type="button" class="btn icon quiet" aria-label="All projects"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4.500L6.500 10l5.500 5.500"/></svg><span class="tip below" aria-hidden="true">All projects</span></button><span class="name">My house</span><div class="tabs" role="tablist" aria-label="Floors"><button type="button" class="tab" role="tab" aria-selected="true" tabindex="0">Ground floor</button><button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1">First floor</button></div><span class="space"></span><div class="segmented" role="radiogroup" aria-label="Step"><label><input type="radio" name="mode2"><span>1 · Plan</span></label><label><input type="radio" name="mode2" checked><span>2 · Wiring</span></label></div><span class="badge">Read-only</span><button type="button" class="btn">Make editable</button><button type="button" class="btn icon quiet" aria-label="Settings"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h7.500M15 6h2M3 14h2M9.500 14H17"/><circle cx="12.800" cy="6" r="2.200"/><circle cx="7.200" cy="14" r="2.200"/></svg><span class="tip below end" aria-hidden="true">Settings</span></button></div>
+      </div>
+      <div class="block"><span class="label">Saving</span>
+          <div class="line saves"><span class="saved"><svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.500 7.500l3 3 6-7"/></svg>Saved</span><span class="saved"><i class="dot"></i>Unsaved changes</span><span class="saved busy"><i class="dot"></i>Saving…</span><span class="saved danger"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.750" stroke-linecap="round" aria-hidden="true"><path d="M8 4.500v4M8 11.500v.010"/><circle cx="8" cy="8" r="6.500"/></svg>Save failed</span></div>
+      </div>
+      <div class="block"><span class="label">Toolbar</span>
+          <div class="bars">
+          <figure><figcaption>Plan</figcaption>
+          <div class="toolbar" role="toolbar" aria-orientation="vertical" aria-label="Plan tools"><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="V"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3.500l10.500 5.700-4.600 1.500-2.300 4.300z"/></svg><span>Select</span><span class="tip" aria-hidden="true">Select <kbd>V</kbd></span></button><hr><button type="button" class="tool" aria-pressed="true" aria-keyshortcuts="W"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h14v4.500H7.500V17H3z"/></svg><span>Wall</span><span class="tip" aria-hidden="true">Wall <kbd>W</kbd></span></button><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="S"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.500 3h13M3.500 17h13"/><path d="M10 5.500v9" stroke-dasharray="2 2.500"/></svg><span>Separator</span><span class="tip" aria-hidden="true">Separator <kbd>S</kbd></span></button><hr><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="D"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16V4a12 12 0 0 1 12 12"/><path d="M2.500 16h15"/></svg><span>Door</span><span class="tip" aria-hidden="true">Door <kbd>D</kbd></span></button><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="N"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.500 7h15v6h-15zM2.500 10h15"/></svg><span>Window</span><span class="tip" aria-hidden="true">Window <kbd>N</kbd></span></button><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="O"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3.500h14V7H3zM4.500 7v9.500M15.500 7v9.500M4.500 10h11M4.500 13h11"/></svg><span>Roller door</span><span class="tip" aria-hidden="true">Roller door <kbd>O</kbd></span></button><hr><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="T"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.500 6V4h11v2M10 4v12M8 16h4"/></svg><span>Label</span><span class="tip" aria-hidden="true">Label <kbd>T</kbd></span></button><hr><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="C"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5v10M17 5v10M5.500 10h9M7.700 7.800L5.500 10l2.200 2.200M12.300 7.800l2.200 2.200-2.200 2.200"/></svg><span>Scale</span><span class="tip" aria-hidden="true">Scale <kbd>C</kbd></span></button><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="R"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(-45 10 10)"><rect x="1.500" y="6.700" width="17" height="6.600" rx="1"/><path d="M5 6.700v2.300M8.300 6.700v3.500M11.700 6.700v2.300M15 6.700v3.500"/></g></svg><span>Ruler</span><span class="tip" aria-hidden="true">Ruler <kbd>R</kbd></span></button><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="L"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.500 8.500v8M16.500 8.500v8M3.500 12.500h13M2.300 13.700l2.400-2.400M15.300 13.700l2.400-2.400M8.900 4.200L10.300 3v5.500"/></svg><span>Dimension</span><span class="tip" aria-hidden="true">Dimension <kbd>L</kbd></span></button><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="M"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="4.500"/><path d="M10 2v5M10 13v5M2 10h5M13 10h5"/></svg><span>Line up</span><span class="tip" aria-hidden="true">Line up <kbd>M</kbd></span></button></div></figure>
+          <figure><figcaption>Wiring</figcaption>
+          <div class="toolbar" role="toolbar" aria-orientation="vertical" aria-label="Wiring tools"><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="V"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3.500l10.500 5.700-4.600 1.500-2.300 4.300z"/></svg><span>Select</span><span class="tip" aria-hidden="true">Select <kbd>V</kbd></span></button><hr><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="E"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7.500"/><path d="M11 5L7.300 10.700h2.500L9 15l3.700-5.700h-2.500z" fill="currentColor" stroke="none"/></svg><span>Entry</span><span class="tip" aria-hidden="true">Entry <kbd>E</kbd></span></button><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="M"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.500 2.500h9l-9 15z" fill="currentColor"/><rect x="5.500" y="2.500" width="9" height="15"/></svg><span>Main box</span><span class="tip" aria-hidden="true">Main box <kbd>M</kbd></span></button><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="B"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.500" y="3.500" width="13" height="13" rx="1"/><circle cx="10" cy="10" r="2.300"/></svg><span>Local box</span><span class="tip" aria-hidden="true">Local box <kbd>B</kbd></span></button><hr><button type="button" class="tool" aria-pressed="true" aria-keyshortcuts="S"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4.500a5.500 5.500 0 0 1 0 11z" fill="currentColor" fill-opacity=".25"/><path d="M7 3v14M12.500 10H17"/></svg><span>Socket</span><span class="tip" aria-hidden="true">Socket <kbd>S</kbd></span></button><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="L"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="6.800"/><path d="M5.200 5.200l9.600 9.600M14.800 5.200l-9.600 9.600"/></svg><span>Light</span><span class="tip" aria-hidden="true">Light <kbd>L</kbd></span></button><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="A"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7.500"/><path d="M10 10c-2.200-1.300-2.200-4.300 0-5 2.100.6 1.700 3.400 0 5z" fill="currentColor" stroke="none" transform="rotate(0 10 10)"/><path d="M10 10c-2.200-1.300-2.200-4.300 0-5 2.100.6 1.700 3.400 0 5z" fill="currentColor" stroke="none" transform="rotate(120 10 10)"/><path d="M10 10c-2.200-1.300-2.200-4.300 0-5 2.100.6 1.700 3.400 0 5z" fill="currentColor" stroke="none" transform="rotate(240 10 10)"/></svg><span>Fan</span><span class="tip" aria-hidden="true">Fan <kbd>A</kbd></span></button><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="K"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6.500" cy="13.500" r="2.500"/><path d="M8.300 11.700L14.300 4.500l2.700 2.300"/></svg><span>Switch</span><span class="tip" aria-hidden="true">Switch <kbd>K</kbd></span></button><hr><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="U"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.500" y="3" width="13" height="14" rx="1"/><path d="M10 6v8M7.800 8.200L10 6l2.200 2.200M7.800 11.800L10 14l2.200-2.200"/></svg><span>Riser</span><span class="tip" aria-hidden="true">Riser <kbd>U</kbd></span></button><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="C"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4.300" cy="15.500" r="1.800"/><circle cx="15.700" cy="4.500" r="1.800"/><path d="M6.100 15.500H10v-11h3.900"/></svg><span>Connect</span><span class="tip" aria-hidden="true">Connect <kbd>C</kbd></span></button><hr><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="R"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(-45 10 10)"><rect x="1.500" y="6.700" width="17" height="6.600" rx="1"/><path d="M5 6.700v2.300M8.300 6.700v3.500M11.700 6.700v2.300M15 6.700v3.500"/></g></svg><span>Ruler</span><span class="tip" aria-hidden="true">Ruler <kbd>R</kbd></span></button></div></figure>
+          <figure><figcaption>Plan, small</figcaption>
+          <div class="toolbar compact" role="toolbar" aria-orientation="vertical" aria-label="Plan tools"><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="V"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3.500l10.500 5.700-4.600 1.500-2.300 4.300z"/></svg><span>Select</span><span class="tip" aria-hidden="true">Select <kbd>V</kbd></span></button><hr><button type="button" class="tool" aria-pressed="true" aria-keyshortcuts="W"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4h14v4.500H7.500V17H3z"/></svg><span>Wall</span><span class="tip" aria-hidden="true">Wall <kbd>W</kbd></span></button><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="S"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.500 3h13M3.500 17h13"/><path d="M10 5.500v9" stroke-dasharray="2 2.500"/></svg><span>Separator</span><span class="tip" aria-hidden="true">Separator <kbd>S</kbd></span></button><hr><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="D"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16V4a12 12 0 0 1 12 12"/><path d="M2.500 16h15"/></svg><span>Door</span><span class="tip" aria-hidden="true">Door <kbd>D</kbd></span></button><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="N"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.500 7h15v6h-15zM2.500 10h15"/></svg><span>Window</span><span class="tip" aria-hidden="true">Window <kbd>N</kbd></span></button><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="O"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3.500h14V7H3zM4.500 7v9.500M15.500 7v9.500M4.500 10h11M4.500 13h11"/></svg><span>Roller door</span><span class="tip" aria-hidden="true">Roller door <kbd>O</kbd></span></button><hr><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="T"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.500 6V4h11v2M10 4v12M8 16h4"/></svg><span>Label</span><span class="tip" aria-hidden="true">Label <kbd>T</kbd></span></button><hr><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="C"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 5v10M17 5v10M5.500 10h9M7.700 7.800L5.500 10l2.200 2.200M12.300 7.800l2.200 2.200-2.200 2.200"/></svg><span>Scale</span><span class="tip" aria-hidden="true">Scale <kbd>C</kbd></span></button><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="R"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(-45 10 10)"><rect x="1.500" y="6.700" width="17" height="6.600" rx="1"/><path d="M5 6.700v2.300M8.300 6.700v3.500M11.700 6.700v2.300M15 6.700v3.500"/></g></svg><span>Ruler</span><span class="tip" aria-hidden="true">Ruler <kbd>R</kbd></span></button><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="L"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.500 8.500v8M16.500 8.500v8M3.500 12.500h13M2.300 13.700l2.400-2.400M15.300 13.700l2.400-2.400M8.900 4.200L10.300 3v5.500"/></svg><span>Dimension</span><span class="tip" aria-hidden="true">Dimension <kbd>L</kbd></span></button><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="M"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="4.500"/><path d="M10 2v5M10 13v5M2 10h5M13 10h5"/></svg><span>Line up</span><span class="tip" aria-hidden="true">Line up <kbd>M</kbd></span></button></div></figure>
+          <figure><figcaption>Wiring, small</figcaption>
+          <div class="toolbar compact" role="toolbar" aria-orientation="vertical" aria-label="Wiring tools"><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="V"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3.500l10.500 5.700-4.600 1.500-2.300 4.300z"/></svg><span>Select</span><span class="tip" aria-hidden="true">Select <kbd>V</kbd></span></button><hr><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="E"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7.500"/><path d="M11 5L7.300 10.700h2.500L9 15l3.700-5.700h-2.500z" fill="currentColor" stroke="none"/></svg><span>Entry</span><span class="tip" aria-hidden="true">Entry <kbd>E</kbd></span></button><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="M"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.500 2.500h9l-9 15z" fill="currentColor"/><rect x="5.500" y="2.500" width="9" height="15"/></svg><span>Main box</span><span class="tip" aria-hidden="true">Main box <kbd>M</kbd></span></button><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="B"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.500" y="3.500" width="13" height="13" rx="1"/><circle cx="10" cy="10" r="2.300"/></svg><span>Local box</span><span class="tip" aria-hidden="true">Local box <kbd>B</kbd></span></button><hr><button type="button" class="tool" aria-pressed="true" aria-keyshortcuts="S"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4.500a5.500 5.500 0 0 1 0 11z" fill="currentColor" fill-opacity=".25"/><path d="M7 3v14M12.500 10H17"/></svg><span>Socket</span><span class="tip" aria-hidden="true">Socket <kbd>S</kbd></span></button><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="L"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="6.800"/><path d="M5.200 5.200l9.600 9.600M14.800 5.200l-9.600 9.600"/></svg><span>Light</span><span class="tip" aria-hidden="true">Light <kbd>L</kbd></span></button><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="A"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7.500"/><path d="M10 10c-2.200-1.300-2.200-4.300 0-5 2.100.6 1.700 3.400 0 5z" fill="currentColor" stroke="none" transform="rotate(0 10 10)"/><path d="M10 10c-2.200-1.300-2.200-4.300 0-5 2.100.6 1.700 3.400 0 5z" fill="currentColor" stroke="none" transform="rotate(120 10 10)"/><path d="M10 10c-2.200-1.300-2.200-4.300 0-5 2.100.6 1.700 3.400 0 5z" fill="currentColor" stroke="none" transform="rotate(240 10 10)"/></svg><span>Fan</span><span class="tip" aria-hidden="true">Fan <kbd>A</kbd></span></button><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="K"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6.500" cy="13.500" r="2.500"/><path d="M8.300 11.700L14.300 4.500l2.700 2.300"/></svg><span>Switch</span><span class="tip" aria-hidden="true">Switch <kbd>K</kbd></span></button><hr><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="U"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.500" y="3" width="13" height="14" rx="1"/><path d="M10 6v8M7.800 8.200L10 6l2.200 2.200M7.800 11.800L10 14l2.200-2.200"/></svg><span>Riser</span><span class="tip" aria-hidden="true">Riser <kbd>U</kbd></span></button><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="C"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4.300" cy="15.500" r="1.800"/><circle cx="15.700" cy="4.500" r="1.800"/><path d="M6.100 15.500H10v-11h3.900"/></svg><span>Connect</span><span class="tip" aria-hidden="true">Connect <kbd>C</kbd></span></button><hr><button type="button" class="tool" aria-pressed="false" aria-keyshortcuts="R"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="rotate(-45 10 10)"><rect x="1.500" y="6.700" width="17" height="6.600" rx="1"/><path d="M5 6.700v2.300M8.300 6.700v3.500M11.700 6.700v2.300M15 6.700v3.500"/></g></svg><span>Ruler</span><span class="tip" aria-hidden="true">Ruler <kbd>R</kbd></span></button></div></figure>
+          </div>
+      </div>
+      <div class="block"><span class="label">Over the plan</span>
+          <div class="canvas"><div class="hint-bar floating">Click to start a wall. Click a point again to finish.</div><div class="group floating" role="group" aria-label="Zoom"><button type="button" class="btn icon" aria-label="Zoom out"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.500 10h11"/></svg><span class="tip up" aria-hidden="true">Zoom out</span></button><button type="button" class="btn value" aria-label="Zoom to 100%">100%</button><button type="button" class="btn icon" aria-label="Zoom in"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.500 10h11M10 4.500v11"/></svg><span class="tip up" aria-hidden="true">Zoom in</span></button><button type="button" class="btn icon" aria-label="Fit to view"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.500 7.500v-4h4M12.500 3.500h4v4M16.500 12.500v4h-4M7.500 16.500h-4v-4"/></svg><span class="tip up" aria-hidden="true">Fit to view <kbd>F</kbd></span></button></div></div>
+      </div>
+    </div>
+  </section>
+  <section id="dialog">
+    <h1>12. Dialog</h1>
+    <div class="bench">
+      <div class="block"><span class="label">Try them</span>
+          <div class="line"><button type="button" class="btn" data-dialog="Delete floor">Delete floor</button><button type="button" class="btn" data-dialog="Add floor">Add floor</button><button type="button" class="btn" data-dialog="Settings">Settings</button></div>
+      </div>
+      <div class="block"><span class="label">How they look</span>
+          <div class="dimmed"><div class="dialog"><header><h2>Delete “First floor”?</h2><button type="button" class="btn icon quiet" aria-label="Close" data-close><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.750" stroke-linecap="round" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8"/></svg></button></header><div class="body"><p>Its walls, wiring and plan image are deleted for good. Undo does not bring them back.</p></div><footer><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn danger">Delete floor</button></footer></div><div class="dialog"><form method="dialog"><header><h2>Add a floor</h2><button type="button" class="btn icon quiet" aria-label="Close" data-close><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.750" stroke-linecap="round" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8"/></svg></button></header><div class="body">
+  <label class="field"><span class="label">Name</span><span class="input"><input type="text" value="Attic" placeholder="Second floor" maxlength="60"></span></label>
+  <div class="field"><span class="label" id="p1">Position</span><div class="dropdown" data-label="p1" data-options="Above First floor|Between Ground floor and First floor|Below Ground floor" data-value="0"></div></div>
+  <label class="field"><span class="label">Ceiling height</span><span class="input"><input type="number" value="2.70" min="1.5" max="20" step="0.05" placeholder=" "><span class="unit">m</span></span></label>
+  <div class="field"><span class="label" id="p2">Start with</span><div class="dropdown" data-label="p2" data-options="An empty floor|Walls, doors and windows of Ground floor|Walls, doors and windows of First floor" data-value="1"></div><span class="hint">The scale is copied too. Wiring, room names and the plan image are not.</span></div>
+</div><footer><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn primary" aria-busy="true">Adding…</button></footer></form></div></div>
+      </div>
+    </div>
+    <dialog class="dialog" id="Delete floor" aria-label="Delete floor"><header><h2>Delete “First floor”?</h2><button type="button" class="btn icon quiet" aria-label="Close" data-close><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.750" stroke-linecap="round" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8"/></svg></button></header><div class="body"><p>Its walls, wiring and plan image are deleted for good. Undo does not bring them back.</p></div><footer><button type="button" class="btn" data-close autofocus>Cancel</button><button type="button" class="btn danger" data-close>Delete floor</button></footer></dialog>
+    <dialog class="dialog" id="Add floor" aria-label="Add floor"><form method="dialog"><header><h2>Add a floor</h2><button type="button" class="btn icon quiet" aria-label="Close" data-close><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.750" stroke-linecap="round" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8"/></svg></button></header><div class="body">
+  <label class="field"><span class="label">Name</span><span class="input"><input type="text" value="" placeholder="Second floor" maxlength="60" required autofocus></span></label>
+  <div class="field"><span class="label" id="r1">Position</span><div class="dropdown" data-label="r1" data-options="Above First floor|Between Ground floor and First floor|Below Ground floor" data-value="0"></div></div>
+  <label class="field"><span class="label">Ceiling height</span><span class="input"><input type="number" value="2.70" min="1.5" max="20" step="0.05" placeholder=" "><span class="unit">m</span></span></label>
+  <div class="field"><span class="label" id="r2">Start with</span><div class="dropdown" data-label="r2" data-options="An empty floor|Walls, doors and windows of Ground floor|Walls, doors and windows of First floor" data-value="1"></div><span class="hint">The scale is copied too. Wiring, room names and the plan image are not.</span></div>
+</div><footer><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Add floor</button></footer></form></dialog>
+    <dialog class="dialog wide long" autofocus id="Settings" aria-label="Settings"><form method="dialog"><header><h2>Settings</h2><button type="button" class="btn icon quiet" aria-label="Close" data-close><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.750" stroke-linecap="round" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8"/></svg></button></header><div class="body">
+  <h3>Units</h3>
+  <div class="segmented" role="radiogroup" aria-label="Units"><label><input type="radio" name="set-units" checked><span>m</span></label><label><input type="radio" name="set-units"><span>cm</span></label><label><input type="radio" name="set-units"><span>mm</span></label></div>
+  <p class="hint">For lengths on the plan and in the panels. Areas stay in m², and cable lengths in m.</p>
+  <h3>Drawing walls</h3>
+  <label class="slider"><span>Snap distance</span><output>10 px</output><input type="range" min="0" max="40" value="10" data-unit="px"><span class="hint">How close a point must be before it snaps to a wall or another point. 0 turns it off. Hold Shift to skip it.</span></label>
+  <label class="check"><input type="checkbox" checked id="align"><span>Line up with other walls<small>A pink line shows what the point lines up with.</small></span></label>
+  <label class="slider" id="align-distance"><span>Line-up distance</span><output>6 px</output><input type="range" min="0" max="40" value="6" data-unit="px"></label>
+  <h3>Cables</h3>
+  <label class="slider"><span>Gap between parallel cables</span><output>4 px</output><input type="range" min="0" max="20" value="4" data-unit="px"><span class="hint">Stays the same at every zoom. At 0 they touch, but never overlap.</span></label>
+  <p class="hint">These settings are saved in this browser.</p>
+</div><footer><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save</button></footer></form></dialog>
+  </section>
+  <section id="table">
+    <h1>13. Tables and values</h1>
+    <div class="bench">
+      <div class="block"><span class="label">Table</span>
+<div class="widget"><div class="table-wrap scroll"><table class="table roomy"><thead><tr><th>Email</th><th>Name</th><th>Subscription</th><th class="num">Projects</th><th><span hidden>Action</span></th></tr></thead><tbody><tr><td>anna@example.com</td><td>Anna Berg</td><td><span class="badge success">10 projects</span></td><td class="num">3</td><td class="end"><button type="button" class="btn small">Open</button></td></tr><tr><td>mia@example.org <span class="badge">Not confirmed</span></td><td>Mia Lund</td><td><span class="muted">None</span></td><td class="num">0</td><td class="end"><button type="button" class="btn small">Open</button></td></tr><tr><td>spam@example.org <span class="badge danger">Blocked</span></td><td>No name</td><td><span class="muted">None</span></td><td class="num">0</td><td class="end"><button type="button" class="btn small">Open</button></td></tr></tbody></table></div><div class="pager">1 to 3 of 48<div class="group"><button type="button" class="btn small" disabled>Previous</button><button type="button" class="btn small">Next</button></div></div></div>
+      </div>
+      <div class="block"><span class="label">In a panel</span>
+<div class="pair"><div class="widget"><div class="table-wrap scroll"><table class="table"><thead><tr><th>Cable</th><th class="num">m</th></tr></thead><tbody><tr><td><i class="swatch" style="--c: var(--feeder)"></i>Main box to local boxes</td><td class="num">18.3</td></tr><tr><td><i class="swatch" style="--c: var(--sockets)"></i>Sockets</td><td class="num">118.5</td></tr><tr><td><i class="swatch" style="--c: var(--lights)"></i>Lights</td><td class="num">37.2</td></tr><tr class="total"><td>Total</td><td class="num">174.0</td></tr></tbody></table></div></div><div class="widget"><dl class="values"><div><dt>Area</dt><dd>Kitchen</dd></div><div><dt>Length</dt><dd>12.40 m</dd></div><div><dt>Fed from</dt><dd class="danger">Not connected</dd></div></dl><ul class="chips"><li>Light 1<button type="button" aria-label="Unlink"><svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 5.500l9 9M14.5 5.500l-9 9"/></svg></button></li><li>Fan<button type="button" aria-label="Unlink"><svg width="14" height="14" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 5.500l9 9M14.5 5.500l-9 9"/></svg></button></li><li>Without a cross</li></ul></div></div>
+      </div>
+      <div class="block"><span class="label">Tags</span>
+<div class="line"><span class="badge">Read-only</span><span class="badge success">Active</span><span class="badge warning">3</span><span class="badge danger">Blocked</span><span class="badge info">Sample</span></div>
+      </div>
+    </div>
+  </section>
+  <section id="card">
+    <h1>14. Cards and pages</h1>
+    <div class="bench">
+      <div class="block"><span class="label">Project</span>
+<ul class="card-grid"><li class="card"><div class="picture"><svg class="plan" data-house="wiring" aria-hidden="true"></svg></div><div class="about"><a class="cover" href="screens/editor.html?state=wiring">My house</a><span class="muted">House · 2 floors</span></div><div class="foot"><span>Edited today</span><button type="button" class="btn icon quiet small" aria-label="Delete My house"><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.500h12M8 5.500V3.500h4v2M5.5 5.500l.8 11h7.400l.8-11M8.5 8.500v5M11.5 8.500v5"/></svg></button></div></li><li class="card"><div class="picture">No plan yet</div><div class="tags"><span class="badge">Read-only</span></div><div class="about"><a class="cover" href="screens/editor.html?state=readonly">City flat</a><span class="muted">Apartment · 1 floor</span></div><div class="foot"><span>Edited 18 December</span><button type="button" class="btn small">Make editable</button></div></li></ul>
+      </div>
+      <div class="block"><span class="label">Loading</span>
+<ul class="card-grid"><li class="card" style="pointer-events: none"><div class="picture"></div><div class="about" style="gap: 10px; padding-bottom: 20px"><i class="skeleton" style="width: 55%; height: 15px"></i><i class="skeleton" style="width: 38%; height: 12px"></i></div></li></ul>
+      </div>
+      <div class="block"><span class="label">Nothing yet</span>
+<div class="empty-state"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h14v14H3zM3 10h6M9 3v4M9 10v3M13 17v-4h4"/></svg><h2>No projects yet</h2><p>Start with a floor plan image, or draw the walls yourself. Then add the wiring.</p><button type="button" class="btn primary">Create your first project</button></div>
+      </div>
+      <div class="block"><span class="label">Menu of the site</span>
+<nav class="site-nav" aria-label="Example"><a class="brand" href="#card">Area53</a><a href="#card" aria-current="page">Projects</a><a href="#card">Subscription</a><a href="#card">Account</a><span class="who">anna@example.com</span><button type="button" class="btn small">Log out</button></nav>
+      </div>
+      <div class="block"><span class="label">Link in text</span>
+<p>New here? <a class="link" href="#card">Create an account</a></p>
+      </div>
+    </div>
+  </section>
+  <section id="panel">
+    <h1>15. Side panel</h1>
+    <div class="bench">
+      <div class="block"><span class="label">With tabs</span>
+<div class="line sides"><aside class="side"><div class="tabs" role="tablist" aria-label="Example"><button type="button" class="tab" role="tab" data-tab="item" aria-selected="true" tabindex="0">Item</button><button type="button" class="tab" role="tab" data-tab="summary" aria-selected="false" tabindex="-1">Summary <span class="badge warning">1</span></button><button type="button" class="tab" role="tab" data-tab="setup" aria-selected="false" tabindex="-1">Setup</button><button type="button" class="tab" role="tab" data-tab="cables" aria-selected="false" tabindex="-1">Cables</button><button type="button" class="tab" role="tab" data-tab="view" aria-selected="false" tabindex="-1">View</button></div><section class="panel"><h3>Fan</h3><label class="field"><span class="label">Label</span><span class="input"><input type="text" value="" placeholder="Shown on the plan"></span></label><div class="two"><label class="field"><span class="label">Height</span><span class="input"><input type="text" value="2.30" placeholder=" "><span class="unit">m</span></span></label><label class="field"><span class="label">Slack</span><span class="input"><input type="text" value="10" placeholder=" "><span class="unit">%</span></span></label></div><dl class="values"><div><dt>Area</dt><dd>Bathroom</dd></div><div><dt>Fed from</dt><dd>Lighting box, hall</dd></div></dl><div class="buttons"><button type="button" class="btn small">Change source</button><button type="button" class="btn small">Direct to main box</button></div><div class="buttons"><button type="button" class="btn small quiet danger">Delete</button></div></section></aside>
+<aside class="side"><section class="panel"><h3>Floor plan</h3><label class="upload"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 13V4M6.5 7.500L10 4l3.5 3.500M4 13v3h12v-3"/></svg><strong>Upload plan</strong><span class="hint">PNG, JPEG, WebP or PDF, first page</span><input type="file"></label><button type="button" class="btn block" aria-busy="true">Detecting walls…</button></section><section class="panel"><h3>Colours</h3><div class="colours"><label class="colour"><input type="color" value="#ff6f6b">Sockets</label><label class="colour"><input type="color" value="#ffb84a">Lights</label><label class="colour"><input type="color" value="#3fd0dc">Fans</label><label class="colour"><input type="color" value="#b39bff">Switch runs</label></div></section><section class="panel"><h3>Symbols</h3><label class="slider"><span>Size</span><output>100 %</output><input type="range" min="40" max="300" step="10" value="100" data-unit="%"></label></section></aside></div>
+      </div>
+    </div>
+  </section>
+  <section id="drawing">
+    <h1>16. Plan colours</h1>
+    <div class="bench">
+      <div class="block"><span class="label">Plan</span>
+<div class="sheet-of-plan"><svg class="plan" data-house="plan" data-names data-chosen="opening:5" data-view="-120 -110 1380 1060" aria-hidden="true"></svg></div>
+      </div>
+      <div class="block"><span class="label">Wiring</span>
+<div class="sheet-of-plan"><svg class="plan" data-house="wiring" data-names data-chosen="wire:10" data-view="-120 -60 1380 1010" aria-hidden="true"></svg></div>
+      </div>
+      <div class="block"><span class="label">Cables</span>
+<div class="line saves"><span class="key"><i class="swatch" style="--c: var(--supply)"></i>Supply</span><span class="key"><i class="swatch" style="--c: var(--feeder)"></i>Main box</span><span class="key"><i class="swatch" style="--c: var(--sockets)"></i>Sockets</span><span class="key"><i class="swatch" style="--c: var(--lights)"></i>Lights</span><span class="key"><i class="swatch" style="--c: var(--fans)"></i>Fans</span><span class="key"><i class="swatch" style="--c: var(--switches)"></i>Switch runs</span><span class="key"><i class="swatch" style="--c: var(--motors)"></i>Roller doors</span></div><div class="line saves"><span class="key"><i class="swatch" style="--c: var(--phase)"></i>Phase</span><span class="key"><i class="swatch" style="--c: var(--neutral)"></i>Neutral</span><span class="key"><i class="swatch" style="--c: var(--earth)"></i>Earth</span></div>
+      </div>
+      <div class="block"><span class="label">Symbols</span>
+<div class="line saves"><span class="key"><svg data-symbol="entry" width="34" height="34" aria-hidden="true"></svg>Entry</span><span class="key"><svg data-symbol="mainbox" width="34" height="34" aria-hidden="true"></svg>Main box</span><span class="key"><svg data-symbol="socketbox" width="34" height="34" aria-hidden="true"></svg>Socket box</span><span class="key"><svg data-symbol="lightbox" width="34" height="34" aria-hidden="true"></svg>Lighting box</span><span class="key"><svg data-symbol="socket" width="34" height="34" aria-hidden="true"></svg>Socket</span><span class="key"><svg data-symbol="light" width="34" height="34" aria-hidden="true"></svg>Light</span><span class="key"><svg data-symbol="fan" width="34" height="34" aria-hidden="true"></svg>Fan</span><span class="key"><svg data-symbol="switch" width="34" height="34" aria-hidden="true"></svg>Switch</span></div>
+      </div>
+    </div>
+  </section>
+  <section id="example">
+    <h1>17. Example</h1>
+  <form class="widget example" onsubmit="return false">
+    <h2>Add a fan</h2>
+    <div class="field">
+      <span class="label" id="fed">Fed from</span>
+      <div class="dropdown" data-label="fed" data-options="Main box|Lighting box, hall|Lighting box, bathroom|Socket box, kitchen" data-value="2"></div>
+    </div>
+    <div class="field">
+      <span class="label" id="size">Cable size</span>
+      <div class="dropdown" id="cable" data-label="size" data-options="4 × 1.5 mm²|4 × 2.5 mm²" data-value="0"></div>
+    </div>
+    <label class="field"><span class="label">Height above floor</span><span class="input"><input type="number" value="2.30" min="0" step="0.05" placeholder=" "><span class="unit">m</span></span></label>
+    <label class="check">
+      <input type="checkbox" id="timer" checked>
+      <span>Run-on timer<small>Needs a constant live wire, so the cable has 4 wires.</small></span>
+    </label>
+    <div class="alert warning" role="status">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" stroke="currentColor" stroke-width="3" stroke-linejoin="round" d="M10 3.2 17.6 16.4H2.4z"/><path class="mark" d="M10 7.6v3.8M10 14.6v.01"/></svg>
+      <strong>This box has no power yet</strong>
+      <p>Connect it to the main box, or the fan will not work.</p>
+    </div>
+    <div class="actions">
+      <button class="btn primary">Add fan</button>
+      <button class="btn" type="button">Cancel</button>
+    </div>
+  </form>
+  </section>
+  <section id="screens">
+    <h1>Screens</h1>
+    <ul class="card-grid"><li class="card"><div class="about"><a class="cover" href="screens/editor.html">Editor, plan</a><span class="muted">Draw walls, doors and windows</span></div></li><li class="card"><div class="about"><a class="cover" href="screens/editor.html?state=wiring">Editor, wiring</a><span class="muted">Sockets, lights, switches and cables</span></div></li><li class="card"><div class="about"><a class="cover" href="screens/editor.html?state=box">Main box</a><span class="muted">Breakers, wiring and parts list</span></div></li><li class="card"><div class="about"><a class="cover" href="screens/editor.html?state=readonly">Editor, read-only</a><span class="muted">Without a subscription</span></div></li><li class="card"><div class="about"><a class="cover" href="screens/projects.html">Projects</a><span class="muted">Also empty, read-only and loading</span></div></li><li class="card"><div class="about"><a class="cover" href="screens/subscription.html">Subscription</a><span class="muted">Also without one, and not on sale</span></div></li><li class="card"><div class="about"><a class="cover" href="screens/account.html">Account</a><span class="muted">Name, email, password and devices</span></div></li><li class="card"><div class="about"><a class="cover" href="screens/login.html">Log in</a><span class="muted">Also register, forgot and new password</span></div></li><li class="card"><div class="about"><a class="cover" href="screens/admin.html">Admin, users</a><span class="muted">List with search and pages</span></div></li></ul>
+  </section>
+</main>
+</div>
+<div class="toasts" role="status" aria-live="polite"></div>
+<script>
+// An option is a text, or { label, detail, colour, group, off }.
+const LISTS = {
+  units: ['Metres', 'Centimetres', 'Millimetres'],
+  sizes: [{ label: '1.5 mm²', detail: 'up to 16 A' }, { label: '2.5 mm²', detail: 'up to 20 A' }, { label: '4 mm²', detail: 'up to 25 A' }, { label: '6 mm²', detail: 'up to 32 A' }, { label: '10 mm²', detail: 'not in stock', off: true }],
+  colours: [['Red', '#dc2626'], ['Amber', '#d97706'], ['Blue', '#2563eb'], ['Violet', '#7c3aed'], ['Pink', '#be185d'], ['Cyan', '#0891b2']].map(([label, colour]) => ({ label, colour })),
+  boxes: [['Main box', 'Ground floor'], ['Lighting box, hall', 'Ground floor'], ['Socket box, kitchen', 'Ground floor'], ['Lighting box, landing', 'First floor'], ['Socket box, bedroom', 'First floor']].map(([label, group]) => ({ label, group })),
+  rooms: ['Bathroom', 'Bedroom 1', 'Bedroom 2', 'Garage', 'Hall', 'Kitchen', 'Landing', 'Laundry', 'Living room', 'Office', 'Pantry', 'Terrace', 'Toilet', 'Wardrobe'],
+  layers: ['Sockets', 'Lights', 'Switches', 'Cables', 'Dimensions', 'Room names'],
+};
+</script>
+<script src="kit.js"></script>
+<script src="screens/plan.js"></script>
+<script>
+const note = document.getElementById('note');
+note.oninput = () => (document.getElementById('left').textContent = note.value.length + ' / 300');
+document.querySelector('#limits input').oninput = (e) => {
+  const input = e.target, field = document.getElementById('limits'), wrong = input.value !== '' && !(+input.value >= +input.min && +input.value <= +input.max);
+  field.classList.toggle('danger', wrong);
+  input.setAttribute('aria-invalid', wrong);
+  field.querySelector('.hint').textContent = wrong ? 'Enter 0.01 to 2 m.' : 'Between 0.01 and 2 m.';
+};
+document.querySelectorAll('[data-some]').forEach((x) => (x.indeterminate = true));
+{
+  const [all, ...each] = document.querySelectorAll('#layers input');
+  const sum = () => {
+    const on = each.filter((x) => x.checked).length;
+    all.checked = on === each.length;
+    all.indeterminate = on > 0 && on < each.length;
+  };
+  all.onchange = () => each.forEach((x) => (x.checked = all.checked));
+  each.forEach((x) => (x.onchange = sum));
+  sum();
+}
+document.getElementById('start').onchange = (e) => {
+  e.currentTarget.querySelectorAll('input').forEach((x) => x.removeAttribute('aria-invalid'));
+  document.getElementById('start-hint').hidden = true;
+};
+document.getElementById('align').onchange = (e) => (document.querySelector('#align-distance input').disabled = !e.target.checked);
+const TOASTS = { success: ['Parts list copied.'], info: ['Wall deleted.', 'Undo'], warning: ['The plan is large and may load slowly.'], danger: ['The file could not be uploaded.', 'Try again'] };
+document.querySelectorAll('[data-toast]').forEach((b) => (b.onclick = () => toast(b.dataset.toast, ...TOASTS[b.dataset.toast])));
+document.getElementById('terms').onchange = (e) => {
+  e.target.setAttribute('aria-invalid', !e.target.checked);
+  e.target.parentNode.querySelector('small').textContent = e.target.checked ? 'Thank you.' : 'Accept the terms to continue.';
+};
+document.getElementById('timer').onchange = (e) => {
+  const wires = e.target.checked ? 4 : 3;
+  document.getElementById('cable').setOptions([`${wires} × 1.5 mm²`, `${wires} × 2.5 mm²`]);
+};
+</script>
+</body>
+</html>
