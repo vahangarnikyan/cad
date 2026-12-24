@@ -705,6 +705,11 @@ code { padding: 1px 5px; border-radius: var(--r-check); background: var(--well);
 .plan .wall.editable:hover { filter: brightness(1.15); }
 .plan .wall.selected { fill: color-mix(in srgb, var(--soft-line) 55%, var(--wall)); }
 .plan .wall.selected.seg { fill: var(--soft-line); }
+.plan .ceiling { fill: #ffffff09; }
+.plan .ceiling.lowered { fill: #56c9b81f; }
+.plan .ceiling.editable { cursor: pointer; }
+.plan .ceiling.editable:hover { fill: #ffffff1c; }
+.plan .ceiling.selected { fill: color-mix(in srgb, var(--accent) 16%, transparent); }
 .plan .column { fill: #b9a58c; stroke: var(--well); stroke-width: 1; }
 .plan .column.editable { cursor: move; }
 .plan .column.editable:hover { filter: brightness(1.15); }

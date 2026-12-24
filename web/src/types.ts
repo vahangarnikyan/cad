@@ -263,6 +263,14 @@ export interface Flooring extends Look {
   x: number;
   y: number;
 }
+/** The ceiling around this point: how far it is lowered, and what it is covered with, see lib/ceilings. */
+export interface Ceiling extends Look {
+  id: string;
+  x: number;
+  y: number;
+  /** From the slab down, in meters; 0 for a finish on the slab itself. */
+  drop: number;
+}
 /** Makes the area around this point a shaft, for ducts and pipes: nothing in it is finished. */
 export interface Shaft {
   id: string;
@@ -289,6 +297,9 @@ export interface FloorDesign {
   separators?: Separator[];
   columns?: Column[];
   beams?: Beam[];
+  /** Divide the ceiling only, not the rooms. */
+  ceilingSeparators?: Separator[];
+  ceilings?: Ceiling[];
   dimensions?: Dimension[];
   finishes?: Finish[];
   flooring?: Flooring[];

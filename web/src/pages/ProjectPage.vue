@@ -12,7 +12,7 @@ import ChoiceGroup from '../components/ui/ChoiceGroup.vue';
 import IconButton from '../components/ui/IconButton.vue';
 import TabBar from '../components/ui/TabBar.vue';
 import type { IconName } from '../components/ui/icons';
-import { useEditor, type Tool } from '../stores/editor';
+import { useEditor, type Mode, type Tool } from '../stores/editor';
 
 /** Loaded when it is first opened: the library behind it is large. */
 const SpaceView = defineAsyncComponent({ loader: () => import('../components/SpaceView.vue'), loadingComponent: SpaceStatus, errorComponent: SpaceStatus });
@@ -41,7 +41,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload));
 const hasPlot = computed(() => ed.project?.type !== 'apartment');
 
 /** In groups, with a line between them. */
-const TOOLS: Record<'plan' | 'wiring', { id: Tool; label: string; key: string; icon: IconName }[][]> = {
+const TOOLS: Record<Mode, { id: Tool; label: string; key: string; icon: IconName }[][]> = {
   plan: [
     [{ id: 'select', label: 'Select', key: 'V', icon: 'select' }],
     [
@@ -64,6 +64,14 @@ const TOOLS: Record<'plan' | 'wiring', { id: Tool; label: string; key: string; i
       { id: 'dimension', label: 'Dimension', key: 'L', icon: 'dimension' },
       { id: 'anchor', label: 'Line up', key: 'M', icon: 'lineUp' },
     ],
+  ],
+  ceiling: [
+    [{ id: 'select', label: 'Select', key: 'V', icon: 'select' }],
+    [
+      { id: 'ceilingSeparator', label: 'Separator', key: 'S', icon: 'separator' },
+      { id: 'beam', label: 'Beam', key: 'B', icon: 'beam' },
+    ],
+    [{ id: 'ruler', label: 'Ruler', key: 'R', icon: 'ruler' }],
   ],
   wiring: [
     [{ id: 'select', label: 'Select', key: 'V', icon: 'select' }],
@@ -97,7 +105,8 @@ function openTab(id: string) {
 }
 const STEPS = [
   { value: 'plan' as const, label: '1 · Plan' },
-  { value: 'wiring' as const, label: '2 · Wiring' },
+  { value: 'ceiling' as const, label: '2 · Ceiling' },
+  { value: 'wiring' as const, label: '3 · Wiring' },
 ];
 const VIEWS = [
   { value: false, label: '2D' },
@@ -173,7 +182,7 @@ async function uploadPlot(file?: File) {
     </div>
 
     <div v-else-if="ed.floor" class="workspace">
-      <div v-if="!ed.space" class="toolbar" role="toolbar" aria-orientation="vertical" :aria-label="ed.mode === 'plan' ? 'Plan tools' : 'Wiring tools'">
+      <div v-if="!ed.space" class="toolbar" role="toolbar" aria-orientation="vertical" :aria-label="{ plan: 'Plan tools', ceiling: 'Ceiling tools', wiring: 'Wiring tools' }[ed.mode]">
         <template v-for="(group, i) in tools" :key="ed.mode + i">
           <hr v-if="i" />
           <button v-for="t in group" :key="t.id" type="button" class="tool" :aria-pressed="ed.tool === t.id" :aria-keyshortcuts="t.key" :title="`${t.label} (${t.key})`" @click="ed.setTool(t.id)">

@@ -28,7 +28,7 @@ export function snapToWalls(p: Pt, from: Pt | null, walls: Wall[], reach: number
  * snapTo: where a click at p lands, after a point at from. add: takes each new piece.
  * upp: plan units per screen pixel. reach: snap distance in plan units.
  */
-export function useWallTool(o: { tool: 'wall' | 'separator' | 'beam'; snapTo: (p: Pt, from: Pt | null, reach: number) => Snap; add: (a: Pt, b: Pt) => void; hover: Ref<Pt | null>; shiftDown: Ref<boolean>; upp: Ref<number>; reach: Ref<number> }) {
+export function useWallTool(o: { tool: 'wall' | 'separator' | 'beam' | 'ceilingSeparator'; snapTo: (p: Pt, from: Pt | null, reach: number) => Snap; add: (a: Pt, b: Pt) => void; hover: Ref<Pt | null>; shiftDown: Ref<boolean>; upp: Ref<number>; reach: Ref<number> }) {
   const ed = useEditor();
   const start = ref<Pt | null>(null);
 

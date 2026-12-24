@@ -5,6 +5,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { hitGround, inFrame, reachOf, rimOf, withinRect, type Ground } from '../lib/flooring';
 import type { Region } from '../lib/regions';
+import { hitCeiling, type CeilingSheet } from '../lib/ceilings';
 import { groundFloor, linedUp, wiredDesign } from '../lib/risers';
 import { spaceCables, type SpaceCable } from '../lib/space/cables';
 import { elementSolids } from '../lib/space/elements';
@@ -61,6 +62,7 @@ interface Part {
   key: string;
   floor: string;
   prisms: { kind: PrismKind; list: Prism[] }[];
+  ceilings: { scale: number; list: Pick<CeilingSheet, 'level' | 'regions' | 'steps'>[] };
   solids: Solid[];
   cables: SpaceCable[];
 }
@@ -74,6 +76,7 @@ const buildings = computed<Part[]>(() =>
       { kind: 'column', list: columnPrisms(f) },
       { kind: 'beam', list: beamPrisms(f) },
     ],
+    ceilings: { scale: effectiveScale(f), list: ed.ceilingsOf(f).filter((c) => !c.shaft).map(({ level, drop, laid, steps }) => ({ level: drop ? level : level - UNDER, regions: laid.regions, steps })) },
     solids: openingSolids(f),
     cables: [],
   })),
@@ -86,6 +89,7 @@ const wirings = computed<Part[]>(() => {
       key: f.id + ':wiring',
       floor: f.id,
       prisms: [],
+      ceilings: { scale: 1, list: [] },
       solids: elementSolids(f, design, ed.wiring, ed.view.symbolScale, ed.project!.settings.slabThickness),
       cables: spaceCables(f, design, ed.wiring, ed.routesOf(f, design)),
     };
@@ -108,6 +112,9 @@ const materials = {
   slab: new THREE.MeshLambertMaterial({ color: '#66757b' }),
   column: new THREE.MeshLambertMaterial({ color: '#9aa7ac' }),
   beam: new THREE.MeshLambertMaterial({ color: '#8c9aa0' }),
+  /** Only its front is drawn: from above, one looks through it into the room. */
+  ceiling: new THREE.MeshLambertMaterial({ color: '#d3dadc' }),
+  clearCeiling: new THREE.MeshLambertMaterial({ color: '#d3dadc', transparent: true, opacity: 0.2, depthWrite: false }),
   solid: new THREE.MeshLambertMaterial(),
   glass: new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.35, depthWrite: false }),
 };
@@ -133,6 +140,38 @@ function prismMesh(kind: PrismKind, list: Prism[]) {
     group.add(mesh);
   }
   group.userData = { kind, layer: LAYER_OF_PRISM[kind] };
+  return group;
+}
+
+/** The same surface seen from its other side. */
+function turned(geometry: THREE.BufferGeometry) {
+  const index = geometry.getIndex()!;
+  for (let i = 0; i < index.count; i += 3) {
+    const a = index.getX(i);
+    index.setX(i, index.getX(i + 1));
+    index.setX(i + 1, a);
+  }
+  const normal = geometry.getAttribute('normal');
+  for (let i = 0; i < normal.count; i++) normal.setXYZ(i, -normal.getX(i), -normal.getY(i), -normal.getZ(i));
+  return geometry;
+}
+/** A ceiling that is not lowered is drawn just under the slab, to not lie in the same plane, in meters. */
+const UNDER = 0.002;
+/** A place for the shapes of a group that is moved as a whole. */
+const HERE = { x: 0, y: 0, z: 0 };
+function ceilingMesh({ scale, list }: Part['ceilings']) {
+  const group = new THREE.Group();
+  const on = { scale, at: HERE };
+  const add = (geometry: THREE.BufferGeometry) => {
+    const mesh = new THREE.Mesh(geometry, materials.ceiling);
+    mesh.userData.own = true;
+    group.add(mesh);
+  };
+  for (const { level, regions, steps } of list) {
+    if (regions.length) add(turned(groundSheet(on, regions, level)));
+    for (const s of steps) add(sheet(on, s, [stepPanel(s, scale)], 0));
+  }
+  group.userData = { kind: 'ceiling', layer: 'ceilings' };
   return group;
 }
 
@@ -186,7 +225,7 @@ function cableMeshes(cables: SpaceCable[]) {
 
 // ---- wall faces and floors: pointing at one lights it up, a click selects it
 interface Spot {
-  type: 'face' | 'area';
+  type: 'face' | 'area' | 'ceiling';
   floor: string;
   key: string;
 }
@@ -195,22 +234,24 @@ const hover = shallowRef<Spot | null>(null);
 const faces = computed(() =>
   floors.value.map((f) => {
     const scale = effectiveScale(f);
-    return { floor: f.id, scale, at: offsets.value.get(f.id)!, list: ed.facesOf(f).map((face) => ({ face, panels: facePanels(face, scale) })), grounds: ed.groundsIn(f) };
+    return { floor: f.id, scale, at: offsets.value.get(f.id)!, list: ed.facesOf(f).map((face) => ({ face, panels: facePanels(face, scale) })), grounds: ed.groundsIn(f), ceilings: ed.ceilingsOf(f).filter((c) => !c.shaft) };
   }),
 );
 
 /** A sheet just in front of a face, facing away from the wall. */
-function sheet(on: { scale: number; at: { x: number; y: number; z: number } }, { a, b, normal }: Face, panels: Panel[], lift: number) {
+function sheet(on: { scale: number; at: { x: number; y: number; z: number } }, { a, b, normal }: Pick<Face, 'a' | 'b' | 'normal'>, panels: Panel[], lift: number) {
   const length = Math.hypot(b.x - a.x, b.y - a.y);
   const dir = { x: (b.x - a.x) / length, y: (b.y - a.y) / length };
   const corner = (along: number, up: number) => [on.at.x + a.x * on.scale + dir.x * along + normal.x * lift, on.at.z + up, on.at.y + a.y * on.scale + dir.y * along + normal.y * lift];
   const points = panels.flatMap((p) => [corner(p.from, p.bottom), corner(p.to, p.bottom), corner(p.to, p.top), corner(p.from, p.top)]);
-  const order = startsLeft({ a, b, normal } as Face) ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
+  const order = startsLeft({ a, b, normal }) ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
   return new THREE.BufferGeometry()
     .setAttribute('position', new THREE.Float32BufferAttribute(points.flat(), 3))
     .setAttribute('normal', new THREE.Float32BufferAttribute(points.flatMap(() => [normal.x, 0, normal.y]), 3))
     .setIndex(panels.flatMap((_, i) => order.map((n) => i * 4 + n)));
 }
+
+const stepPanel = (s: CeilingSheet['steps'][number], scale: number): Panel => ({ from: 0, to: Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) * scale, bottom: s.bottom, top: s.top });
 
 /** The same for a floor, or a part of one: just above it. */
 function groundSheet(on: { scale: number; at: { x: number; y: number; z: number } }, regions: Region[], lift: number, uvOf?: (p: { x: number; y: number }) => [number, number]) {
@@ -382,11 +423,15 @@ function faceAt(e: PointerEvent): Spot | null {
   const { origin: eye, direction: way } = ray.ray;
   let best: Spot | null = null;
   let nearest = Infinity;
-  for (const { floor, scale, at, list, grounds } of faces.value) {
+  for (const { floor, scale, at, list, grounds, ceilings } of faces.value) {
     const from = { x: eye.x - at.x, y: eye.z - at.y, z: eye.y - at.z };
     for (const ground of grounds) {
       const t = hitGround(ground, from, { x: way.x, y: way.z, z: way.y });
       if (t !== null && t < nearest) [best, nearest] = [{ type: 'area', floor, key: ground.area.key }, t];
+    }
+    if (ed.view.ceilings) for (const c of ceilings) {
+      const sight = { x: way.x, y: way.z, z: way.y };
+      for (const t of [hitCeiling(c, from, sight), ...c.steps.map((s) => hitFace(s, [stepPanel(s, scale)], scale, from, sight))]) if (t !== null && t < nearest) [best, nearest] = [{ type: 'ceiling', floor, key: c.key }, t];
     }
     if (ed.view.walls) for (const { face, panels } of list) {
       const t = hitFace(face, panels, scale, from, { x: way.x, y: way.z, z: way.y });
@@ -395,7 +440,7 @@ function faceAt(e: PointerEvent): Spot | null {
   }
   if (!best) return null;
   const solid = [...drawn.values()].flatMap(({ group }) =>
-    group.children.filter((o) => o.visible && (o.userData.kind === 'slab' || o.userData.layer === 'structure' || o.userData.layer === 'openings' || (o.userData.kind === 'wall' && !seeThrough.value))),
+    group.children.filter((o) => o.visible && (o.userData.kind === 'slab' || o.userData.layer === 'structure' || o.userData.layer === 'ceilings' || o.userData.layer === 'openings' || (o.userData.kind === 'wall' && !seeThrough.value))),
   );
   // The wall that the face is on counts as well, and may be a hair in front of it.
   const [first] = ray.intersectObjects(solid, true);
@@ -428,6 +473,23 @@ function mark() {
       if (!ed.flooringOf(floors.value.find((x) => x.id === spot.floor)!).has(spot.key)) lay(ground.regions, markMaterials.selected);
       return;
     }
+    const ceiling = spot.type === 'ceiling' && on?.ceilings.find((c) => c.key === spot.key);
+    if (on && ceiling) {
+      if (!ed.view.ceilings) return;
+      const put = (geometry: THREE.BufferGeometry, material: THREE.Material) => {
+        const mesh = new THREE.Mesh(geometry, material);
+        mesh.renderOrder = 1;
+        marks.add(mesh);
+      };
+      const all = (material: THREE.Material) => {
+        put(groundSheet(on, ceiling.laid.regions, ceiling.level - LIFT), material);
+        for (const s of ceiling.steps) put(sheet(on, s, [stepPanel(s, on.scale)], LIFT), material);
+      };
+      if (!selected) return all(markMaterials.hover);
+      put(groundSheet(on, rimOf(ceiling.laid.regions, RIM / on.scale), ceiling.level - LIFT), markMaterials.rim);
+      if (!ceiling.ceiling?.color && !ceiling.ceiling?.texture) all(markMaterials.selected);
+      return;
+    }
     const found = spot.type === 'face' && on?.list.find((x) => x.face.key === spot.key);
     if (!on || !found || !ed.view.walls) return;
     const put = (panels: Panel[], material: THREE.Material) => {
@@ -442,8 +504,8 @@ function mark() {
     put(rimPanels(found.panels, Math.hypot(b.x - a.x, b.y - a.y) * on.scale, tops, RIM), markMaterials.rim);
     if (!ed.finishesOf(f).has(spot.key)) put(found.panels, markMaterials.selected);
   };
-  const chosen = ed.selectedFace ?? ed.selectedArea;
-  const selected: Spot | null = chosen && ed.activeFloorId ? { type: ed.selectedFace ? 'face' : 'area', floor: ed.activeFloorId, key: chosen.key } : null;
+  const chosen = ed.selectedFace ?? ed.selectedCeiling ?? ed.selectedArea;
+  const selected: Spot | null = chosen && ed.activeFloorId ? { type: ed.selectedFace ? 'face' : ed.selectedCeiling ? 'ceiling' : 'area', floor: ed.activeFloorId, key: chosen.key } : null;
   if (selected) add(selected, true);
   if (hover.value && !(selected?.floor === hover.value.floor && selected.type === hover.value.type && selected.key === hover.value.key)) add(hover.value, false);
   redraw();
@@ -489,7 +551,7 @@ function update() {
     drawn.delete(key);
   }
   for (const part of parts) {
-    const made = JSON.stringify([part.prisms, part.solids, part.cables]);
+    const made = JSON.stringify([part.prisms, part.ceilings, part.solids, part.cables]);
     let known = drawn.get(part.key);
     if (known?.made !== made) {
       if (known) {
@@ -498,6 +560,7 @@ function update() {
       }
       const group = new THREE.Group();
       group.add(...part.prisms.map((p) => prismMesh(p.kind, p.list)), ...solidMeshes(part.solids));
+      if (part.ceilings.list.length) group.add(ceilingMesh(part.ceilings));
       if (part.cables.length) group.add(...cableMeshes(part.cables));
       building.add(group);
       drawn.set(part.key, (known = { made, group }));
@@ -513,6 +576,7 @@ function dress() {
     for (const o of group.children) {
       const { layer, kind } = o.userData as { layer?: SpaceLayer; kind?: string };
       if (layer) o.visible = ed.view[layer];
+      if (kind === 'ceiling') for (const mesh of o.children) (mesh as THREE.Mesh).material = seeThrough.value ? materials.clearCeiling : materials.ceiling;
       if (kind === 'wall') for (const mesh of o.children) (mesh as THREE.Mesh).material = seeThrough.value ? materials.clearWall : materials.wall;
     }
   }
@@ -615,7 +679,7 @@ onMounted(() => {
   watch([() => ({ ...ed.view }), seeThrough], () => (dress(), dressCoats()));
   const finishes = () => JSON.stringify(floors.value.map((f) => [f.design.finishes, f.design.flooring]));
   watch([faces, finishes, () => ed.textures, () => JSON.stringify(ed.project?.settings.tiles)], coat, { immediate: true });
-  watch([faces, finishes, hover, () => ed.selectedFace, () => ed.selectedArea, () => ed.view.walls], mark, { immediate: true });
+  watch([faces, finishes, hover, () => ed.selectedFace, () => ed.selectedArea, () => ed.selectedCeiling, () => ed.view.walls, () => ed.view.ceilings], mark, { immediate: true });
   watch([camera, scope, () => ed.spaceFloorId], fit, { flush: 'post' });
   observer = new ResizeObserver(([entry]) => {
     const { width, height } = entry.contentRect;

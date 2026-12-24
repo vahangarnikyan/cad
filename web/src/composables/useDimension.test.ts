@@ -145,7 +145,7 @@ describe('dimensions during other drags', () => {
 
     ed.design!.dimensions = [level({ x: 50, y: 200 }, { x: 300, y: 200 })];
     ed.selection = { type: 'separator', id: 's' };
-    const separators = useSeparatorDrag({ reach: ref(0) });
+    const separators = useSeparatorDrag({ kind: 'separator', more: () => [], reach: ref(0) });
     separators.start(0, event(50, 200));
     separators.move({ x: 90, y: 210 }, event(90, 210));
     expect(only().a).toEqual({ x: 90, y: 210 });

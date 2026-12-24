@@ -16,7 +16,7 @@ export interface Prism {
   to: number;
 }
 /** What switches a part on and off: a layer of the 2D plan. */
-export type SpaceLayer = 'walls' | 'structure' | 'openings' | 'wires' | 'sockets' | 'lights' | 'fans' | 'motors' | 'switches' | 'boxes';
+export type SpaceLayer = 'walls' | 'structure' | 'ceilings' | 'openings' | 'wires' | 'sockets' | 'lights' | 'fans' | 'motors' | 'switches' | 'boxes';
 /** A box, or a cylinder that fills it. */
 export interface Solid {
   layer: SpaceLayer;

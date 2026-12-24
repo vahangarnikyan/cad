@@ -1,0 +1,179 @@
+import type { Ceiling, El, Floor, FloorDesign, Look, Pt } from '../types';
+import { areaAt, areaShapes, type Area, type AreaShape } from './areas';
+import { isFree } from './elements';
+import { carryPoints, frameOf, textureCopy, wornBy, type Laid } from './flooring';
+import { uid } from './geometry';
+import { common, edgesOf, isInside, region, ringsOf, sizeOf, stretchesInside, without, type Region } from './regions';
+import { beamShapes, columnRegions } from './structure';
+import { buildJoints, wallOutlines } from './walls/joints';
+import type { PlacedOpening } from './walls/openings';
+import { effectiveScale } from './wiring';
+
+/**
+ * Lowered ceilings. Walls and ceiling separators divide the ceiling of a floor into parts, and each has a level of its
+ * own. As with the finishes of floors, a level is tied to a point: the part around it has it. Heights are in meters.
+ */
+
+/** Below a ceiling, at least this much is left. */
+const LEAST = 0.5;
+export const mostDrop = (floor: Pick<Floor, 'ceiling_height'>) => Math.max(0, floor.ceiling_height - LEAST);
+
+export interface CeilingPart extends AreaShape {
+  key: string;
+  /** Without shafts, which have no ceiling. */
+  regions: Region[];
+  shaft: boolean;
+  ceiling?: Ceiling;
+  /** How far it is lowered from the slab; 0 where it is not. */
+  drop: number;
+  /** Above the floor. */
+  level: number;
+}
+
+type Outlines = Pick<FloorDesign, 'walls' | 'columns' | 'ceilingSeparators'>;
+export const ceilingShapes = ({ walls, columns, ceilingSeparators }: Outlines, scale: number) => areaShapes({ walls, columns, separators: ceilingSeparators }, scale);
+/** What is left of a part beside a shaft, in m²: less than this is nothing. */
+const LEFTOVER = 0.02;
+
+/** Working them out takes time, and they are asked for all over: those of the last few floors are kept. */
+const known = new Map<string, CeilingPart[]>();
+const KEPT = 20;
+/** The parts of a floor's ceiling, from top to bottom and left to right. */
+export function ceilingParts(floor: Floor): CeilingPart[] {
+  const { walls, columns, separators, ceilingSeparators, ceilings = [], shafts = [] } = floor.design;
+  const scale = effectiveScale(floor);
+  const key = JSON.stringify([walls, columns, separators, ceilingSeparators, ceilings, shafts, scale, floor.ceiling_height]);
+  const before = known.get(key);
+  if (before) return before;
+  const rooms = shafts.length ? areaShapes({ walls, columns, separators }, scale) : [];
+  const closed = [...new Set(shafts.map((s) => areaAt(rooms, s)))].flatMap((a): Region[] => (a ? [a] : []));
+  const parts = ceilingShapes(floor.design, scale).map((shape, i) => {
+    const regions = without([{ outline: shape.outline, holes: shape.holes }], closed);
+    return { ...shape, key: `ceiling-${i}`, regions, shaft: sizeOf(regions) * scale ** 2 < LEFTOVER };
+  });
+  const worn = wornBy(parts, ceilings);
+  const out = parts.map((p): CeilingPart => {
+    const ceiling = worn.get(p.key);
+    const drop = p.shaft ? 0 : Math.min(Math.max(0, ceiling?.drop ?? 0), mostDrop(floor));
+    return { ...p, ceiling, drop, level: floor.ceiling_height - drop };
+  });
+  known.set(key, out);
+  if (known.size > KEPT) known.delete(known.keys().next().value!);
+  return out;
+}
+/** Only the parts that are lowered: most floors have none, and then there is nothing to work out. */
+export const loweredParts = (floor: Floor) => (floor.design?.ceilings?.some((c) => c.drop > 0) ? ceilingParts(floor).filter((p) => p.drop > 0) : []);
+
+/** Tells how high the ceiling is above a place on the plan. */
+export function levelsOf(floor: Floor): (p: Pt) => number {
+  const parts = loweredParts(floor).map((p) => ({ rings: ringsOf(p.regions), level: p.level }));
+  return (p) => parts.find((x) => isInside(x.rings, p))?.level ?? floor.ceiling_height;
+}
+/** In front of a wall, to be in the room and not in the wall, in plan units. */
+const BESIDE = 3;
+/** Where an element is in its room: one on a wall lies right on the edge. */
+export function spotOf(el: Pick<El, 'kind' | 'wireOut' | 'x' | 'y' | 'rot'>): Pt {
+  if (isFree(el)) return el;
+  const angle = (el.rot * Math.PI) / 180;
+  return { x: el.x + Math.cos(angle) * BESIDE, y: el.y + Math.sin(angle) * BESIDE };
+}
+/** The lowest ceiling beside a door or window, on either side of its wall. */
+export function levelOver({ a, b, seg }: PlacedOpening, floor: Floor): number {
+  const len = Math.hypot(seg.b.x - seg.a.x, seg.b.y - seg.a.y) || 1;
+  const off = seg.thickness / 2 + BESIDE;
+  const lines = [off, -off].map((d) => [a, b].map((p) => ({ x: p.x - ((seg.b.y - seg.a.y) / len) * d, y: p.y + ((seg.b.x - seg.a.x) / len) * d })));
+  return Math.min(floor.ceiling_height, ...loweredParts(floor).filter((p) => lines.some(([p1, p2]) => stretchesInside(ringsOf(p.regions), p1, p2).length)).map((p) => p.level));
+}
+
+// ---- the ceiling as it is built
+/** The upright face between two levels, or at the open side of a lowered ceiling. It belongs to the lower part, and faces the higher one. */
+export interface CeilingStep {
+  a: Pt;
+  b: Pt;
+  /** Length 1, away from the lower part. */
+  normal: Pt;
+  bottom: number;
+  top: number;
+}
+export interface CeilingSheet extends CeilingPart {
+  /** After the room it is over; numbered when that has several parts. */
+  name: string;
+  /** What is seen of it from below: without the beams that come out of it. */
+  laid: Laid;
+  steps: CeilingStep[];
+  /** The depth of the deepest beam over it that comes out below it, or 0. */
+  beam: number;
+}
+
+/** How far outside a part to look for what is beside it, in plan units: past a separator. */
+const OUT = 0.5;
+/** Shorter pieces are leftovers at corners, in plan units. */
+const SHORTEST = 1;
+function stepsOf(part: CeilingPart, parts: CeilingPart[], solid: Region[], height: number): CeilingStep[] {
+  if (!part.drop) return [];
+  const own = ringsOf(part.regions);
+  return edgesOf(own).flatMap(([a, b]): CeilingStep[] => {
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    if (length < SHORTEST) return [];
+    const u = { x: (b.x - a.x) / length, y: (b.y - a.y) / length };
+    let normal = { x: -u.y, y: u.x };
+    const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+    if (isInside(own, { x: mid.x + normal.x * OUT, y: mid.y + normal.y * OUT })) normal = { x: u.y, y: -u.x };
+    const [p, q] = [a, b].map((r) => ({ x: r.x + normal.x * OUT, y: r.y + normal.y * OUT }));
+    const beside = [
+      ...parts.filter((x) => x !== part).flatMap((x) => stretchesInside(ringsOf(x.regions), p, q).map(([from, to]) => ({ from, to, top: x.level }))),
+      ...solid.flatMap((x) => stretchesInside(ringsOf([x]), p, q).map(([from, to]) => ({ from, to, top: 0 }))),
+    ].sort((x, y) => x.from - y.from);
+    const free: typeof beside = [];
+    let at = 0;
+    for (const { from, to } of beside) {
+      if (from > at) free.push({ from: at, to: from, top: height });
+      at = Math.max(at, to);
+    }
+    if (at < length) free.push({ from: at, to: length, top: height });
+    const on = (d: number): Pt => ({ x: a.x + u.x * d, y: a.y + u.y * d });
+    return [...beside, ...free].filter((x) => x.top > part.level + 1e-6 && x.to - x.from >= SHORTEST).map((x) => ({ a: on(x.from), b: on(x.to), normal, bottom: part.level, top: x.top }));
+  });
+}
+
+/** All parts as they are built. areas: those of the floor. */
+export function ceilingSheets(floor: Floor, areas: Area[]): CeilingSheet[] {
+  const scale = effectiveScale(floor);
+  const parts = ceilingParts(floor);
+  const solid = parts.some((p) => p.drop) ? [...wallOutlines(buildJoints(floor.design.walls)).map((w) => region(w.points)), ...columnRegions(floor.design.columns)] : [];
+  const beams = beamShapes(floor.design.beams);
+  const over = parts.map((p) => areaAt(areas, p.at)?.name ?? 'Ceiling');
+  return parts.map((part, i) => {
+    const out = beams.filter((b) => b.beam.depth > part.drop + 1e-6 && sizeOf(common(part.regions, [b.region])) * scale ** 2 > LEFTOVER / 10);
+    const regions = without(part.regions, out.map((b) => b.region));
+    const same = over.filter((name) => name === over[i]).length > 1;
+    return {
+      ...part,
+      name: same ? `${over[i]} · ${over.slice(0, i + 1).filter((name) => name === over[i]).length}` : over[i],
+      laid: { regions, size: sizeOf(regions) * scale ** 2, frame: frameOf(part, scale) },
+      steps: stepsOf(part, parts, solid, floor.ceiling_height),
+      beam: Math.max(0, ...out.map((b) => b.beam.depth)),
+    };
+  });
+}
+
+/** How far along a line of sight it meets a flat ceiling from below, in steps of `way`; null when it does not. In meters, as seen from the floor. */
+export function hitCeiling({ laid, level }: CeilingSheet, eye: Pt & { z: number }, way: Pt & { z: number }): number | null {
+  if (way.z < 1e-9 || eye.z >= level) return null;
+  const t = (level - eye.z) / way.z;
+  const { scale } = laid.frame;
+  return isInside(ringsOf(laid.regions), { x: (eye.x + way.x * t) / scale, y: (eye.y + way.y * t) / scale }) ? t : null;
+}
+
+// ---- which part has what
+/** The ceilings with one part changed. parts: all of the floor. look: null takes the finish away. */
+export function withCeiling(list: Ceiling[], parts: CeilingPart[], part: CeilingPart, change: { drop?: number; look?: Look | null }): Ceiling[] {
+  const own = part.ceiling;
+  const drop = change.drop ?? own?.drop ?? 0;
+  const { color, texture } = (change.look === undefined ? own : change.look) ?? {};
+  const others = list.filter((c) => areaAt(parts, c)?.key !== part.key);
+  if (!drop && !color && !texture) return others;
+  return [...others, { id: own?.id ?? uid(), x: part.at.x, y: part.at.y, drop, ...(color && { color }), ...(texture && { texture: textureCopy(texture) }) }];
+}
+/** The ceilings after the parts changed. */
+export const carryCeilings = (list: Ceiling[], before: AreaShape[], after: AreaShape[]) => carryPoints(list, before, after, (c) => ({ ...c, ...(c.texture && { texture: textureCopy(c.texture) }) }));

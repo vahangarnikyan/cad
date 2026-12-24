@@ -54,6 +54,8 @@ describe('a read-only project', () => {
     ed.addSeparatorPiece({ x: 0, y: 0 }, { x: 9, y: 9 });
     ed.addColumn({ x: 50, y: 50, rot: 0 });
     ed.addBeam({ x: 0, y: 0 }, { x: 90, y: 0 });
+    ed.addSeparatorPiece({ x: 0, y: 0 }, { x: 50, y: 0 }, 'ceilingSeparator');
+    ed.setCeilingDrop({ shaft: false, drop: 0, key: 'c', at: { x: 1, y: 1 } } as any, 0.3);
     ed.setShaft({ shaft: false, key: 'a', at: { x: 1, y: 1 } } as any, true);
     ed.setAnchor({ x: 1, y: 1 });
     ed.connect('a', 'b');
@@ -84,6 +86,23 @@ describe('a read-only project', () => {
 });
 
 describe('an editable project', () => {
+  it('lowers a part of the ceiling, which keeps its level when it is divided and when a wall changes', async () => {
+    editable = true;
+    const ed = useEditor();
+    await ed.load('p');
+    ed.mutate((d) => (d.walls = [{ id: 'w', points: [[0, 0], [400, 0], [400, 300], [0, 300], [0, 0]].map(([x, y]) => ({ x, y })), thickness: [20, 20, 20, 20] }]));
+    ed.setMode('ceiling');
+    ed.selection = { type: 'ceiling', id: ed.ceilings[0].key };
+    ed.setCeilingDrop(ed.selectedCeiling!, 0.3);
+    expect(ed.ceilings.map((c) => c.drop)).toEqual([0.3]);
+    ed.addSeparatorPiece({ x: 200, y: 0 }, { x: 200, y: 300 }, 'ceilingSeparator');
+    expect([ed.ceilings.map((c) => c.drop), ed.areas.length]).toEqual([[0.3, 0.3], 1]);
+    ed.selection = { type: 'ceilingSeparator', id: ed.design!.ceilingSeparators![0].id };
+    ed.removeSelection();
+    expect(ed.ceilings.map((c) => c.drop)).toEqual([0.3]);
+    ed.undo();
+    expect(ed.ceilings).toHaveLength(2);
+  });
   it('places columns and beams in the chosen size, and deletes a column with its finishes', async () => {
     editable = true;
     const ed = useEditor();

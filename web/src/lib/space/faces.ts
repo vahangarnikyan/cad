@@ -41,7 +41,7 @@ export function facePanels(face: Pick<Face, 'a' | 'b' | 'openings' | 'tops'>, sc
 }
 
 /** How far along a line of sight it meets the face from the front, in steps of `way`; null when it does not. In meters, as seen from the floor. */
-export function hitFace(face: Face, panels: Panel[], scale: number, eye: Pt3, way: Pt3): number | null {
+export function hitFace(face: Pick<Face, 'a' | 'b' | 'normal'>, panels: Panel[], scale: number, eye: Pt3, way: Pt3): number | null {
   const towards = way.x * face.normal.x + way.y * face.normal.y;
   if (towards > -1e-9) return null;
   const a = { x: face.a.x * scale, y: face.a.y * scale };

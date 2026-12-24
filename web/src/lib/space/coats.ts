@@ -4,7 +4,7 @@ import { tileGrid, type Piece, type Rect } from '../patterns';
 import type { Panel } from './faces';
 
 /** Whether the face's start is on the left for somebody who stands in front of it. */
-export const startsLeft = ({ a, b, normal }: Face) => (b.x - a.x) * normal.y - (b.y - a.y) * normal.x > 0;
+export const startsLeft = ({ a, b, normal }: Pick<Face, 'a' | 'b' | 'normal'>) => (b.x - a.x) * normal.y - (b.y - a.y) * normal.x > 0;
 
 /**
  * Which point of a texture is at a place on a face, where 1 is the full width or height of the picture and it repeats.

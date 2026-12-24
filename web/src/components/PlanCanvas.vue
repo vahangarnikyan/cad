@@ -26,7 +26,7 @@ import { snapToFace } from '../lib/walls/snapping';
 import { canBeWireOut, isFree, isWallMounted, type Sort } from '../lib/elements';
 import { DIRECT_SOCKET_COLOR, byId, cableColor, cableCut, cableType, cableWidth, connectedTo, effectiveScale, elementColor, elementHeight, isDirectCable, isSupplied, isSwitched, needsSupply, wirePath3D } from '../lib/wiring';
 import { shapeOf, textPlace } from '../lib/symbols';
-import { useEditor, type Tool } from '../stores/editor';
+import { useEditor, type Mode, type SeparatorKind, type Tool } from '../stores/editor';
 import type { Dimension, El, ElKind, Pt, Wire } from '../types';
 import ElementSymbol from './ElementSymbol.vue';
 import OpeningSymbol from './OpeningSymbol.vue';
@@ -289,7 +289,7 @@ type Drag =
   | { type: 'room'; id: string; started: boolean }
   | { type: 'wall' }
   | { type: 'opening' }
-  | { type: 'separator' }
+  | { type: 'separator'; kind: SeparatorKind }
   | { type: 'beam' }
   | { type: 'column'; id: string; sx: number; sy: number; dx: number; dy: number; started: boolean }
   | { type: 'dimension' }
@@ -331,11 +331,39 @@ const columnGhost = computed(() => {
   return pathOf(columnOutline({ ...toolColumn.value, ...columnAt(hover.value, toolColumn.value, true) }));
 });
 const separatorTool = useWallTool({ tool: 'separator', snapTo: (p, from, reach) => snapSeparator(p, design.value.walls, design.value.separators ?? [], from ? [from] : [], reach), add: ed.addSeparatorPiece, hover, shiftDown, upp, reach: snapR });
-const { start: separatorStart, preview: separatorEnd, target: separatorTarget } = separatorTool;
-const separatorDrag = useSeparatorDrag({ reach: snapR });
-const { handles: separatorHandles } = separatorDrag;
+/** Where levels change in a room is often along a beam or a column. */
+const structureWalls = () => [...columnsAsWalls(design.value.columns), ...beamsAsWalls(design.value.beams)];
+const ceilingTool = useWallTool({
+  tool: 'ceilingSeparator',
+  snapTo: (p, from, reach) => snapSeparator(p, design.value.walls, design.value.ceilingSeparators ?? [], from ? [from] : [], reach, [], structureWalls()),
+  add: (a, b) => ed.addSeparatorPiece(a, b, 'ceilingSeparator'),
+  hover, shiftDown, upp, reach: snapR,
+});
+const separatorDrags: Record<SeparatorKind, ReturnType<typeof useSeparatorDrag>> = {
+  separator: useSeparatorDrag({ kind: 'separator', reach: snapR, more: () => [] }),
+  ceilingSeparator: useSeparatorDrag({ kind: 'ceilingSeparator', reach: snapR, more: structureWalls }),
+};
+const separatorDraft = computed(() => {
+  const t = ed.mode === 'ceiling' ? ceilingTool : separatorTool;
+  return { start: t.start.value, end: t.preview.value, target: t.target.value };
+});
+/** The separators that the mode is about, and the tool that draws them. */
+const separatorKind = computed<SeparatorKind>(() => (ed.mode === 'ceiling' ? 'ceilingSeparator' : 'separator'));
+const separatorHandles = computed(() => (ed.mode === 'wiring' ? [] : separatorDrags[separatorKind.value].handles.value));
 const separators = computed(() =>
-  (design.value.separators ?? []).map((s) => ({ id: s.id, points: s.points.map((p) => p.x + ',' + p.y).join(' '), idle: !separatorSides(ed.areas, s).divides })),
+  ed.mode === 'ceiling'
+    ? (design.value.ceilingSeparators ?? []).map((s) => ({ id: s.id, points: pathOf(s.points), idle: !separatorSides(ed.ceilings, s).divides }))
+    : (design.value.separators ?? []).map((s) => ({ id: s.id, points: pathOf(s.points), idle: !separatorSides(ed.areas, s).divides })),
+);
+/** The parts of the ceiling, with the height that is left under each. */
+const ceilingShapes = computed(() =>
+  ed.mode === 'ceiling' && ed.view.ceilings
+    ? ed.ceilings.filter((c) => !c.shaft).map((c) => ({
+        part: c,
+        path: c.regions.flatMap((r) => [r.outline, ...r.holes]).map((ring) => 'M' + ring.map((p) => p.x + ' ' + p.y).join('L') + 'Z').join(''),
+        text: c.drop ? `−${lengthText(c.drop, ed.prefs.units)} · ${lengthText(c.level, ed.prefs.units)} high` : `${lengthText(c.level, ed.prefs.units)} high`,
+      }))
+    : [],
 );
 const columnCorners = computed(() => (design.value.columns ?? []).flatMap((c) => (c.shape === 'rect' ? columnOutline(c) : [{ x: c.x, y: c.y }])));
 /** Dimensions are measured from walls and separators like the ends of separators, and from the edges of doors and windows. */
@@ -449,6 +477,7 @@ function onDown(e: PointerEvent) {
   if (ed.tool === 'beam') return beamTool.click(p);
   if (ed.tool === 'column') return ed.addColumn(columnAt(p, toolColumn.value, true));
   if (ed.tool === 'separator') return separatorTool.click(p);
+  if (ed.tool === 'ceilingSeparator') return ceilingTool.click(p);
   if (ed.tool === 'dimension') return dimensionTool.click(p);
   if (openingTool.type.value) return openingTool.click(p);
   if (ed.tool === 'ruler') {
@@ -477,7 +506,7 @@ function onDown(e: PointerEvent) {
   startPan(e);
 }
 
-function onItemDown(e: PointerEvent, type: 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator' | 'column' | 'beam' | 'dimension', id: string, seg?: number) {
+function onItemDown(e: PointerEvent, type: 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator' | 'ceilingSeparator' | 'ceiling' | 'column' | 'beam' | 'dimension', id: string, seg?: number) {
   if (e.button !== 0 || spaceDown.value) return;
   if (type === 'element') {
     const el = byId(design.value, id)!;
@@ -501,7 +530,9 @@ function onItemDown(e: PointerEvent, type: 'element' | 'wall' | 'wire' | 'openin
   ed.selection = seg == null ? { type, id } : { type, id, seg };
   // The motor of a roller door is where its door is.
   if (type === 'element' && byId(design.value, id)?.kind === 'roller_motor') return;
-  if (type === 'element') drag = { type: 'el', id, sx: e.clientX, sy: e.clientY, started: false };
+  // The ceiling is all over the plan, which is moved by dragging it.
+  if (type === 'ceiling') startPan(e);
+  else if (type === 'element') drag = { type: 'el', id, sx: e.clientX, sy: e.clientY, started: false };
   else if (type === 'room') drag = { type: 'room', id, started: false };
   else if (type === 'opening' && openingDrag.start(id, toWorld(e), e)) drag = { type: 'opening' };
   else if (type === 'beam' && beamDrag.start(toWorld(e), e)) drag = { type: 'beam' };
@@ -524,7 +555,8 @@ function onWallHandleDown(e: PointerEvent) {
 }
 
 function onSeparatorHandleDown(e: PointerEvent, idx: number) {
-  if (e.button === 0 && separatorDrag.start(idx, e)) onHandleDown(e, { type: 'separator' });
+  const kind = separatorKind.value;
+  if (e.button === 0 && separatorDrags[kind].start(idx, e)) onHandleDown(e, { type: 'separator', kind });
 }
 
 function onBeamHandleDown(e: PointerEvent, end: 'a' | 'b') {
@@ -587,7 +619,7 @@ function onMove(e: PointerEvent) {
     // With its own direction: it was turned that way for a reason.
     design.value.columns = design.value.columns?.map((c) => (c.id === id ? { ...c, ...columnAt({ x: p.x + dx, y: p.y + dy }, c, false) } : c));
   } else if (drag.type === 'separator') {
-    separatorDrag.move(p, e);
+    separatorDrags[drag.kind].move(p, e);
   } else if (drag.type === 'dimension') {
     dimensionDrag.move(p, e);
   } else if (drag.type === 'waypoint') {
@@ -603,7 +635,7 @@ function onUp(e?: PointerEvent) {
   if (e?.type === 'pointerup' && drag?.type === 'el' && !drag.started && byId(design.value, drag.id)?.kind === 'main_box') ed.openPanel('main_box', drag.id);
   if (drag?.type === 'wall') wallDrag.end();
   else if (drag?.type === 'opening') openingDrag.end();
-  else if (drag?.type === 'separator') separatorDrag.end();
+  else if (drag?.type === 'separator') separatorDrags[drag.kind].end();
   else if (drag?.type === 'beam') beamDrag.end();
   else if (drag?.type === 'dimension') dimensionDrag.end();
   drag = null;
@@ -661,6 +693,7 @@ watch(
     wallTool.cancel();
     beamTool.cancel();
     separatorTool.cancel();
+    ceilingTool.cancel();
     dimensionTool.cancel();
     resetCalib();
     cancelLabel();
@@ -669,8 +702,9 @@ watch(
 );
 
 // ---- keyboard
-const SHORTCUTS: Record<'plan' | 'wiring', Record<string, Tool>> = {
+const SHORTCUTS: Record<Mode, Record<string, Tool>> = {
   plan: { v: 'select', w: 'wall', s: 'separator', k: 'column', b: 'beam', d: 'door', n: 'window', o: 'roller', t: 'room', c: 'calibrate', r: 'ruler', l: 'dimension', m: 'anchor' },
+  ceiling: { v: 'select', s: 'ceilingSeparator', b: 'beam', r: 'ruler' },
   wiring: { v: 'select', e: 'power_entry', m: 'main_box', b: 'local_box', s: 'socket', l: 'light', a: 'fan', k: 'switch', c: 'connect', r: 'ruler', u: 'riser' },
 };
 function onKeyDown(e: KeyboardEvent) {
@@ -708,6 +742,7 @@ function onKeyDown(e: KeyboardEvent) {
     else if (wallTool.start.value) wallTool.cancel();
     else if (beamTool.start.value) beamTool.cancel();
     else if (separatorTool.start.value) separatorTool.cancel();
+    else if (ceilingTool.start.value) ceilingTool.cancel();
     else if (dimensionTool.start.value) dimensionTool.cancel();
     else if (ed.linkingSwitchId) ed.linkingSwitchId = null;
     else if (ed.connectFromId) ed.connectFromId = null;
@@ -753,6 +788,7 @@ const hint = computed(() => {
   if (ed.tool === 'column') return 'Click to place a column · snaps to walls and corners · hold Alt to place freely · Esc when done';
   if (ed.tool === 'beam') return beamTool.start.value ? 'Click to add a point · click a wall, column or beam to finish · Esc to stop · Shift for free angle' : 'Click the wall or column where the beam starts';
   if (ed.tool === 'separator') return separatorTool.start.value ? 'Click to add a bend · click a wall or another separator to finish · Esc to stop · Shift for free angle' : 'Click a wall where one area ends and the next begins';
+  if (ed.tool === 'ceilingSeparator') return ceilingTool.start.value ? 'Click to add a bend · click a wall, beam or separator to finish · Esc to stop · Shift for free angle' : 'Click a wall where the ceiling changes its height';
   if (ed.tool === 'dimension') {
     if (!dimensionStart.value) return 'Click the first point to measure from · Esc when done';
     if (!dimensionSecond.value) return 'Click the second point · Shift for free angle · Esc to cancel';
@@ -795,7 +831,7 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
       @pointerup="onUp"
       @pointercancel="onUp"
       @pointerleave="hover = null"
-      @contextmenu.prevent="wallTool.cancel(), beamTool.cancel(), separatorTool.cancel(), dimensionTool.cancel()"
+      @contextmenu.prevent="wallTool.cancel(), beamTool.cancel(), separatorTool.cancel(), ceilingTool.cancel(), dimensionTool.cancel()"
       @dblclick="onDblClick"
     >
       <defs>
@@ -810,10 +846,21 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
       <rect :x="vb.x" :y="vb.y" :width="vb.w" :height="vb.h" fill="url(#grid)" />
       <image v-if="floor.plan_file && ed.view.plan" class="paper" :href="`/uploads/${floor.plan_file}`" x="0" y="0" :width="floor.plan_width!" :height="floor.plan_height!" :opacity="ed.view.planOpacity" />
 
-      <g v-if="ed.view.areas">
-        <path v-for="a in areaShapes" :key="a.area.key" class="area" :class="{ selected: ed.selectedArea?.key === a.area.key }" :d="a.path" fill-rule="evenodd" />
+      <g v-if="ceilingShapes.length">
+        <path
+          v-for="c in ceilingShapes"
+          :key="c.part.key"
+          class="ceiling"
+          :class="{ selected: isSel('ceiling', c.part.key), lowered: c.part.drop, editable: ed.tool === 'select' }"
+          :d="c.path"
+          fill-rule="evenodd"
+          @pointerdown="onItemDown($event, 'ceiling', c.part.key)"
+        />
+      </g>
+      <g v-if="ed.mode === 'ceiling' ? ed.view.ceilings : ed.view.areas">
+        <path v-for="a in ed.mode === 'ceiling' ? [] : areaShapes" :key="a.area.key" class="area" :class="{ selected: ed.selectedArea?.key === a.area.key }" :d="a.path" fill-rule="evenodd" />
         <path v-for="a in areaShapes.filter((x) => x.area.shaft)" :key="a.area.key + ' shaft'" class="shaft" :d="a.path" fill="url(#shaft-lines)" fill-rule="evenodd" />
-        <g v-for="s in separators" :key="s.id" class="separator" :class="{ selected: isSel('separator', s.id), idle: s.idle, editable: ed.mode === 'plan' && ed.tool === 'select' }" @pointerdown="ed.mode === 'plan' && onItemDown($event, 'separator', s.id)">
+        <g v-for="s in separators" :key="s.id" class="separator" :class="{ selected: isSel(separatorKind, s.id), idle: s.idle, editable: ed.mode !== 'wiring' && ed.tool === 'select' }" @pointerdown="ed.mode !== 'wiring' && onItemDown($event, separatorKind, s.id)">
           <polyline class="hit" :points="s.points" />
           <polyline class="line" :points="s.points" />
         </g>
@@ -865,7 +912,12 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
         <OpeningSymbol v-if="openingPreview" :at="openingPreview" :scale="scale" :grab="0" class="ghost" />
       </g>
 
-      <g v-if="ed.view.rooms">
+      <g v-for="c in ceilingShapes" :key="c.part.key">
+        <text class="room" :class="{ selected: isSel('ceiling', c.part.key) }" :x="c.part.at.x" :y="c.part.at.y" :font-size="13 * upp" text-anchor="middle" pointer-events="none">{{ c.part.name }}</text>
+        <text class="room area-size" :x="c.part.at.x" :y="c.part.at.y + 15 * upp" :font-size="11.5 * upp" text-anchor="middle">{{ c.text }}</text>
+      </g>
+
+      <g v-if="ed.view.rooms && ed.mode !== 'ceiling'">
         <text
           v-for="r in design.rooms"
           :key="r.id"
@@ -877,7 +929,7 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
           @pointerdown="ed.mode === 'plan' && onItemDown($event, 'room', r.id)"
         >{{ r.name }}<title v-if="strayLabels.has(r.id)">Not in a closed area: the walls around it have a gap, or it is outside them.</title></text>
       </g>
-      <g v-if="ed.view.areas">
+      <g v-if="ed.view.areas && ed.mode !== 'ceiling'">
         <template v-for="a in areaShapes" :key="a.area.key">
           <text
             v-if="!a.area.labels.length"
@@ -950,7 +1002,7 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
           <circle class="handle" :cx="selectedOpening[edge].x" :cy="selectedOpening[edge].y" :r="5 * upp" />
         </g>
       </g>
-      <g v-if="ed.mode === 'plan' && ed.view.areas && !ed.readOnly">
+      <g v-if="!ed.readOnly">
         <g v-for="(p, i) in separatorHandles" :key="i" @pointerdown="onSeparatorHandleDown($event, i)">
           <circle class="handle-hit" :cx="p.x" :cy="p.y" :r="8 * upp" />
           <circle class="handle" :cx="p.x" :cy="p.y" :r="5 * upp" />
@@ -971,8 +1023,8 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
       <g v-if="dimensionTarget" class="snap-marks">
         <circle class="hit" :cx="dimensionTarget.x" :cy="dimensionTarget.y" :r="6 * upp" />
       </g>
-      <g v-if="separatorTarget" class="snap-marks">
-        <circle class="hit" :cx="separatorTarget.x" :cy="separatorTarget.y" :r="6 * upp" />
+      <g v-if="separatorDraft.target" class="snap-marks">
+        <circle class="hit" :cx="separatorDraft.target.x" :cy="separatorDraft.target.y" :r="6 * upp" />
       </g>
       <g v-if="alignGuides.length" class="align-guides">
         <template v-for="(g, i) in alignGuides" :key="i">
@@ -1010,9 +1062,9 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
       <g v-if="wallTarget" class="snap-marks">
         <circle class="hit" :cx="wallTarget.x" :cy="wallTarget.y" :r="6 * upp" />
       </g>
-      <g v-if="separatorStart" class="separator draft">
-        <polyline v-if="separatorEnd" class="line" :points="`${separatorStart.x},${separatorStart.y} ${separatorEnd.x},${separatorEnd.y}`" />
-        <circle :cx="separatorStart.x" :cy="separatorStart.y" :r="4 * upp" />
+      <g v-if="separatorDraft.start" class="separator draft">
+        <polyline v-if="separatorDraft.end" class="line" :points="pathOf([separatorDraft.start, separatorDraft.end])" />
+        <circle :cx="separatorDraft.start.x" :cy="separatorDraft.start.y" :r="4 * upp" />
       </g>
       <g v-if="dimensionStart" class="dimension draft">
         <path v-if="dimensionEnd" class="aim" :d="`M${dimensionStart.x} ${dimensionStart.y}L${dimensionEnd.x} ${dimensionEnd.y}`" />

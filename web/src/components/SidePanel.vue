@@ -1,10 +1,11 @@
 <script lang="ts">
-type Tab = 'item' | 'floor' | 'materials' | 'summary' | 'setup' | 'cables' | 'view';
+type Tab = 'item' | 'floor' | 'ceilings' | 'materials' | 'summary' | 'setup' | 'cables' | 'view';
 /** The tab of each stage to go back to from Item; kept until the page is reloaded. */
-const lastTab = reactive<{ plan: Tab; wiring: Tab }>({ plan: 'floor', wiring: 'summary' });
+const lastTab = reactive<Record<Mode, Tab>>({ plan: 'floor', ceiling: 'ceilings', wiring: 'summary' });
 </script>
 <script setup lang="ts">
 import { areaOfElement, areaReport, separatorSides, sizeText, type Area } from '../lib/areas';
+import { levelOver, mostDrop } from '../lib/ceilings';
 import { layoutDimension } from '../lib/dimensions';
 import { lengthText } from '../lib/units';
 import { DEFAULT_SLAB, floorElevation } from '../lib/floors';
@@ -52,7 +53,7 @@ import { doorFrame, openingHeight, openingSill, placeOpenings } from '../lib/wal
 import { structureAt } from '../lib/structure';
 import { elementsOn, faceSize } from '../lib/walls/faces';
 import { wallSegments } from '../lib/walls/model';
-import { useEditor } from '../stores/editor';
+import { useEditor, type Mode } from '../stores/editor';
 import type { BoxType, El, ElKind, Floor, Opening, Wall, WireKind, WiringSettings } from '../types';
 
 const ed = useEditor();
@@ -72,6 +73,7 @@ function setDefaultHeight(key: HeightSetting, meters: number | null) {
 // ---- tabs
 const TABS: Record<typeof ed.mode, [Tab, string][]> = {
   plan: [['item', 'Item'], ['floor', 'Floor'], ['materials', 'Materials'], ['view', 'View']],
+  ceiling: [['item', 'Item'], ['ceilings', 'Ceilings'], ['materials', 'Materials'], ['view', 'View']],
   wiring: [['item', 'Item'], ['summary', 'Summary'], ['setup', 'Setup'], ['cables', 'Cables'], ['view', 'View']],
 };
 const side = ref<HTMLElement>();
@@ -214,9 +216,18 @@ const areaContents = computed(() => {
   };
   return COUNT_ROWS.map(([key, label]) => ({ label, n: countOf(key) })).filter((r) => r.n);
 });
+// ---- ceilings
+const selCeiling = computed(() => ed.selectedCeiling);
+const ceilingParts = computed(() => ed.ceilings.filter((c) => !c.shaft));
+const selCeilingSeparator = computed(() => (ed.selection?.type === 'ceilingSeparator' ? design.value.ceilingSeparators?.find((s) => s.id === ed.selection!.id) : undefined));
+const ceilingSeparated = computed(() => (selCeilingSeparator.value ? separatorSides(ed.ceilings, selCeilingSeparator.value) : null));
+const levelText = (c: { drop: number; level: number }) => (c.drop ? `−${len(c.drop)} · ${len(c.level)}` : len(c.level));
+function setDrop(m: number | null) {
+  if (selCeiling.value) ed.setCeilingDrop(selCeiling.value, Math.min(mostDrop(floor.value), Math.max(0, m ?? 0)));
+}
 const selSeparator = computed(() => (ed.selection?.type === 'separator' ? design.value.separators?.find((s) => s.id === ed.selection!.id) : undefined));
 const separated = computed(() => (selSeparator.value ? separatorSides(ed.areas, selSeparator.value) : null));
-const separatorLength = computed(() => (selSeparator.value?.points ?? []).reduce((sum, p, i, all) => (i ? sum + dist(all[i - 1], p) : 0), 0) * scale.value);
+const separatorLength = computed(() => (selSeparator.value?.points ?? selCeilingSeparator.value?.points ?? []).reduce((sum, p, i, all) => (i ? sum + dist(all[i - 1], p) : 0), 0) * scale.value);
 // ---- columns and beams
 const COLUMN_SHAPES = [{ value: 'rect' as const, label: 'Rectangular' }, { value: 'round' as const, label: 'Round' }];
 const selColumn = computed(() => (ed.selection?.type === 'column' ? design.value.columns?.find((c) => c.id === ed.selection!.id) : undefined));
@@ -249,6 +260,7 @@ const openingGaps = computed(() => {
   return at ? [at.from, dist(at.seg.a, at.seg.b) - at.to].map((d) => len(d * scale.value)).join(' / ') : '';
 });
 /** What is in the way of the selected door or window. */
+const openingTop = computed(() => (openingAt.value ? levelOver(openingAt.value, floor.value) : floor.value.ceiling_height));
 const openingMeets = computed(() => (openingAt.value ? structureAt(openingAt.value, design.value) : { column: false, beam: 0 }));
 const OPENING_LABEL: Record<Opening['type'], string> = { door: 'Door', window: 'Window', roller: 'Roller door' };
 const OPENING_TYPES = (['door', 'window', 'roller'] as const).map((value) => ({ value, label: value === 'roller' ? 'Roller' : OPENING_LABEL[value] }));
@@ -360,6 +372,7 @@ const COLORS: [WireKind, string][] = [
 const LAYERS: [keyof typeof ed.view, string][] = [
   ['walls', 'Walls'],
   ['structure', 'Columns & beams'],
+  ['ceilings', 'Ceilings'],
   ['openings', 'Doors & windows'],
   ['rooms', 'Room names'],
   ['areas', 'Areas'],
@@ -378,7 +391,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
 
 <template>
   <div ref="side" class="side-in">
-    <TabBar :label="ed.mode === 'plan' ? 'Plan panel' : 'Wiring panel'" :tabs="TABS[ed.mode].map(([value, label]) => ({ value, label, ...(value === 'summary' && issues ? { badge: issues, badgeTitle: `${issues} to look at` } : {}) }))" :model-value="tab" @update:model-value="openTab" />
+    <TabBar :label="{ plan: 'Plan panel', ceiling: 'Ceiling panel', wiring: 'Wiring panel' }[ed.mode]" :tabs="TABS[ed.mode].map(([value, label]) => ({ value, label, ...(value === 'summary' && issues ? { badge: issues, badgeTitle: `${issues} to look at` } : {}) }))" :model-value="tab" @update:model-value="openTab" />
     <div :key="ed.mode + tab" class="scroll" role="tabpanel">
     <template v-if="tab === 'item'">
     <section v-if="selFace && faceInfo" class="panel">
@@ -548,6 +561,29 @@ const LAYERS: [keyof typeof ed.view, string][] = [
       <div class="buttons"><button type="button" class="btn small quiet danger" @click="ed.removeSelection()">Delete</button></div>
     </section>
 
+    <section v-else-if="selCeiling" class="panel">
+      <h3>Ceiling · {{ selCeiling.name }}</h3>
+      <LengthInput :key="selCeiling.key" label="Lowered by" title="From the slab down" :value="selCeiling.drop" :min="0" :max="mostDrop(floor)" :step="0.05" @change="setDrop" />
+      <AppAlert v-if="selCeiling.drop && selCeiling.beam" tone="warning">A beam comes out {{ len(selCeiling.beam - selCeiling.drop) }} below this ceiling.</AppAlert>
+      <div v-if="selCeiling.beam && selCeiling.beam <= mostDrop(floor)" class="buttons"><button type="button" class="btn small" @click="setDrop(selCeiling.beam)">Lower to hide the beam ({{ len(selCeiling.beam) }})</button></div>
+      <dl class="values">
+        <div><dt>Height under it</dt><dd>{{ len(selCeiling.level) }}</dd></div>
+        <div><dt>Surface</dt><dd>{{ sizeText(selCeiling.laid.size, floor) }}</dd></div>
+      </dl>
+      <p class="hint how">0 for no lowered ceiling. To give a part of the room another height, divide it with a separator first.</p>
+    </section>
+
+    <section v-else-if="selCeilingSeparator && ceilingSeparated" class="panel">
+      <h3>Ceiling separator</h3>
+      <AppAlert v-if="!ceilingSeparated.divides" tone="warning">It does not divide anything: the same ceiling is on both sides. Drag its ends onto walls or other separators.</AppAlert>
+      <dl class="values">
+        <template v-if="ceilingSeparated.divides"><div v-for="c in ceilingSeparated.areas" :key="c.key"><dt>{{ c.name }}</dt><dd>{{ levelText(c) }}</dd></div></template>
+        <div><dt>Length</dt><dd>{{ len(separatorLength, !!floor.scale) }}</dd></div>
+      </dl>
+      <p class="hint">Only divides the ceiling, not the room. Drag its points to change it.</p>
+      <div class="buttons"><button type="button" class="btn small quiet danger" @click="ed.removeSelection()">Delete</button></div>
+    </section>
+
     <section v-else-if="selDimension" class="panel">
       <h3>Dimension</h3>
       <dl class="values"><div><dt>{{ DIRECTION_LABEL[selDimension.dir] }}</dt><dd>{{ len(selDimension.length * scale, !!floor.scale) }}</dd></div></dl>
@@ -587,6 +623,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
       <LengthInput v-if="selOpening.type === 'window'" label="Sill height" :value="openingSill(selOpening)" :min="0" :step="0.05" @change="(m) => editOpening({ sill: m !== null && m >= 0 ? m : null })" />
       <AppAlert v-if="openingSill(selOpening) + openingHeight(selOpening) > floor.ceiling_height" tone="danger">Higher than the ceiling ({{ len(floor.ceiling_height) }}).</AppAlert>
       <AppAlert v-else-if="openingMeets.beam && openingSill(selOpening) + openingHeight(selOpening) > floor.ceiling_height - openingMeets.beam + 1e-6" tone="danger">Higher than the underside of the beam above it ({{ len(floor.ceiling_height - openingMeets.beam) }}).</AppAlert>
+      <AppAlert v-else-if="openingSill(selOpening) + openingHeight(selOpening) > openingTop + 1e-6" tone="danger">Higher than the lowered ceiling beside it ({{ len(openingTop) }}).</AppAlert>
       <AppAlert v-if="openingMeets.column" tone="danger">There is a column in it.</AppAlert>
       <label v-if="selOpening.type === 'roller'" class="check" title="Has a motor, which gets its own cable from the main box.">
         <input type="checkbox" :checked="!selOpening.manual" @change="(e) => editOpening({ manual: !(e.target as HTMLInputElement).checked || undefined })" /><span>Automatic<small>Needs power.</small></span>
@@ -629,7 +666,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
     </section>
     <section v-if="!itemKey" class="panel">
       <h3>Nothing selected</h3>
-      <p class="muted">{{ ed.mode === 'plan' ? 'Click a wall, separator, column, beam, dimension, door, window, area or room name on the plan to see and change it here.' : 'Click a socket, light, switch, box or cable on the plan to see and change it here.' }}</p>
+      <p class="muted">{{ ed.mode === 'plan' ? 'Click a wall, separator, column, beam, dimension, door, window, area or room name on the plan to see and change it here.' : ed.mode === 'ceiling' ? 'Click a part of the ceiling to lower it, or a separator or beam to change it.' : 'Click a socket, light, switch, box or cable on the plan to see and change it here.' }}</p>
     </section>
     </fieldset>
     <!-- Ways to other places stay when nothing can be changed. -->
@@ -697,6 +734,22 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         <dl class="values"><div v-for="f in others" :key="f.id"><dt>{{ f.name }}</dt><dd :class="{ warning: !linedUp(ground, f) }">{{ linedUp(ground, f) ? 'Lined up' : 'Not lined up' }}</dd></div></dl>
         <p class="hint how">Risers must be in the same place on every floor. A floor started as a copy is lined up already. For the others, mark the same point, such as an outer corner of the house, here and on {{ floor.id === ground.id ? 'that floor' : ground.name }}.</p>
         <button type="button" class="btn small block" :class="{ success: ed.tool === 'anchor' }" @click="ed.setTool('anchor')">{{ design.anchor ? 'Move matching point' : 'Mark matching point' }}</button>
+      </section>
+    </fieldset>
+
+    <!-- ceiling stage -->
+    <fieldset v-else-if="tab === 'ceilings'" class="edits" :disabled="ed.readOnly">
+      <section class="panel">
+        <h3>Ceilings</h3>
+        <table v-if="ceilingParts.length" class="table">
+          <thead><tr><th>Part</th><th class="num">Lowered · height</th></tr></thead>
+          <tbody>
+            <tr v-for="c in ceilingParts" :key="c.key" class="opens" title="Show on the plan" @click="ed.setTool('select'), (ed.selection = { type: 'ceiling', id: c.key })"><td><a href="#" @click.prevent>{{ c.name }}</a></td><td class="num">{{ levelText(c) }}</td></tr>
+          </tbody>
+        </table>
+        <p v-else class="hint">None yet. A ceiling needs walls all around it, without gaps; doors and windows are fine.</p>
+        <p class="hint">The slab is {{ len(floor.ceiling_height) }} above the floor. Click a part to lower its ceiling.</p>
+        <div class="buttons"><button type="button" class="btn small" :class="{ success: ed.tool === 'ceilingSeparator' }" title="Divides the ceiling of a room, to give its parts different heights" @click="ed.setTool('ceilingSeparator')">Draw a separator</button></div>
       </section>
     </fieldset>
 

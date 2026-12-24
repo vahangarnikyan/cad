@@ -13,14 +13,17 @@ import { effectiveScale } from './wiring';
  * around it wears it, as with labels. When walls change, carryFlooring puts it in the area that came in its place.
  */
 
-/** The floor of an area as it is laid: with the half of each doorway that is on its side. */
-export interface Ground {
-  area: Area;
+/** A flat surface that takes a finish: a floor, or a ceiling. */
+export interface Laid {
   regions: Region[];
-  /** In m², with the doorways. */
+  /** In m². */
   size: number;
   /** Where a pattern goes, and the rectangle around the area that way, without the doorways. */
   frame: Frame;
+}
+/** The floor of an area as it is laid: with the half of each doorway that is on its side. */
+export interface Ground extends Laid {
+  area: Area;
 }
 interface Frame {
   scale: number;
@@ -36,7 +39,7 @@ interface Frame {
 const dot = (p: Pt, q: Pt) => p.x * q.x + p.y * q.y;
 
 /** A pattern follows the direction that most of the walls have, at most 45 degrees away from the plan's own. */
-function frameOf({ outline }: AreaShape, scale: number): Frame {
+export function frameOf({ outline }: AreaShape, scale: number): Frame {
   const quarter = Math.PI / 2;
   const sides = outline.map((a, i) => {
     const b = outline[(i + 1) % outline.length];
@@ -95,14 +98,14 @@ export function rimOf(regions: Region[], width: number): Region[] {
 export const perimeterOf = ({ outline }: AreaShape, scale: number) => outline.reduce((sum, a, i) => sum + dist(a, outline[(i + 1) % outline.length]), 0) * scale;
 
 /** How far along a line of sight it meets the floor from above, in steps of `way`; null when it does not. In meters, as seen from the floor. */
-export function hitGround({ regions, frame }: Ground, eye: Pt & { z: number }, way: Pt & { z: number }): number | null {
+export function hitGround({ regions, frame }: Laid, eye: Pt & { z: number }, way: Pt & { z: number }): number | null {
   if (way.z > -1e-9 || eye.z <= 0) return null;
   const t = -eye.z / way.z;
   return isInside(ringsOf(regions), { x: (eye.x + way.x * t) / frame.scale, y: (eye.y + way.y * t) / frame.scale }) ? t : null;
 }
 
 /** The part of a floor within a rectangle in its frame. */
-export function withinRect({ regions, frame }: Ground, { x1, x2, y1, y2 }: Rect): Region[] {
+export function withinRect({ regions, frame }: Laid, { x1, x2, y1, y2 }: Rect): Region[] {
   const { scale, right, up, from } = frame;
   const onPlan = (x: number, y: number): Pt => ({ x: (right.x * (x + from.x) + up.x * (y + from.y)) / scale, y: (right.y * (x + from.x) + up.y * (y + from.y)) / scale });
   return regionsOf(ClipType.Intersection, regions.flatMap(pathsOf), [toSteps([onPlan(x1, y1), onPlan(x2, y1), onPlan(x2, y2), onPlan(x1, y2)])]);
@@ -115,7 +118,7 @@ export interface Part extends Rect {
   size: number;
 }
 /** Cuts rectangles, in the frame, out of a floor. Gives what is left of each, in pieces. */
-export function cutter({ regions, frame }: Ground): (x1: number, y1: number, x2: number, y2: number) => Part[] {
+export function cutter({ regions, frame }: Laid): (x1: number, y1: number, x2: number, y2: number) => Part[] {
   const rings = ringsOf(regions).map((ring) => ring.map((p) => inFrame(frame, p)));
   // The same way round as pathsOf gives them, whatever the frame does to that.
   const paths: Paths64 = regions.flatMap((r) => pathsOf(r).map((path) => fromSteps(path).map((p) => inFrame(frame, p)).map((p) => ({ x: Math.round(p.x * FINE), y: Math.round(p.y * FINE) }))));
@@ -138,27 +141,29 @@ export function cutter({ regions, frame }: Ground): (x1: number, y1: number, x2:
   };
 }
 /** The rectangle around a floor in its frame, doorways included. */
-export function reachOf({ regions, frame }: Ground) {
+export function reachOf({ regions, frame }: Laid) {
   const points = regions.flatMap((r) => r.outline.map((p) => inFrame(frame, p)));
   const [xs, ys] = [points.map((p) => p.x), points.map((p) => p.y)];
   return { x1: Math.min(...xs), x2: Math.max(...xs), y1: Math.min(...ys), y2: Math.max(...ys) };
 }
 
 // ---- which area wears what
-/** The finish of each area, by its key. When there are several in one, the first counts. */
-export function flooringOn(areas: Area[], list: Flooring[]): Map<string, Flooring> {
-  const out = new Map<string, Flooring>();
+/** What is tied to each area by a point, by the key of the area. When there are several in one, the first counts. */
+export function wornBy<T extends Pt>(areas: (AreaShape & { key: string })[], list: T[]): Map<string, T> {
+  const out = new Map<string, T>();
   for (const f of list) {
     const key = areaAt(areas, f)?.key;
     if (key !== undefined && !out.has(key)) out.set(key, f);
   }
   return out;
 }
-const copyOf = (texture: NonNullable<Look['texture']>) => ({ ...texture });
+/** The finish of each area, by its key. */
+export const flooringOn = (areas: Area[], list: Flooring[]) => wornBy(areas, list);
+export const textureCopy = (texture: NonNullable<Look['texture']>) => ({ ...texture });
 /** The finishes with these areas done in another way, or in none. areas: all of the floor. */
 export function withFlooring(list: Flooring[], areas: Area[], on: Area[], look: Look | null): Flooring[] {
   const seen = new Set([...flooringOn(areas, list)].filter(([key]) => !on.some((a) => a.key === key)).map(([, f]) => f));
-  const added = look ? on.map(({ at }): Flooring => ({ id: uid(), x: at.x, y: at.y, ...(look.color && { color: look.color }), ...(look.texture && { texture: copyOf(look.texture) }) })) : [];
+  const added = look ? on.map(({ at }): Flooring => ({ id: uid(), x: at.x, y: at.y, ...(look.color && { color: look.color }), ...(look.texture && { texture: textureCopy(look.texture) }) })) : [];
   // Those in no area wait for their walls to be closed again.
   return [...list.filter((f) => seen.has(f) || !areaAt(areas, f)), ...added];
 }
@@ -166,11 +171,11 @@ export function withFlooring(list: Flooring[], areas: Area[], on: Area[], look: 
 /** Less than this part of the smaller one in common: they have nothing to do with each other. */
 const SHARED = 0.1;
 /** The finishes after the areas changed. */
-export const carryFlooring = (list: Flooring[], before: AreaShape[], after: AreaShape[]) => carryPoints(list, before, after, (f) => ({ ...f, ...(f.texture && { texture: copyOf(f.texture) }) }));
+export const carryFlooring = (list: Flooring[], before: AreaShape[], after: AreaShape[]) => carryPoints(list, before, after, (f) => ({ ...f, ...(f.texture && { texture: textureCopy(f.texture) }) }));
 /** The shafts after the areas changed. */
 export const carryShafts = (list: Shaft[], before: AreaShape[], after: AreaShape[]) => carryPoints(list, before, after, (s) => ({ ...s }));
 /** What is tied to areas by a point, after they changed: each area has that of the old one it shares the most with, so both halves of a divided one keep it. */
-function carryPoints<T extends { id: string; x: number; y: number }>(list: T[], before: AreaShape[], after: AreaShape[], copy: (one: T) => T): T[] {
+export function carryPoints<T extends { id: string; x: number; y: number }>(list: T[], before: AreaShape[], after: AreaShape[], copy: (one: T) => T): T[] {
   const shapeOf = (areas: AreaShape[]) => JSON.stringify(areas.map((a) => [a.outline, a.holes]));
   if (!list.length || shapeOf(before) === shapeOf(after)) return list;
   const sized = (areas: AreaShape[]) => areas.map((area) => ({ area, paths: pathsOf(area) })).map((x) => ({ ...x, size: Math.abs(areaPaths(x.paths)) }));

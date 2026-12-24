@@ -1,6 +1,7 @@
 import type { El, Floor, Pt, Wall, WallSeg } from '../../types';
 import { footprint, type Area } from '../areas';
-import { stretchesInside } from '../regions';
+import { loweredParts } from '../ceilings';
+import { ringsOf, stretchesInside } from '../regions';
 import { beamShapes, columnSides } from '../structure';
 import { effectiveScale } from '../wiring';
 import { buildJoints, wallOutlines } from './joints';
@@ -25,7 +26,7 @@ export interface Face {
   /** The segments it is on, the one with the most of it first. */
   segs: WallSeg[];
   openings: FaceOpening[];
-  /** Where it ends at the top, from its start to its end: under a beam, lower than elsewhere. */
+  /** Where it ends at the top, from its start to its end: under a beam or a lowered ceiling, lower than elsewhere. */
   tops: FaceTop[];
 }
 /** Along the face from a, in plan units; top: up from the floor, in meters. */
@@ -58,7 +59,10 @@ export function wallFaces(floor: Floor, areas: Area[]): Face[] {
   if (!edges.length) return [];
   const scale = effectiveScale(floor);
   const placed = placeOpenings(openings, walls);
-  const covers: Cover[] = beamShapes(floor.design.beams).map(({ beam, region }) => ({ rings: [region.outline], top: Math.max(0, floor.ceiling_height - beam.depth) }));
+  const covers: Cover[] = [
+    ...beamShapes(floor.design.beams).map(({ beam, region }) => ({ rings: [region.outline], top: Math.max(0, floor.ceiling_height - beam.depth) })),
+    ...loweredParts(floor).map((p) => ({ rings: ringsOf(p.regions), top: p.level })),
+  ];
   const rings = [
     ...areas.flatMap((area) => [area.outline, ...area.holes].map((ring) => ({ area, ring }))),
     ...footprint({ walls, separators, columns }).map((ring) => ({ area: null, ring })),
@@ -93,7 +97,7 @@ interface Cover {
 const BESIDE = 2;
 function topsOf(a: Pt, b: Pt, normal: Pt, covers: Cover[], height: number): FaceTop[] {
   const length = Math.hypot(b.x - a.x, b.y - a.y);
-  // A beam in the wall cuts the wall itself; one along it covers the face.
+  // A beam in the wall cuts the wall itself; one along it covers the face, and so does a ceiling.
   const lines = [1, -1].map((side) => [a, b].map((p) => ({ x: p.x + normal.x * BESIDE * side, y: p.y + normal.y * BESIDE * side })));
   const found = covers.flatMap(({ rings, top }) => lines.flatMap(([p, q]) => stretchesInside(rings, p, q).map(([from, to]) => ({ from, to, top }))));
   const cuts = [...new Set([0, length, ...found.flatMap((x) => [x.from, x.to])])].sort((x, y) => x - y);

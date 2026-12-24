@@ -45,15 +45,15 @@ export const isOnWall = (p: Pt, joints: Joints) => hostsOf(p, joints.segs).lengt
 /**
  * Where a point of a separator goes from p. On walls that is the centerline or one of the two faces, first of all where
  * they end or cross; on other separators the line itself. Otherwise it is lined up with its neighbours.
- * points: more places to go to, like corners. landed: on a wall, a separator or one of the points.
+ * points: more places to go to, like corners. more: columns and beams, as walls. landed: on a wall, a separator or one of the points.
  */
-export function snapSeparator(p: Pt, walls: Wall[], separators: Separator[], neighbours: Pt[], reach: number, points: Pt[] = []): { pt: Pt; landed: boolean } {
+export function snapSeparator(p: Pt, walls: Wall[], separators: Separator[], neighbours: Pt[], reach: number, points: Pt[] = [], more: Wall[] = []): { pt: Pt; landed: boolean } {
   if (reach <= 0) return { pt: p, landed: false };
   type Line = { a: Pt; b: Pt };
   const lines = new Map<string, Line[]>();
   const key = (s: WallSeg) => s.wall.id + ':' + s.index;
   // As drawn. Separators stay out of this, because walls would get other corners where one ends.
-  for (const { seg, points: [am, a, ap, bm, b, bp] } of wallOutlines(buildJoints(walls))) lines.set(key(seg), [{ a, b }, { a: ap, b: bm }, { a: am, b: bp }]);
+  for (const { seg, points: [am, a, ap, bm, b, bp] } of [walls, more].flatMap((list) => wallOutlines(buildJoints(list)))) lines.set(key(seg), [{ a, b }, { a: ap, b: bm }, { a: am, b: bp }]);
   const others = asWalls(separators);
   for (const seg of wallSegments(others)) lines.set(key(seg), [seg]);
 
@@ -68,7 +68,7 @@ export function snapSeparator(p: Pt, walls: Wall[], separators: Separator[], nei
   const point = [...near.flatMap((l) => [l.a, l.b]), ...crossings, ...points].filter((q) => dist(p, q) < reach).sort((a, b) => dist(p, a) - dist(p, b))[0];
   if (point) return { pt: { x: point.x, y: point.y }, landed: true };
 
-  const body = snapToBody(p, [...walls, ...others], reach);
+  const body = snapToBody(p, [...walls, ...more, ...others], reach);
   if (!body) return { pt: alignSquare(p, neighbours, reach), landed: false };
   const line = [...lines.get(key(body.seg))!].sort((l, m) => gap(l, p) - gap(m, p))[0];
   const { pt } = projectOnSegment(p, line.a, line.b);
