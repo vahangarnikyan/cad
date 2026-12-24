@@ -72,13 +72,14 @@ export function structureAt({ a, b }: Pick<PlacedOpening, 'a' | 'b'>, { columns,
 
 /**
  * Where a column goes from p: with its middle on the line of a wall, or with a side in line with one of its faces, on
- * either side of that; near a corner, for both walls. turn: it takes the direction of the wall.
+ * either side of that; near a corner, for both walls. turn: it takes the direction of the wall. Its middle also goes in line
+ * with those of other columns, however far away, and onto the middle of a beam; a wall it is at comes first.
  */
-export function snapColumn(p: Pt, column: Omit<Column, 'id' | 'x' | 'y'>, walls: Wall[], reach: number, turn: boolean): { x: number; y: number; rot: number } {
+export function snapColumn(p: Pt, column: Omit<Column, 'id' | 'x' | 'y'>, walls: Wall[], reach: number, turn: boolean, { columns = [], beams = [] }: Pick<FloorDesign, 'columns' | 'beams'> = {}): { x: number; y: number; rot: number } {
   const free = { x: p.x, y: p.y, rot: column.rot };
   if (reach <= 0) return free;
   const size = Math.max(column.width, column.shape === 'round' ? 0 : column.depth) / 2;
-  const near = wallSegments(walls)
+  const nearTo = (list: Wall[]) => wallSegments(list)
     .flatMap((s) => {
       const len = dist(s.a, s.b);
       if (!len) return [];
@@ -89,15 +90,15 @@ export function snapColumn(p: Pt, column: Omit<Column, 'id' | 'x' | 'y'>, walls:
       return along < -room || along > len + room || Math.abs(across) > room ? [] : [{ s, u, across }];
     })
     .sort((x, y) => Math.abs(x.across) - Math.abs(y.across));
-  if (!near.length) return free;
+  const near = nearTo(walls);
   let rot = column.rot;
-  if (turn && column.shape === 'rect') {
+  if (near.length && turn && column.shape === 'rect') {
     const angle = (Math.atan2(near[0].u.y, near[0].u.x) * 180) / Math.PI;
     rot = angle - 90 * Math.round(angle / 90);
   }
   const [w, d] = axesOf({ rot });
   /** The lines that its middle can go on, as a normal and a distance, by how far they are from p. */
-  const lines = near
+  const byWalls = near
     .flatMap(({ s, u, across }) => {
       const n = { x: -u.y, y: u.x };
       const half = column.shape === 'round' ? column.width / 2 : (Math.abs(w.x * n.x + w.y * n.y) * column.width + Math.abs(d.x * n.x + d.y * n.y) * column.depth) / 2;
@@ -106,7 +107,14 @@ export function snapColumn(p: Pt, column: Omit<Column, 'id' | 'x' | 'y'>, walls:
     })
     .filter((l) => l.gap < reach)
     .sort((x, y) => x.gap - y.gap);
-  const [first] = lines;
+  const inLine = [
+    ...nearTo(beamsAsWalls(beams)).map(({ s, u, across }) => ({ n: { x: -u.y, y: u.x }, d: s.a.y * u.x - s.a.x * u.y, gap: Math.abs(across) })),
+    ...columns.flatMap((c) => axesOf(c).map((n) => ({ n, d: c.x * n.x + c.y * n.y, gap: Math.abs((p.x - c.x) * n.x + (p.y - c.y) * n.y) }))),
+  ]
+    .filter((l) => l.gap < reach)
+    .sort((x, y) => x.gap - y.gap);
+  const first = byWalls[0] ?? inLine[0];
+  const lines = [...byWalls, ...inLine].sort((x, y) => x.gap - y.gap);
   if (!first) return { ...free, rot };
   const off = first.d - (p.x * first.n.x + p.y * first.n.y);
   const on = { x: p.x + first.n.x * off, y: p.y + first.n.y * off, rot };
@@ -114,4 +122,18 @@ export function snapColumn(p: Pt, column: Omit<Column, 'id' | 'x' | 'y'>, walls:
   if (!second) return on;
   const det = first.n.x * second.n.y - first.n.y * second.n.x;
   return { x: (first.d * second.n.y - second.d * first.n.y) / det, y: (first.n.x * second.d - second.n.x * first.d) / det, rot };
+}
+
+/** From the nearest columns that one at p is exactly in line with, one for each direction. */
+export function columnGuides(p: Pt, columns: Column[]): { from: Pt; to: Pt }[] {
+  const found = columns
+    .flatMap((c) => axesOf(c).flatMap((n) => {
+      const away = { x: p.x - c.x, y: p.y - c.y };
+      const far = Math.hypot(away.x, away.y);
+      return far > 1 && Math.abs(away.x * n.x + away.y * n.y) < 0.01 ? [{ c, n, far }] : [];
+    }))
+    .sort((a, b) => a.far - b.far);
+  return found
+    .filter((x, i) => !found.slice(0, i).some((y) => Math.abs(x.n.x * y.n.y - x.n.y * y.n.x) < 0.01))
+    .map(({ c }) => ({ from: { x: c.x, y: c.y }, to: { x: p.x, y: p.y } }));
 }

@@ -15,7 +15,7 @@ import { spreadCables } from '../lib/lanes';
 import { placement } from '../lib/risers';
 import { lengthText, parseLength, toUnit } from '../lib/units';
 import { surroundings } from '../lib/routing';
-import { beamShapes, beamsAsWalls, columnOutline, columnsAsWalls, snapColumn } from '../lib/structure';
+import { beamShapes, beamsAsWalls, columnGuides, columnOutline, columnsAsWalls, snapColumn } from '../lib/structure';
 import { attachEnds } from '../lib/ports';
 import { groupOf, switchRole } from '../lib/switches';
 import { buildJoints, wallOutlines } from '../lib/walls/joints';
@@ -324,15 +324,22 @@ const beamTool = useWallTool({ tool: 'beam', snapTo: (p, from, reach) => snapBea
 const { start: beamStart, preview: beamEnd, target: beamTarget } = beamTool;
 const beamDrag = useBeamDrag({ snapTo: snapBeam, reach: snapR });
 const { selected: selectedBeam } = beamDrag;
-/** What the Column tool places, at p. */
-const columnAt = (p: Pt, column: Parameters<typeof snapColumn>[1], turn: boolean) => snapColumn(p, column, design.value.walls, altDown.value ? 0 : snapR.value, turn);
+/** Where a column goes at p. id: of the one that is dragged, which does not snap to itself. */
+const columnAt = (p: Pt, column: Parameters<typeof snapColumn>[1], turn: boolean, id?: string) =>
+  snapColumn(p, column, design.value.walls, altDown.value ? 0 : snapR.value, turn, { columns: design.value.columns?.filter((c) => c.id !== id), beams: design.value.beams });
 const toolColumn = computed(() => {
   const { shape, width, depth, rot } = ed.toolOpts.column;
   return { shape, width: width / scale.value, depth: depth / scale.value, rot };
 });
-const columnGhost = computed(() => {
-  if (ed.tool !== 'column' || !hover.value) return null;
-  return pathOf(columnOutline({ ...toolColumn.value, ...columnAt(hover.value, toolColumn.value, true) }));
+const placedColumn = computed(() => (ed.tool === 'column' && hover.value ? { ...toolColumn.value, ...columnAt(hover.value, toolColumn.value, true) } : null));
+const columnGhost = computed(() => placedColumn.value && pathOf(columnOutline(placedColumn.value)));
+/** The id of the column that is dragged. */
+const draggedColumn = ref<string | null>(null);
+/** Lines to the columns that the one being placed or dragged is in line with. */
+const columnLines = computed(() => {
+  const all = design.value.columns ?? [];
+  const moving = placedColumn.value ?? all.find((c) => c.id === draggedColumn.value);
+  return moving && !altDown.value ? columnGuides(moving, all.filter((c) => c.id !== draggedColumn.value)) : [];
 });
 const separatorTool = useWallTool({ tool: 'separator', snapTo: (p, from, reach) => snapSeparator(p, design.value.walls, design.value.separators ?? [], from ? [from] : [], reach), add: ed.addSeparatorPiece, hover, shiftDown, upp, reach: snapR });
 /** Where levels change in a room is often along a beam or a column. */
@@ -620,8 +627,9 @@ function onMove(e: PointerEvent) {
     if (!drag.started && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return;
     begin(drag);
     const { id, dx, dy } = drag;
+    draggedColumn.value = id;
     // With its own direction: it was turned that way for a reason.
-    design.value.columns = design.value.columns?.map((c) => (c.id === id ? { ...c, ...columnAt({ x: p.x + dx, y: p.y + dy }, c, false) } : c));
+    design.value.columns = design.value.columns?.map((c) => (c.id === id ? { ...c, ...columnAt({ x: p.x + dx, y: p.y + dy }, c, false, id) } : c));
   } else if (drag.type === 'separator') {
     separatorDrags[drag.kind].move(p, e);
   } else if (drag.type === 'dimension') {
@@ -643,6 +651,7 @@ function onUp(e?: PointerEvent) {
   else if (drag?.type === 'beam') beamDrag.end();
   else if (drag?.type === 'dimension') dimensionDrag.end();
   drag = null;
+  draggedColumn.value = null;
   panning.value = false;
   ed.endGesture();
 }
@@ -789,7 +798,7 @@ const hint = computed(() => {
   if (ed.linkingSwitchId) return 'Click lights and fans to link or unlink them · Esc when done';
   if (ed.tool === 'connect') return ed.connectFromId ? 'Now click what should feed it' : 'Click the element to re-feed';
   if (ed.tool === 'wall') return wallTool.start.value ? 'Click to add a point · click an existing point or wall to finish · Esc to stop · Shift for free angle' : 'Click to start a wall';
-  if (ed.tool === 'column') return 'Click to place a column · snaps to walls and corners · hold Alt to place freely · Esc when done';
+  if (ed.tool === 'column') return 'Click to place a column · snaps to walls, beams and in line with other columns · hold Alt to place freely · Esc when done';
   if (ed.tool === 'beam') return beamTool.start.value ? 'Click to add a point · click a wall, column or beam to finish · Esc to stop · Shift for free angle' : 'Click the wall or column where the beam starts';
   if (ed.tool === 'separator') return separatorTool.start.value ? 'Click to add a bend · click a wall or another separator to finish · Esc to stop · Shift for free angle' : 'Click a wall where one area ends and the next begins';
   if (ed.tool === 'ceilingSeparator') return ceilingTool.start.value ? 'Click to add a bend · click a wall, beam or separator to finish · Esc to stop · Shift for free angle' : 'Click a wall where the ceiling changes its height';
@@ -1031,8 +1040,8 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
       <g v-if="separatorDraft.target" class="snap-marks">
         <circle class="hit" :cx="separatorDraft.target.x" :cy="separatorDraft.target.y" :r="6 * upp" />
       </g>
-      <g v-if="alignGuides.length" class="align-guides">
-        <template v-for="(g, i) in alignGuides" :key="i">
+      <g v-if="alignGuides.length || columnLines.length" class="align-guides">
+        <template v-for="(g, i) in [...alignGuides, ...columnLines]" :key="i">
           <line :x1="g.from.x" :y1="g.from.y" :x2="g.to.x" :y2="g.to.y" />
           <circle :cx="g.to.x" :cy="g.to.y" :r="5 * upp" />
         </template>

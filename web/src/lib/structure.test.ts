@@ -6,7 +6,7 @@ import { sizeOf, stretchesInside } from './regions';
 import { facePanels } from './space/faces';
 import { beamPrisms, columnPrisms, wallPrisms } from './space/walls';
 import type { Prism } from './space/place';
-import { snapColumn, structureAt } from './structure';
+import { columnGuides, snapColumn, structureAt } from './structure';
 import { faceSize, wallFaces } from './walls/faces';
 import { carryFinishes, finishesOn, withFinish } from './walls/finishes';
 import { placeOpenings } from './walls/openings';
@@ -77,6 +77,35 @@ describe('columns', () => {
     const slanted: Wall = { id: 's', points: [{ x: 0, y: 0 }, { x: 300, y: 300 }], thickness: [20] };
     const on = snapColumn({ x: 151, y: 149 }, size, [slanted], 8, true);
     expect([on.x, on.y, Math.abs(on.rot)].map((v) => +v.toFixed(3))).toEqual([150, 150, 45]);
+  });
+});
+
+describe('a column in line with others', () => {
+  const size = { shape: 'rect' as const, width: 40, depth: 40, rot: 0 };
+  const snap = (x: number, y: number, more: Parameters<typeof snapColumn>[5], reach = 8) => snapColumn({ x, y }, size, [box], reach, true, more);
+  it('goes level with one and right above another, however far away', () => {
+    expect(snap(205, 150, { columns: [column(200, 2000)] })).toMatchObject({ x: 200, y: 150 });
+    expect(snap(205, 147, { columns: [column(200, 2000), column(-900, 150, { id: 'd' })] })).toMatchObject({ x: 200, y: 150 });
+    expect(snap(220, 150, { columns: [column(200, 2000)] })).toMatchObject({ x: 220, y: 150 });
+    expect(snap(205, 150, { columns: [column(200, 2000)] }, 0)).toMatchObject({ x: 205, y: 150 });
+  });
+  it('stays at its wall while it slides in line', () => {
+    expect(snap(205, -7, { columns: [column(200, 280)] })).toMatchObject({ x: 200, y: -10 });
+    // The wall comes first, also when another column is almost level.
+    expect(snap(205, -7, { columns: [column(300, -6)] })).toMatchObject({ x: 205, y: -10 });
+  });
+  it('goes to the middle of a beam where that meets a wall', () => {
+    const at = snap(205, -7, { beams: [beam(200, -10, 200, 310)] });
+    expect([at.x, at.y]).toEqual([expect.closeTo(200), expect.closeTo(-10)]);
+  });
+  it('follows the direction of a turned column', () => {
+    const at = snap(203, 198, { columns: [column(100, 100, { rot: 45 })] });
+    expect(at.x - at.y).toBeCloseTo(0);
+  });
+  it('has a line to the nearest one in each direction', () => {
+    const others = [column(200, 900), column(200, 400, { id: 'd' }), column(900, 150, { id: 'e' }), column(333, 333, { id: 'f' })];
+    expect(columnGuides({ x: 200, y: 150 }, others)).toEqual([{ from: { x: 200, y: 400 }, to: { x: 200, y: 150 } }, { from: { x: 900, y: 150 }, to: { x: 200, y: 150 } }]);
+    expect(columnGuides({ x: 210, y: 160 }, others)).toEqual([]);
   });
 });
 
