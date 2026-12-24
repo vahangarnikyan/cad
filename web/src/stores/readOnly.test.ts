@@ -154,3 +154,37 @@ describe('the 3D view', () => {
     expect(ed.space).toBe(false);
   });
 });
+
+describe('a wall face selected in 3D', () => {
+  const open = async () => {
+    const ed = useEditor();
+    await ed.load('p');
+    ed.setSpace(true);
+    const face = ed.facesOf(ed.floor!)[0];
+    ed.selectFace({ floor: 'f', key: face.key });
+    return { ed, face };
+  };
+  it('stays when the step changes, and goes with the 3D view', async () => {
+    const { ed, face } = await open();
+    expect(ed.selectedFace?.key).toBe(face.key);
+    ed.setMode('wiring');
+    expect(ed.selectedFace?.key).toBe(face.key);
+    ed.setSpace(false);
+    expect(ed.selection).toBeNull();
+    expect(changes()).toEqual([]);
+  });
+  it('leads to its wall on the plan', async () => {
+    const { ed } = await open();
+    ed.showFaceOnPlan();
+    expect(ed.space).toBe(false);
+    expect(ed.mode).toBe('plan');
+    expect(ed.selection).toEqual({ type: 'wall', id: 'w', seg: 0 });
+  });
+  it('is no longer selected once its wall is gone', async () => {
+    editable = true;
+    const { ed } = await open();
+    ed.mutate((d) => (d.walls = []));
+    await Promise.resolve();
+    expect(ed.selection).toBeNull();
+  });
+});

@@ -63,10 +63,10 @@ function unite({ walls, separators = [] }: Outlines): PolyTree64 {
   return tree;
 }
 
-/** The outer outlines of the building: along the outside of the walls, with all that they enclose. */
-export function footprint({ walls }: Pick<FloorDesign, 'walls'>): Pt[][] {
+/** The outer outlines of the building: along the outside of the walls, with all that they enclose. With separators, also what those close off. */
+export function footprint({ walls, separators }: Outlines): Pt[][] {
   if (!walls.length) return [];
-  const tree = unite({ walls });
+  const tree = unite({ walls, separators });
   return Array.from({ length: tree.count }, (_, i) => tree.child(i).poly!.map((p) => ({ x: p.x / STEPS, y: p.y / STEPS })));
 }
 

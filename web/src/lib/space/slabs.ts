@@ -9,5 +9,5 @@ export function slabPrisms(project: Project, floor: Floor): Prism[] {
   const thickness = project.settings.slabThickness ?? DEFAULT_SLAB;
   if (thickness <= 0) return [];
   const scale = effectiveScale(floor);
-  return footprint(floor.design).map((outline) => ({ outline: outline.map((p) => toMeters(p, scale)), from: -thickness, to: 0 }));
+  return footprint({ walls: floor.design.walls }).map((outline) => ({ outline: outline.map((p) => toMeters(p, scale)), from: -thickness, to: 0 }));
 }

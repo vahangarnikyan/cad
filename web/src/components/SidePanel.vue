@@ -46,6 +46,7 @@ import {
 import { MAX_SOCKETS, canBeWireOut, isFree, isWireOut, socketCount } from '../lib/elements';
 import { dist } from '../lib/geometry';
 import { doorFrame, openingHeight, openingSill, placeOpenings } from '../lib/walls/openings';
+import { elementsOn, faceSize } from '../lib/walls/faces';
 import { wallSegments } from '../lib/walls/model';
 import { useEditor } from '../stores/editor';
 import type { BoxType, El, ElKind, Floor, Opening, Wall, WireKind, WiringSettings } from '../types';
@@ -179,6 +180,15 @@ const segLength = (w: Wall, i: number) => dist(w.points[i], w.points[i + 1]);
 function setWallThickness(meters: number | null, whole: boolean) {
   if (selWall.value && meters && meters > 0) ed.setWallThickness(selWall.value.id, whole ? 'all' : selSeg.value, meters / scale.value);
 }
+/** The wall face that was clicked in 3D. */
+const selFace = computed(() => ed.selectedFace);
+const faceInfo = computed(() => {
+  const face = selFace.value;
+  if (!face) return null;
+  const size = faceSize(face, floor.value);
+  const elements = ed.mode === 'wiring' ? elementsOn(face, design.value.elements, wallSegments(design.value.walls)) : [];
+  return { ...size, elements: elements.map((x) => ({ id: x.id, name: elementName(design.value, x), height: elementHeight(x, w.value, floor.value) })) };
+});
 const selRoom = computed(() => (ed.selection?.type === 'room' ? design.value.rooms.find((x) => x.id === ed.selection!.id) : undefined));
 const selArea = computed(() => ed.selectedArea);
 const report = computed(() => areaReport(floor.value, ed.areas));
@@ -345,7 +355,34 @@ const LAYERS: [keyof typeof ed.view, string][] = [
     <TabBar :label="ed.mode === 'plan' ? 'Plan panel' : 'Wiring panel'" :tabs="TABS[ed.mode].map(([value, label]) => ({ value, label, ...(value === 'summary' && issues ? { badge: issues, badgeTitle: `${issues} to look at` } : {}) }))" :model-value="tab" @update:model-value="openTab" />
     <div :key="ed.mode + tab" class="scroll" role="tabpanel">
     <template v-if="tab === 'item'">
-    <fieldset class="edits" :disabled="ed.readOnly">
+    <!-- Only information, so it works the same in a project that is read-only. -->
+    <section v-if="selFace && faceInfo" class="panel">
+      <h3>Wall face</h3>
+      <dl class="values">
+        <div><dt>Area</dt><dd>{{ selFace.area?.name ?? 'Outside' }}</dd></div>
+        <div><dt>Floor</dt><dd>{{ floor.name }}</dd></div>
+        <div><dt>Length</dt><dd>{{ len(faceInfo.length, !!floor.scale) }}</dd></div>
+        <div><dt>Height</dt><dd>{{ len(faceInfo.height) }}</dd></div>
+        <div><dt>Wall thickness</dt><dd>{{ len(faceInfo.thickness[0], !!floor.scale) }}<template v-if="faceInfo.thickness[1] - faceInfo.thickness[0] > 0.001"> to {{ len(faceInfo.thickness[1], !!floor.scale) }}</template></dd></div>
+        <div><dt>Surface</dt><dd>{{ sizeText(faceInfo.gross, floor) }}</dd></div>
+        <div v-if="selFace.openings.length"><dt>Without openings</dt><dd>{{ sizeText(faceInfo.net, floor) }}</dd></div>
+      </dl>
+      <template v-if="selFace.openings.length">
+        <h3>Doors and windows</h3>
+        <dl class="values">
+          <div v-for="o in selFace.openings" :key="o.at.opening.id"><dt>{{ OPENING_LABEL[o.at.opening.type] }}</dt><dd>{{ len((o.to - o.from) * scale, !!floor.scale) }} × {{ len(o.top - o.bottom) }}</dd></div>
+        </dl>
+      </template>
+      <template v-if="ed.mode === 'wiring'">
+        <h3>On this wall</h3>
+        <dl v-if="faceInfo.elements.length" class="values">
+          <div v-for="x in faceInfo.elements" :key="x.id"><dt>{{ x.name }}</dt><dd>{{ len(x.height) }} high</dd></div>
+        </dl>
+        <p v-else class="hint">No sockets, switches or boxes on this side.</p>
+      </template>
+      <div class="buttons"><button type="button" class="btn small" @click="ed.showFaceOnPlan()">Show wall in 2D</button></div>
+    </section>
+    <fieldset v-else class="edits" :disabled="ed.readOnly">
     <!-- selection -->
     <section v-if="el" class="panel">
       <h3>{{ elName }}</h3>

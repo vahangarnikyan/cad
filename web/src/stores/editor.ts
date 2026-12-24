@@ -3,6 +3,7 @@ import { computed, reactive, ref, watch } from 'vue';
 import { api } from '../api';
 import { ApiError } from '../http';
 import { useSession } from './session';
+import { wallFaces, type Face } from '../lib/walls/faces';
 import { areaOfElement, areaShapes, findAreas, nameAreas, type Area } from '../lib/areas';
 import { copyOutline, floorBelow } from '../lib/floors';
 import { groundFloor, linedUp, mapRisers, putRisers, risersOf, sourceThrough, viaRiser, wiredDesign } from '../lib/risers';
@@ -44,8 +45,8 @@ import type { BoxType, CircuitSetup, DetectionResult, Dimension, El, ElKind, Flo
 const WALL_REACH = 1;
 
 export type Tool = 'select' | 'wall' | Opening['type'] | 'calibrate' | 'ruler' | 'anchor' | 'room' | 'separator' | 'dimension' | 'connect' | ElKind;
-/** For a wall: seg is the segment that was clicked, point a selected point of the polyline. For an area: id is its key. */
-export type Selection = { type: 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator' | 'dimension'; id: string; seg?: number; point?: number } | null;
+/** For a wall: seg is the segment that was clicked, point a selected point of the polyline. For an area or a face (one side of a wall, in 3D): id is its key. */
+export type Selection = { type: 'face' | 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator' | 'dimension'; id: string; seg?: number; point?: number } | null;
 
 /** A panel in the sidebar that can be closed. id: the element it is about. */
 export interface SidePanelTab {
@@ -130,6 +131,8 @@ export const useEditor = defineStore('editor', () => {
   const showPlot = ref(false);
   /** The building in 3D instead of the plan of one floor. Nothing can be drawn there. */
   const space = ref(false);
+  /** The floor that the 3D view is about: the active one, until a wall on another floor is selected there. */
+  const spaceFloorId = ref<string | null>(null);
   const mode = ref<'plan' | 'wiring'>('plan');
   const tool = ref<Tool>('select');
   const toolOpts = reactive({ boxType: 'sockets' as BoxType, direct: false, height: null as number | null, count: 1, wireOut: { socket: false, light: false } });
@@ -204,6 +207,18 @@ export const useEditor = defineStore('editor', () => {
     if (known?.key !== key) knownAreas.set(f.id, (known = { key, areas: findAreas(f.design, effectiveScale(f)) }));
     return known!.areas;
   }
+  /** The wall faces of a floor. They are only needed in 3D, and kept until its walls, openings or areas change. */
+  const knownFaces = new Map<string, { key: string; faces: Face[] }>();
+  function facesOf(f: Floor): Face[] {
+    const key = JSON.stringify([f.design.walls, f.design.openings, f.design.separators, f.design.rooms, effectiveScale(f), f.ceiling_height]);
+    let known = knownFaces.get(f.id);
+    if (known?.key !== key) knownFaces.set(f.id, (known = { key, faces: wallFaces(f, areasOf(f)) }));
+    return known!.faces;
+  }
+  const selectedFace = computed(() => (selection.value?.type === 'face' && floor.value ? facesOf(floor.value).find((x) => x.key === selection.value!.id) ?? null : null));
+  watch(selectedFace, (face) => {
+    if (!face && selection.value?.type === 'face') selection.value = null;
+  });
   /** The selected area, or the one around the selected label. */
   const selectedArea = computed(() => {
     const sel = selection.value;
@@ -494,7 +509,7 @@ export const useEditor = defineStore('editor', () => {
     }
     converted.forEach((fid) => touch(fid));
     showPlot.value = false;
-    activeFloorId.value = p.floors[0]?.id ?? null;
+    activeFloorId.value = spaceFloorId.value = p.floors[0]?.id ?? null;
     mode.value = p.floors[0]?.design.walls.length ? 'wiring' : 'plan';
     setTool('select');
     selection.value = null;
@@ -502,7 +517,7 @@ export const useEditor = defineStore('editor', () => {
   }
   function setFloor(id: string) {
     showPlot.value = false;
-    activeFloorId.value = id;
+    activeFloorId.value = spaceFloorId.value = id;
     front.value = null;
     selection.value = null;
     setTool('select');
@@ -523,13 +538,36 @@ export const useEditor = defineStore('editor', () => {
       setTool('select');
       selection.value = null;
     }
+    if (!on && selection.value?.type === 'face') selection.value = null;
     space.value = on;
+  }
+  /** Selects a wall face in 3D, on whichever floor it is; what is shown there stays. Null for none. */
+  function selectFace(at: { floor: string; key: string } | null) {
+    if (!at) {
+      if (selection.value?.type === 'face') selection.value = null;
+      return;
+    }
+    const shown = spaceFloorId.value;
+    if (at.floor !== activeFloorId.value) setFloor(at.floor);
+    spaceFloorId.value = shown;
+    showPanel(null);
+    pickInBox(null);
+    selection.value = { type: 'face', id: at.key };
+  }
+  /** Opens the wall of the selected face on the plan, where it can be changed. */
+  function showFaceOnPlan() {
+    const seg = selectedFace.value?.segs[0];
+    if (!seg) return;
+    setSpace(false);
+    setMode('plan');
+    selection.value = { type: 'wall', id: seg.wall.id, seg: seg.index };
   }
   function setMode(m: 'plan' | 'wiring') {
     mode.value = m;
     front.value = null;
     setTool('select');
-    selection.value = null;
+    // A wall face is there in both.
+    if (selection.value?.type !== 'face') selection.value = null;
   }
 
   // ---- wiring edits
@@ -678,6 +716,7 @@ export const useEditor = defineStore('editor', () => {
   function removeSelection() {
     const sel = selection.value;
     if (!sel || !design.value || gestureFloor || readOnly.value) return;
+    if (sel.type === 'face') return;
     if (sel.type === 'area') return flash('An area follows from the walls around it: delete a wall or a label instead.');
     if (sel.type === 'wall') return removeSelectedWallPart(sel);
     if (sel.type === 'wire') {
@@ -939,9 +978,9 @@ export const useEditor = defineStore('editor', () => {
   }
 
   return {
-    project, readOnly, activeFloorId, showPlot, space, mode, tool, toolOpts, selection, linkingSwitchId, connectFromId, twinOfId, openPanels, frontPanel, frontBox, circuitId, groupId, notice, saveState, canUndo, canRedo, view, prefs,
-    floor, design, areas, areasOf, selectedArea, below, wired, wiring, routes, routesOf, floorSummaries, throughRiser, selectedElement,
-    showPanel, openPanel, closePanel, pickInBox, flash, load, flush, setFloor, setTool, setMode, setSpace, undo, redo, mutate, beginGesture, endGesture,
+    project, readOnly, activeFloorId, showPlot, space, spaceFloorId, mode, tool, toolOpts, selection, linkingSwitchId, connectFromId, twinOfId, openPanels, frontPanel, frontBox, circuitId, groupId, notice, saveState, canUndo, canRedo, view, prefs,
+    floor, design, areas, areasOf, facesOf, selectedArea, selectedFace, below, wired, wiring, routes, routesOf, floorSummaries, throughRiser, selectedElement,
+    showPanel, openPanel, closePanel, pickInBox, flash, load, flush, setFloor, setTool, setMode, setSpace, selectFace, showFaceOnPlan, undo, redo, mutate, beginGesture, endGesture,
     placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setWireOut, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addSeparatorPiece, finishSeparatorDrag, addDimension, facingIn, setOpeningType, addOpening, updateOpening, setOpeningWidth, addRoom, clearFloor, updateWiring,
     setAnchor, addFloor, deleteFloor, patchFloor, uploadPlan, uploadPlot, applyDetection, supplyWire,
   };

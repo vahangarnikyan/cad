@@ -6,14 +6,16 @@ import { groundFloor, linedUp, wiredDesign } from '../lib/risers';
 import { spaceCables, type SpaceCable } from '../lib/space/cables';
 import { elementSolids } from '../lib/space/elements';
 import { floorOffset, type Prism, type Solid, type SpaceLayer } from '../lib/space/place';
+import { facePanels, hitFace } from '../lib/space/faces';
 import { slabPrisms } from '../lib/space/slabs';
 import { openingSolids, wallPrisms } from '../lib/space/walls';
+import { effectiveScale } from '../lib/wiring';
 import { useEditor } from '../stores/editor';
 import AppAlert from './ui/AppAlert.vue';
 import ChoiceGroup from './ui/ChoiceGroup.vue';
 import IconButton from './ui/IconButton.vue';
 
-/** The building in 3D, to look at. Shapes come from lib/space in meters with z up; here, y is up and z is the plan's y. */
+/** The building in 3D, to look at and to select wall faces in. Shapes come from lib/space in meters with z up; here, y is up and z is the plan's y. */
 const ed = useEditor();
 const canvas = ref<HTMLCanvasElement>();
 const failed = ref(false);
@@ -35,7 +37,7 @@ const WALLS = [
   { value: true, label: 'See-through' },
 ];
 const floors = computed(() => {
-  const active = ed.floor!;
+  const active = ed.project!.floors.find((f) => f.id === ed.spaceFloorId) ?? ed.floor!;
   return ed.project!.floors.filter((f) => scope.value === 'all' || f.id === active.id || (scope.value === 'upTo' && f.idx < active.idx));
 });
 const empty = computed(() => floors.value.every((f) => !f.design.walls.length && !(showWiring.value && f.design.elements.length)));
@@ -166,6 +168,97 @@ function cableMeshes(cables: SpaceCable[]) {
   return [copies('tube', materials.solid, 'wires', tubes), copies('joint', materials.solid, 'wires', joints)];
 }
 
+// ---- wall faces: pointing at one lights it up, a click selects it
+interface Spot {
+  floor: string;
+  key: string;
+}
+const hover = shallowRef<Spot | null>(null);
+/** Every face on the floors that are shown, with its panels. */
+const faces = computed(() =>
+  floors.value.map((f) => {
+    const scale = effectiveScale(f);
+    return { floor: f.id, scale, at: offsets.value.get(f.id)!, list: ed.facesOf(f).map((face) => ({ face, panels: facePanels(face, scale, f.ceiling_height) })) };
+  }),
+);
+const ray = new THREE.Raycaster();
+/** The face under the pointer: the nearest one that points this way and that nothing solid is in front of. */
+function faceAt(e: PointerEvent): Spot | null {
+  if (!ed.view.walls || !controls) return null;
+  const r = canvas.value!.getBoundingClientRect();
+  ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), cameraOf());
+  const { origin: eye, direction: way } = ray.ray;
+  let best: Spot | null = null;
+  let nearest = Infinity;
+  for (const { floor, scale, at, list } of faces.value) {
+    for (const { face, panels } of list) {
+      const t = hitFace(face, panels, scale, { x: eye.x - at.x, y: eye.z - at.y, z: eye.y - at.z }, { x: way.x, y: way.z, z: way.y });
+      if (t !== null && t < nearest) [best, nearest] = [{ floor, key: face.key }, t];
+    }
+  }
+  if (!best) return null;
+  const solid = [...drawn.values()].flatMap(({ group }) =>
+    group.children.filter((o) => o.visible && (o.userData.kind === 'slab' || o.userData.layer === 'openings' || (o.userData.kind === 'wall' && !seeThrough.value))),
+  );
+  // The wall that the face is on counts as well, and may be a hair in front of it.
+  const [first] = ray.intersectObjects(solid, true);
+  return first && first.distance < nearest - 0.05 ? null : best;
+}
+
+const marks = new THREE.Group();
+scene.add(marks);
+const markOf = (opacity: number) => new THREE.MeshBasicMaterial({ color: '#b4f02a', transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide });
+const markMaterials = { selected: markOf(0.5), hover: markOf(0.22) };
+/** Just in front of the wall, in meters. */
+const LIFT = 0.006;
+function mark() {
+  for (const o of marks.children) (o as THREE.Mesh).geometry.dispose();
+  marks.clear();
+  const add = (spot: Spot, material: THREE.Material) => {
+    const on = faces.value.find((f) => f.floor === spot.floor);
+    const found = on?.list.find((x) => x.face.key === spot.key);
+    if (!on || !found || !ed.view.walls) return;
+    const { a, b, normal } = found.face;
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    const dir = { x: (b.x - a.x) / length, y: (b.y - a.y) / length };
+    const corner = (along: number, up: number) => [on.at.x + a.x * on.scale + dir.x * along + normal.x * LIFT, on.at.z + up, on.at.y + a.y * on.scale + dir.y * along + normal.y * LIFT];
+    const points = found.panels.flatMap((p) => {
+      const [p1, p2, p3, p4] = [corner(p.from, p.bottom), corner(p.to, p.bottom), corner(p.to, p.top), corner(p.from, p.top)];
+      return [...p1, ...p2, ...p3, ...p1, ...p3, ...p4];
+    });
+    const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.renderOrder = 1;
+    marks.add(mesh);
+  };
+  const selected = ed.selectedFace && ed.activeFloorId ? { floor: ed.activeFloorId, key: ed.selectedFace.key } : null;
+  if (selected) add(selected, markMaterials.selected);
+  if (hover.value && !(selected?.floor === hover.value.floor && selected.key === hover.value.key)) add(hover.value, markMaterials.hover);
+  redraw();
+}
+const setHover = (spot: Spot | null) => {
+  if (spot?.floor !== hover.value?.floor || spot?.key !== hover.value?.key) hover.value = spot;
+};
+/** Where the button went down: when it comes up elsewhere, the view was turned. */
+let pressed: { id: number; x: number; y: number } | null = null;
+const STILL = 5;
+function onDown(e: PointerEvent) {
+  // A second finger makes it a gesture.
+  pressed = e.button === 0 && e.isPrimary ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null;
+}
+function onMove(e: PointerEvent) {
+  if (pressed && Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) > STILL) pressed = null;
+  if (e.pointerType !== 'touch') setHover(e.buttons ? null : faceAt(e));
+}
+function onUp(e: PointerEvent) {
+  if (pressed?.id === e.pointerId) ed.selectFace(faceAt(e));
+  pressed = null;
+}
+function onLeave() {
+  pressed = null;
+  setHover(null);
+}
+
 function dispose(root: THREE.Object3D) {
   root.traverse((o) => {
     if (o instanceof THREE.InstancedMesh) o.dispose();
@@ -290,7 +383,8 @@ function fit() {
 function onKeyDown(e: KeyboardEvent) {
   const t = e.target as HTMLElement;
   if (e.ctrlKey || e.metaKey || e.altKey || t.closest('input:not([type=radio]), textarea, [role=combobox], [contenteditable], dialog')) return;
-  if (e.key.toLowerCase() === 'f') fit();
+  if (e.key === 'Escape') ed.selectFace(null);
+  else if (e.key.toLowerCase() === 'f') fit();
 }
 
 let observer: ResizeObserver | null = null;
@@ -307,7 +401,8 @@ onMounted(() => {
   canvas.value!.addEventListener('webglcontextrestored', redraw);
   watch([buildings, wirings, offsets], update, { immediate: true });
   watch([() => ({ ...ed.view }), seeThrough], dress);
-  watch([camera, scope, () => ed.activeFloorId], fit, { flush: 'post' });
+  watch([faces, hover, () => ed.selectedFace, () => ed.view.walls], mark, { immediate: true });
+  watch([camera, scope, () => ed.spaceFloorId], fit, { flush: 'post' });
   observer = new ResizeObserver(([entry]) => {
     const { width, height } = entry.contentRect;
     if (!width || !height) return;
@@ -330,6 +425,8 @@ onBeforeUnmount(() => {
   for (const { group } of drawn.values()) dispose(group);
   drawn.clear();
   Object.values(shapes).forEach((s) => s.dispose());
+  for (const o of marks.children) (o as THREE.Mesh).geometry.dispose();
+  Object.values(markMaterials).forEach((m) => m.dispose());
   Object.values(materials).forEach((m) => m.dispose());
   renderer.value?.dispose();
   // Browsers allow only a few of these at a time, and are slow to clean up.
@@ -342,7 +439,7 @@ onBeforeUnmount(() => {
   <main class="drawing" aria-label="3D view">
     <div v-if="failed" class="message"><AppAlert tone="warning" title="3D is not available">This browser cannot show 3D (WebGL). Try turning on hardware acceleration in its settings, or another browser.</AppAlert></div>
     <template v-else>
-      <canvas ref="canvas" class="space" role="img" aria-label="The building in 3D"></canvas>
+      <canvas ref="canvas" class="space" :class="{ pointing: hover }" role="img" aria-label="The building in 3D" @pointerdown="onDown" @pointermove="onMove" @pointerup="onUp" @pointercancel="onLeave" @pointerleave="onLeave"></canvas>
       <div v-if="empty" class="hint-bar floating" role="status">Nothing to show yet: draw walls in 2D first</div>
       <div v-else-if="loose.length" class="hint-bar floating" role="status">The place of {{ loose.join(', ') }} is a guess: line up the floors in 1 · Plan</div>
       <div class="views">
