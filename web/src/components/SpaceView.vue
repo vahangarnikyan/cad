@@ -5,7 +5,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { hitGround, inFrame, reachOf, rimOf, withinRect, type Ground, type Laid } from '../lib/flooring';
 import { without, type Region } from '../lib/regions';
-import { hitCeiling, stepPanel, thicknessOf, type CeilingSheet } from '../lib/ceilings';
+import { hitCeiling, stepPanel, type CeilingSheet } from '../lib/ceilings';
 import { groundFloor, linedUp, wiredDesign } from '../lib/risers';
 import { spaceCables, type SpaceCable } from '../lib/space/cables';
 import { elementSolids } from '../lib/space/elements';
@@ -76,7 +76,7 @@ const buildings = computed<Part[]>(() =>
       { kind: 'column', list: columnPrisms(f) },
       { kind: 'beam', list: beamPrisms(f) },
     ],
-    ceilings: { scale: effectiveScale(f), list: ed.ceilingsOf(f).filter((c) => !c.shaft).map(({ level, thickness, laid, steps }) => ({ level: thickness ? level : level - UNDER, thickness, regions: laid.regions, steps })), doors: ed.hatchesOf(f).map(({ region, level }) => ({ region, level, thickness: thicknessOf(f) })) },
+    ceilings: { scale: effectiveScale(f), list: ed.ceilingsOf(f).filter((c) => !c.shaft).map(({ level, thickness, laid, steps }) => ({ level: thickness ? level : level - UNDER, thickness, regions: laid.regions, steps })), doors: ed.hatchesOf(f).map(({ region, level, thickness }) => ({ region, level, thickness })) },
     solids: openingSolids(f),
     cables: [],
   })),

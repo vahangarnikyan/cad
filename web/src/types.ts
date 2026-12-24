@@ -272,6 +272,8 @@ export interface Ceiling extends Look {
   y: number;
   /** From the slab down to the top of the ceiling, in meters; 0 for a finish on the slab itself. */
   drop: number;
+  /** Below that, when it is lowered, in meters; without it, a board. */
+  thickness?: number;
 }
 /** Makes the area around this point a shaft, for ducts and pipes: nothing in it is finished. */
 export interface Shaft {
@@ -302,7 +304,7 @@ export interface FloorDesign {
   /** Divide the ceiling only, not the rooms. */
   ceilingSeparators?: Separator[];
   ceilings?: Ceiling[];
-  /** Of all lowered ceilings of the floor, in meters. */
+  /** For a short time there was one for the whole floor: loading a project gives it to each of the ceilings. */
   ceilingThickness?: number;
   dimensions?: Dimension[];
   finishes?: Finish[];

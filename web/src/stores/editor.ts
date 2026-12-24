@@ -128,7 +128,7 @@ function normalize(d: Partial<FloorDesign> | null | undefined): FloorDesign {
   const walls = wallEdit.applyEdit(normalizeWalls(d?.walls), isLegacyWalls(d?.walls) ? wallEdit.mergeWalls() : wallEdit.tidy);
   // Openings saved as two points on the plan go into the wall they lie on.
   const openings = (d?.openings ?? []).flatMap((o) => (isLoose(o) ? attachOpenings([o], walls) : [o]));
-  return { walls, openings, rooms: d?.rooms ?? [], separators: d?.separators ?? [], columns: d?.columns ?? [], beams: d?.beams ?? [], ceilingSeparators: d?.ceilingSeparators ?? [], ceilings: d?.ceilings ?? [], ...(d?.ceilingThickness != null && { ceilingThickness: d.ceilingThickness }), dimensions: d?.dimensions ?? [], finishes: d?.finishes ?? [], flooring: d?.flooring ?? [], shafts: d?.shafts ?? [], elements: reseatElements(d?.elements ?? [], walls), wires: d?.wires ?? [], ...(d?.anchor && { anchor: d.anchor }) };
+  return { walls, openings, rooms: d?.rooms ?? [], separators: d?.separators ?? [], columns: d?.columns ?? [], beams: d?.beams ?? [], ceilingSeparators: d?.ceilingSeparators ?? [], ceilings: (d?.ceilings ?? []).map((c) => (d?.ceilingThickness != null && c.thickness == null ? { ...c, thickness: d.ceilingThickness } : c)), dimensions: d?.dimensions ?? [], finishes: d?.finishes ?? [], flooring: d?.flooring ?? [], shafts: d?.shafts ?? [], elements: reseatElements(d?.elements ?? [], walls), wires: d?.wires ?? [], ...(d?.anchor && { anchor: d.anchor }) };
 }
 
 export const useEditor = defineStore('editor', () => {
@@ -221,7 +221,7 @@ export const useEditor = defineStore('editor', () => {
   /** The wall faces of a floor. They are only needed in 3D, and kept until its walls, openings or areas change. */
   const knownFaces = new Map<string, { key: string; faces: Face[] }>();
   function facesOf(f: Floor): Face[] {
-    const key = JSON.stringify([f.design.walls, f.design.columns, f.design.beams, f.design.ceilings, f.design.ceilingThickness, f.design.ceilingSeparators, f.design.openings, f.design.separators, f.design.rooms, f.design.shafts, effectiveScale(f), f.ceiling_height]);
+    const key = JSON.stringify([f.design.walls, f.design.columns, f.design.beams, f.design.ceilings, f.design.ceilingSeparators, f.design.openings, f.design.separators, f.design.rooms, f.design.shafts, effectiveScale(f), f.ceiling_height]);
     let known = knownFaces.get(f.id);
     if (known?.key !== key) knownFaces.set(f.id, (known = { key, faces: wallFaces(f, areasOf(f)) }));
     return known!.faces;
@@ -237,7 +237,7 @@ export const useEditor = defineStore('editor', () => {
   /** The parts of its ceiling, as they are built, and the access doors in it. */
   const knownCeilings = new Map<string, { key: string; ceilings: CeilingSheet[]; hatches: Hatch[] }>();
   function overheadOf(f: Floor) {
-    const key = JSON.stringify([wiring.value.boxCeilingOffset, wiring.value.hatchJoin, f.design.elements.filter((e) => e.kind === 'local_box').map((e) => [e.id, e.x, e.y, e.rot, e.height, e.hatch]), f.design.walls, f.design.columns, f.design.beams, f.design.ceilings, f.design.ceilingThickness, f.design.ceilingSeparators, f.design.separators, f.design.rooms, f.design.shafts, effectiveScale(f), f.ceiling_height]);
+    const key = JSON.stringify([wiring.value.boxCeilingOffset, wiring.value.hatchJoin, f.design.elements.filter((e) => e.kind === 'local_box').map((e) => [e.id, e.x, e.y, e.rot, e.height, e.hatch]), f.design.walls, f.design.columns, f.design.beams, f.design.ceilings, f.design.ceilingSeparators, f.design.separators, f.design.rooms, f.design.shafts, effectiveScale(f), f.ceiling_height]);
     let known = knownCeilings.get(f.id);
     if (known?.key !== key) {
       const hatches = hatchesIn(f, wiring.value);
@@ -257,8 +257,12 @@ export const useEditor = defineStore('editor', () => {
     if (part.shaft || drop === part.drop) return;
     mutate((d) => (d.ceilings = withCeiling(d.ceilings ?? [], ceilings.value, part, { drop })));
   }
-  /** Of all lowered ceilings of the active floor, in meters. */
-  const setCeilingThickness = (m: number) => mutate((d) => (d.ceilingThickness = Math.min(THICKNESS_RANGE.most, Math.max(THICKNESS_RANGE.least, m))));
+  /** Of a lowered part of the ceiling, in meters. */
+  function setCeilingThickness(part: CeilingSheet, m: number) {
+    const thickness = Math.min(THICKNESS_RANGE.most, Math.max(THICKNESS_RANGE.least, m));
+    if (!part.drop || thickness === part.thickness) return;
+    mutate((d) => (d.ceilings = withCeiling(d.ceilings ?? [], ceilings.value, part, { thickness })));
+  }
   const selectedFace = computed(() => (selection.value?.type === 'face' && floor.value ? facesOf(floor.value).find((x) => x.key === selection.value!.id) ?? null : null));
   watch(selectedFace, (face) => {
     if (!face && selection.value?.type === 'face') selection.value = null;

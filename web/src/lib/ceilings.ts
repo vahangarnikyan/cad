@@ -21,8 +21,8 @@ const LEAST = 0.5;
 export const CEILING_THICKNESS = 0.012;
 /** With none at all, it would lie in one plane with the underside of a beam above it. */
 export const THICKNESS_RANGE = { least: 0.005, most: 0.3 };
-export const thicknessOf = (floor: Pick<Floor, 'design'>) => floor.design?.ceilingThickness ?? CEILING_THICKNESS;
-export const mostDrop = (floor: Pick<Floor, 'ceiling_height' | 'design'>) => Math.max(0, floor.ceiling_height - LEAST - thicknessOf(floor));
+const thicknessOf = (ceiling?: Ceiling) => ceiling?.thickness ?? CEILING_THICKNESS;
+export const mostDrop = (floor: Pick<Floor, 'ceiling_height'>, ceiling?: Ceiling) => Math.max(0, floor.ceiling_height - LEAST - thicknessOf(ceiling));
 
 export interface CeilingPart extends AreaShape {
   key: string;
@@ -50,7 +50,7 @@ const KEPT = 20;
 export function ceilingParts(floor: Floor): CeilingPart[] {
   const { walls, columns, separators, ceilingSeparators, ceilings = [], shafts = [] } = floor.design;
   const scale = effectiveScale(floor);
-  const key = JSON.stringify([walls, columns, separators, ceilingSeparators, ceilings, shafts, scale, floor.ceiling_height, thicknessOf(floor)]);
+  const key = JSON.stringify([walls, columns, separators, ceilingSeparators, ceilings, shafts, scale, floor.ceiling_height]);
   const before = known.get(key);
   if (before) return before;
   const rooms = shafts.length ? areaShapes({ walls, columns, separators }, scale) : [];
@@ -62,8 +62,8 @@ export function ceilingParts(floor: Floor): CeilingPart[] {
   const worn = wornBy(parts, ceilings);
   const out = parts.map((p): CeilingPart => {
     const ceiling = worn.get(p.key);
-    const drop = p.shaft ? 0 : Math.min(Math.max(0, ceiling?.drop ?? 0), mostDrop(floor));
-    const thickness = drop ? thicknessOf(floor) : 0;
+    const drop = p.shaft ? 0 : Math.min(Math.max(0, ceiling?.drop ?? 0), mostDrop(floor, ceiling));
+    const thickness = drop ? thicknessOf(ceiling) : 0;
     return { ...p, ceiling, drop, thickness, level: floor.ceiling_height - drop - thickness };
   });
   known.set(key, out);
@@ -75,19 +75,20 @@ export const loweredParts = (floor: Floor) => (floor.design?.ceilings?.some((c) 
 
 /** How high the ceiling of a floor is. Worked out once for all that is asked at the same time. */
 export interface Levels {
-  /** Above a place on the plan. */
+  /** Of its underside, above a place on the plan. */
   at: (p: Pt) => number;
+  /** Of its top: what is above the ceiling lies on that. */
+  topAt: (p: Pt) => number;
   /** How far the least lowered of the lowered parts is; null when none are. */
   least: number | null;
-  /** From the underside of a lowered ceiling to its top. */
-  thickness: number;
 }
 export function levelsOf(floor: Floor): Levels {
   const parts = loweredParts(floor).map((p) => ({ rings: ringsOf(p.regions), level: p.level, drop: p.drop }));
+  const over = (p: Pt) => parts.find((x) => isInside(x.rings, p));
   return {
-    at: (p) => parts.find((x) => isInside(x.rings, p))?.level ?? floor.ceiling_height,
+    at: (p) => over(p)?.level ?? floor.ceiling_height,
+    topAt: (p) => floor.ceiling_height - (over(p)?.drop ?? 0),
     least: parts.length ? Math.min(...parts.map((p) => p.drop)) : null,
-    thickness: thicknessOf(floor),
   };
 }
 /** In front of a wall, to be in the room and not in the wall, in plan units. */
@@ -197,13 +198,14 @@ export function hitCeiling({ laid, level, drop, thickness }: CeilingSheet, eye: 
 
 // ---- which part has what
 /** The ceilings with one part changed. parts: all of the floor. look: null takes the finish away. */
-export function withCeiling(list: Ceiling[], parts: CeilingPart[], part: CeilingPart, change: { drop?: number; look?: Look | null }): Ceiling[] {
+export function withCeiling(list: Ceiling[], parts: CeilingPart[], part: CeilingPart, change: { drop?: number; thickness?: number; look?: Look | null }): Ceiling[] {
   const own = part.ceiling;
   const drop = change.drop ?? own?.drop ?? 0;
+  const thickness = change.thickness ?? own?.thickness;
   const { color, texture } = (change.look === undefined ? own : change.look) ?? {};
   const others = list.filter((c) => areaAt(parts, c)?.key !== part.key);
   if (!drop && !color && !texture) return others;
-  return [...others, { id: own?.id ?? uid(), x: part.at.x, y: part.at.y, drop, ...(color && { color }), ...(texture && { texture: textureCopy(texture) }) }];
+  return [...others, { id: own?.id ?? uid(), x: part.at.x, y: part.at.y, drop, ...(thickness != null && { thickness }), ...(color && { color }), ...(texture && { texture: textureCopy(texture) }) }];
 }
 /** The ceilings after the parts changed. */
 export const carryCeilings = (list: Ceiling[], before: AreaShape[], after: AreaShape[]) => carryPoints(list, before, after, (c) => ({ ...c, ...(c.texture && { texture: textureCopy(c.texture) }) }));

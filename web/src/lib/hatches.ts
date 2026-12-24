@@ -31,6 +31,8 @@ export interface Hatch {
   region: Region;
   /** Above the floor. */
   level: number;
+  /** Of the ceiling that it is in. */
+  thickness: number;
   /** Whether there is room for it in this part of the ceiling. */
   fits: boolean;
   /** Whether a box behind it is inside a beam. */
@@ -89,6 +91,7 @@ export function hatchesOf(floor: Floor, settings: WiringSettings): Hatch[] {
       depth: door.depth,
       region: found ?? door.at(0, 0),
       level: group[0].part.level,
+      thickness: group[0].part.thickness,
       fits: !!found,
       blocked: group.some((x) => isBoxInBeam(x.el, settings, floor, levels)),
     });
@@ -146,7 +149,7 @@ export function isBoxTight(el: El, settings: WiringSettings, floor: Floor): bool
   const level = levels.at(spotOf(el));
   const z = elementHeight(el, settings, floor, levels);
   const half = BOX.high / 2;
-  return level < floor.ceiling_height && z + half > level + 1e-6 && (z - half < level + levels.thickness - 1e-6 || z + half > floor.ceiling_height + 1e-6);
+  return level < floor.ceiling_height && z + half > level + 1e-6 && (z - half < levels.topAt(spotOf(el)) - 1e-6 || z + half > floor.ceiling_height + 1e-6);
 }
 
 /** Less than this part of a box in a beam: they only touch. */

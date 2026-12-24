@@ -5,10 +5,10 @@ const lastTab = reactive<Record<Mode, Tab>>({ plan: 'floor', ceiling: 'ceilings'
 </script>
 <script setup lang="ts">
 import { areaOfElement, areaReport, separatorSides, sizeText, type Area } from '../lib/areas';
-import { THICKNESS_RANGE, levelOver, mostDrop, thicknessOf } from '../lib/ceilings';
+import { THICKNESS_RANGE, levelOver, mostDrop } from '../lib/ceilings';
 import { HATCH_SIZE, isBoxInBeam, isBoxTight } from '../lib/hatches';
 import { layoutDimension } from '../lib/dimensions';
-import { lengthText, toUnit } from '../lib/units';
+import { lengthText } from '../lib/units';
 import { DEFAULT_SLAB, floorElevation } from '../lib/floors';
 import { groundFloor, linedUp, risersOf, sourceThrough, supplyFloor } from '../lib/risers';
 import { ROLE_LABEL, cableCores, groupOf, switchRole } from '../lib/switches';
@@ -224,7 +224,7 @@ const selCeilingSeparator = computed(() => (ed.selection?.type === 'ceilingSepar
 const ceilingSeparated = computed(() => (selCeilingSeparator.value ? separatorSides(ed.ceilings, selCeilingSeparator.value) : null));
 const levelText = (c: { drop: number; level: number }) => (c.drop ? `−${len(c.drop)} · ${len(c.level)}` : len(c.level));
 function setDrop(m: number | null) {
-  if (selCeiling.value) ed.setCeilingDrop(selCeiling.value, Math.min(mostDrop(floor.value), Math.max(0, m ?? 0)));
+  if (selCeiling.value) ed.setCeilingDrop(selCeiling.value, Math.min(mostDrop(floor.value, selCeiling.value.ceiling), Math.max(0, m ?? 0)));
 }
 const selSeparator = computed(() => (ed.selection?.type === 'separator' ? design.value.separators?.find((s) => s.id === ed.selection!.id) : undefined));
 const separated = computed(() => (selSeparator.value ? separatorSides(ed.areas, selSeparator.value) : null));
@@ -596,11 +596,13 @@ const LAYERS: [keyof typeof ed.view, string][] = [
 
     <section v-else-if="selCeiling" class="panel">
       <h3>Ceiling · {{ selCeiling.name }}</h3>
-      <LengthInput :key="selCeiling.key" label="Lowered by" title="From the slab down to the top of the ceiling" :value="selCeiling.drop" :min="0" :max="mostDrop(floor)" :step="0.05" @change="setDrop" />
+      <div class="two">
+        <LengthInput :key="selCeiling.key" label="Lowered by" title="From the slab down to the top of the ceiling" :value="selCeiling.drop" :min="0" :max="mostDrop(floor, selCeiling.ceiling)" :step="0.05" @change="setDrop" />
+        <LengthInput v-if="selCeiling.drop" :key="`${selCeiling.key} thickness`" label="Thickness" title="Of this part. It is below the height that it is lowered to" :value="selCeiling.thickness" :min="THICKNESS_RANGE.least" :max="THICKNESS_RANGE.most" :step="0.001" @change="(m) => m && ed.setCeilingThickness(selCeiling!, m)" />
+      </div>
       <AppAlert v-if="selCeiling.drop && selCeiling.beam" tone="warning">A beam comes out {{ len(selCeiling.beam - selCeiling.drop) }} below this ceiling.</AppAlert>
-      <div v-if="selCeiling.beam && selCeiling.beam <= mostDrop(floor)" class="buttons"><button type="button" class="btn small" @click="setDrop(selCeiling.beam)">Lower to hide the beam ({{ len(selCeiling.beam) }})</button></div>
+      <div v-if="selCeiling.beam && selCeiling.beam <= mostDrop(floor, selCeiling.ceiling)" class="buttons"><button type="button" class="btn small" @click="setDrop(selCeiling.beam)">Lower to hide the beam ({{ len(selCeiling.beam) }})</button></div>
       <dl class="values">
-        <div v-if="selCeiling.drop"><dt>Thickness</dt><dd>{{ toUnit(selCeiling.thickness, ed.prefs.units) }} {{ ed.prefs.units }}</dd></div>
         <div><dt>Height under it</dt><dd>{{ len(selCeiling.level) }}</dd></div>
         <div><dt>Surface</dt><dd>{{ sizeText(selCeiling.laid.size, floor) }}</dd></div>
       </dl>
@@ -784,7 +786,6 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         </table>
         <p v-else class="hint">None yet. A ceiling needs walls all around it, without gaps; doors and windows are fine.</p>
         <p class="hint">The slab is {{ len(floor.ceiling_height) }} above the floor. Click a part to lower its ceiling.</p>
-        <LengthInput label="Thickness of lowered ceilings" title="On this floor. It is added below the height that a ceiling is lowered to" :value="thicknessOf(floor)" :min="THICKNESS_RANGE.least" :max="THICKNESS_RANGE.most" :step="0.001" @change="(m) => m && ed.setCeilingThickness(m)" />
         <div class="buttons"><button type="button" class="btn small" :class="{ success: ed.tool === 'ceilingSeparator' }" title="Divides the ceiling of a room, to give its parts different heights" @click="ed.setTool('ceilingSeparator')">Draw a separator</button></div>
       </section>
     </fieldset>
