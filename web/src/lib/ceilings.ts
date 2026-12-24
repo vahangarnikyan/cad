@@ -175,10 +175,11 @@ export function ceilingSheets(floor: Floor, areas: Area[], doors: Region[] = [])
   });
 }
 
-/** How far along a line of sight it meets a flat ceiling from below, in steps of `way`; null when it does not. In meters, as seen from the floor. */
-export function hitCeiling({ laid, level }: CeilingSheet, eye: Pt & { z: number }, way: Pt & { z: number }): number | null {
-  if (way.z < 1e-9 || eye.z >= level) return null;
+/** How far along a line of sight it meets a flat ceiling, in steps of `way`; null when it does not. A lowered one is there from above as well. In meters, as seen from the floor. */
+export function hitCeiling({ laid, level, drop }: CeilingSheet, eye: Pt & { z: number }, way: Pt & { z: number }): number | null {
+  if (Math.abs(way.z) < 1e-9 || (way.z < 0 && !drop)) return null;
   const t = (level - eye.z) / way.z;
+  if (t <= 0) return null;
   const { scale } = laid.frame;
   return isInside(ringsOf(laid.regions), { x: (eye.x + way.x * t) / scale, y: (eye.y + way.y * t) / scale }) ? t : null;
 }

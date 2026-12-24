@@ -62,7 +62,7 @@ interface Part {
   key: string;
   floor: string;
   prisms: { kind: PrismKind; list: Prism[] }[];
-  ceilings: { scale: number; list: Pick<CeilingSheet, 'level' | 'regions' | 'steps'>[]; doors: { region: Region; level: number }[] };
+  ceilings: { scale: number; list: Pick<CeilingSheet, 'level' | 'drop' | 'regions' | 'steps'>[]; doors: { region: Region; level: number }[] };
   solids: Solid[];
   cables: SpaceCable[];
 }
@@ -76,7 +76,7 @@ const buildings = computed<Part[]>(() =>
       { kind: 'column', list: columnPrisms(f) },
       { kind: 'beam', list: beamPrisms(f) },
     ],
-    ceilings: { scale: effectiveScale(f), list: ed.ceilingsOf(f).filter((c) => !c.shaft).map(({ level, drop, laid, steps }) => ({ level: drop ? level : level - UNDER, regions: laid.regions, steps })), doors: ed.hatchesOf(f).map(({ region, level }) => ({ region, level })) },
+    ceilings: { scale: effectiveScale(f), list: ed.ceilingsOf(f).filter((c) => !c.shaft).map(({ level, drop, laid, steps }) => ({ level: drop ? level : level - UNDER, drop, regions: laid.regions, steps })), doors: ed.hatchesOf(f).map(({ region, level }) => ({ region, level })) },
     solids: openingSolids(f),
     cables: [],
   })),
@@ -115,6 +115,9 @@ const materials = {
   /** Only its front is drawn: from above, one looks through it into the room. */
   ceiling: new THREE.MeshLambertMaterial({ color: '#d3dadc' }),
   clearCeiling: new THREE.MeshLambertMaterial({ color: '#d3dadc', transparent: true, opacity: 0.2, depthWrite: false }),
+  /** A lowered one is seen from above as well. */
+  lowered: new THREE.MeshLambertMaterial({ color: '#d3dadc', side: THREE.DoubleSide }),
+  clearLowered: new THREE.MeshLambertMaterial({ color: '#d3dadc', transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide }),
   solid: new THREE.MeshLambertMaterial(),
   glass: new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.35, depthWrite: false }),
 };
@@ -164,13 +167,13 @@ const SLIT = 0.006;
 function ceilingMesh({ scale, list, doors }: Part['ceilings']) {
   const group = new THREE.Group();
   const on = { scale, at: HERE };
-  const add = (geometry: THREE.BufferGeometry) => {
-    const mesh = new THREE.Mesh(geometry, materials.ceiling);
-    mesh.userData.own = true;
+  const add = (geometry: THREE.BufferGeometry, lowered = true) => {
+    const mesh = new THREE.Mesh(geometry, lowered ? materials.lowered : materials.ceiling);
+    mesh.userData = { own: true, lowered };
     group.add(mesh);
   };
-  for (const { level, regions, steps } of list) {
-    if (regions.length) add(turned(groundSheet(on, regions, level)));
+  for (const { level, drop, regions, steps } of list) {
+    if (regions.length) add(turned(groundSheet(on, regions, level)), drop > 0);
     for (const s of steps) add(sheet(on, s, [stepAt(s, scale)], 0));
   }
   // The slit around a door shows what it is.
@@ -501,12 +504,16 @@ function mark() {
         mesh.renderOrder = 1;
         marks.add(mesh);
       };
+      // Below it, and above it when it is seen from there.
+      const sides = ceiling.drop ? [LIFT, -LIFT] : [LIFT];
       const all = (material: THREE.Material) => {
-        put(groundSheet(on, ceiling.laid.regions, ceiling.level - LIFT), material);
-        for (const s of ceiling.steps) put(sheet(on, s, [stepAt(s, on.scale)], LIFT), material);
+        for (const lift of sides) {
+          put(groundSheet(on, ceiling.laid.regions, ceiling.level - lift), material);
+          for (const s of ceiling.steps) put(sheet(on, s, [stepAt(s, on.scale)], lift), material);
+        }
       };
       if (!selected) return all(markMaterials.hover);
-      put(groundSheet(on, rimOf(ceiling.laid.regions, RIM / on.scale), ceiling.level - LIFT), markMaterials.rim);
+      for (const lift of sides) put(groundSheet(on, rimOf(ceiling.laid.regions, RIM / on.scale), ceiling.level - lift), markMaterials.rim);
       if (!ceiling.ceiling?.color && !ceiling.ceiling?.texture) all(markMaterials.selected);
       return;
     }
@@ -596,7 +603,7 @@ function dress() {
     for (const o of group.children) {
       const { layer, kind } = o.userData as { layer?: SpaceLayer; kind?: string };
       if (layer) o.visible = ed.view[layer];
-      if (kind === 'ceiling') for (const mesh of o.children) (mesh as THREE.Mesh).material = seeThrough.value ? materials.clearCeiling : materials.ceiling;
+      if (kind === 'ceiling') for (const mesh of o.children) (mesh as THREE.Mesh).material = mesh.userData.lowered ? (seeThrough.value ? materials.clearLowered : materials.lowered) : seeThrough.value ? materials.clearCeiling : materials.ceiling;
       if (kind === 'wall') for (const mesh of o.children) (mesh as THREE.Mesh).material = seeThrough.value ? materials.clearWall : materials.wall;
     }
   }

@@ -103,11 +103,15 @@ it('the lowest ceiling beside a door is found', () => {
   expect(levelOver(at, floor({}))).toBe(3);
 });
 
-it('a line of sight meets a ceiling from below only', () => {
+it('a line of sight meets a ceiling from below, and a lowered one from above', () => {
   const [left] = sheets(two());
   expect(hitCeiling(left, { x: 1, y: 1, z: 1 }, { x: 0, y: 0, z: 1 })).toBeCloseTo(1.8);
   expect(hitCeiling(left, { x: 3, y: 1, z: 1 }, { x: 0, y: 0, z: 1 })).toBeNull();
-  expect(hitCeiling(left, { x: 1, y: 1, z: 5 }, { x: 0, y: 0, z: -1 })).toBeNull();
+  expect(hitCeiling(left, { x: 1, y: 1, z: 5 }, { x: 0, y: 0, z: -1 })).toBeCloseTo(2.2);
+  // Away from it, on either side.
+  expect(hitCeiling(left, { x: 1, y: 1, z: 1 }, { x: 0, y: 0, z: -1 })).toBeNull();
+  expect(hitCeiling(left, { x: 1, y: 1, z: 5 }, { x: 0, y: 0, z: 1 })).toBeNull();
+  expect(hitCeiling(sheets(floor({}))[0], { x: 1, y: 1, z: 5 }, { x: 0, y: 0, z: -1 })).toBeNull();
 });
 
 describe('finishes', () => {
