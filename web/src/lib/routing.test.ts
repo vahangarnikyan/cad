@@ -119,6 +119,35 @@ describe('planRoutes', () => {
       }
     }
   });
+  it('leaves the wall at a wire-out for a light as at a socket', () => {
+    const w = [wall('w', { x: -5, y: -100 }, { x: -5, y: 900 }), wall('v', { x: 150, y: 795 }, { x: 250, y: 795 })];
+    const way = (more: Partial<El>) => planRoutes(design([el('box', 0, 0, 'local_box'), { ...el('a', 0, 800, 'light'), rot: 0, ...more }], [wire('a', 'box')], w), settings(), SCALE).get('a-box');
+    expect(way({ wireOut: true })).toEqual([{ x: 0, y: 800 }, { x: 30, y: 800 }, { x: 30, y: 0 }, { x: 0, y: 0 }]);
+    // On a wall across from that: only a wire-out has a side that its cable leaves from.
+    const across = { x: 200, rot: 90 };
+    expect(way({ ...across, wireOut: true })).toEqual([{ x: 200, y: 800 }, { x: 200, y: 830 }, { x: 30, y: 830 }, { x: 30, y: 0 }, { x: 0, y: 0 }]);
+    expect(way({ ...across, kind: 'socket' })).toEqual(way({ ...across, wireOut: true }));
+    expect(way(across)).not.toEqual(way({ ...across, wireOut: true }));
+  });
+  it('goes straight to what has no wall behind it, from whichever side', () => {
+    const sorts: Partial<El>[] = [{ kind: 'light', wireOut: true }, { kind: 'socket' }, { kind: 'switch' }, { kind: 'light' }];
+    for (const rot of [0, 90, 180, 270]) {
+      for (const sort of sorts) {
+        const a = { ...el('a', 180, 14), rot, ...sort };
+        const far = [wall('w', { x: -900, y: -900 }, { x: 900, y: -900 })];
+        const [way] = planRoutes(design([el('l', 0, 0, 'light'), a], [wire('a', 'l')], far), settings(), SCALE).values();
+        for (const p of way) expect(p.x >= 0 && p.x <= 180 && p.y >= 0 && p.y <= 14, JSON.stringify([rot, sort, way])).toBe(true);
+      }
+    }
+  });
+  it('comes to the front of what is on a wall, right up to the corner', () => {
+    const corner = [wall('w', { x: 0, y: -5 }, { x: 400, y: -5 }, { x: 400, y: 400 })];
+    // On the outside of the corner, beyond the end of the line in the middle of the wall.
+    for (const [x, y, rot, front] of [[200, 0, 90, { x: 200, y: 30 }], [403, -10, 270, { x: 403, y: -40 }]] as const) {
+      const [way] = planRoutes(design([el('l', 200, 300, 'light'), el('a', x, y, 'socket', rot)], [wire('a', 'l')], corner), settings(), SCALE).values();
+      expect(way.some((p) => p.x === front.x && (y < front.y ? p.y >= front.y : p.y <= front.y)), JSON.stringify(way)).toBe(true);
+    }
+  });
   it('needs less clipped route than separate cables', () => {
     let [shared, separate] = [0, 0];
     for (const { d } of rooms(200)) {

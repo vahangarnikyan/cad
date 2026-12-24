@@ -1,4 +1,5 @@
 import type { CableType, El, ElKind, Floor, FloorDesign, Project, Pt, Pt3, Wire, WireKind, WiringSettings } from '../types';
+import { isWireOut, socketCount } from './elements';
 import { dist, uid } from './geometry';
 import { clippedLength, planRoutes, type Routes } from './routing';
 import { cableCores, clashingSwitches, groupRuns, switchGroups, switchRole } from './switches';
@@ -69,12 +70,12 @@ export const CABLE_LABEL: Record<CableType, string> = {
 };
 export const CABLE_TYPES = Object.keys(CABLE_LABEL) as CableType[];
 
-/** Elements mounted on a wall face; the rest (lights) are placed freely. */
-export const WALL_MOUNTED: ElKind[] = ['power_entry', 'main_box', 'local_box', 'socket', 'fan', 'switch', 'roller_motor'];
 /** What a switch can control. */
 export const isSwitched = (el: El | undefined) => el?.kind === 'light' || el?.kind === 'fan';
 /** A fan sits this far below the ceiling unless told otherwise, in meters. */
 const FAN_BELOW_CEILING = 0.2;
+/** Height of a cable for a wall lamp unless told otherwise, in meters. */
+const WALL_LIGHT_HEIGHT = 1.8;
 
 const WIRE_KIND: Record<ElKind, WireKind | null> = {
   power_entry: null,
@@ -117,11 +118,30 @@ export function isSupplied(design: FloorDesign, id: string) {
   return !!wire && !wire.through?.open;
 }
 
+/** For a socket on a cable of its own from the main box: stands out from those behind a local box or another socket. */
+export const DIRECT_SOCKET_COLOR = '#ff1a1a';
+/** Whether a cable runs between a socket and a main box, on this floor or through a riser. design: as wiredDesign gives it. */
+export function isDirectCable(design: FloorDesign, wire: Wire) {
+  if (cableType(design, wire) !== 'socket' || wire.through?.open) return false;
+  const source = byId(design, wire.to)?.kind;
+  return source === 'main_box' || source === 'riser';
+}
+export function isDirectSocket(design: FloorDesign, el: El) {
+  const wire = el.kind === 'socket' && supplyWire(design, el.id);
+  return !!wire && isDirectCable(design, wire);
+}
+
+/** What an element is counted as. */
+export function countKey(el: El) {
+  if (isWireOut(el)) return `wire_out:${el.kind}`;
+  return el.kind === 'local_box' ? `local_box:${el.boxType ?? 'sockets'}` : el.kind;
+}
+
 export function elementName(design: FloorDesign, el: El) {
   if (el.label) return el.label;
-  const same = design.elements.filter((e) => e.kind === el.kind);
-  const base = el.kind === 'local_box' ? (el.boxType === 'lighting' ? 'Lighting box' : 'Socket box') : KIND_LABEL[el.kind];
-  return `${base} ${same.indexOf(el) + 1}`;
+  const same = design.elements.filter((e) => e.kind === el.kind && isWireOut(e) === isWireOut(el));
+  const base = isWireOut(el) ? (el.kind === 'light' ? 'Light wire-out' : 'Power wire-out') : el.kind === 'local_box' ? (el.boxType === 'lighting' ? 'Lighting box' : 'Socket box') : KIND_LABEL[el.kind];
+  return `${base} ${same.indexOf(el) + 1}${socketCount(el) > 1 ? ` ×${socketCount(el)}` : ''}`;
 }
 
 /** Whether src may feed child. Settings do not restrict this, so any setup can be overridden by hand. */
@@ -326,7 +346,7 @@ export function elementHeight(el: El, settings: WiringSettings, floor: Floor) {
     case 'local_box':
       return Math.max(floor.ceiling_height - settings.boxCeilingOffset, 0);
     case 'light':
-      return floor.ceiling_height;
+      return isWireOut(el) ? WALL_LIGHT_HEIGHT : floor.ceiling_height;
     case 'fan':
       return Math.max(floor.ceiling_height - FAN_BELOW_CEILING, 0);
     case 'riser':
@@ -403,8 +423,9 @@ export function summarize(design: FloorDesign, settings: WiringSettings, floor: 
   const counts: Record<string, number> = {};
   for (const el of design.elements) {
     const role = el.kind === 'switch' ? switchRole(design, el) : 'single';
-    const key = el.kind === 'local_box' ? `local_box:${el.boxType}` : role !== 'single' ? `switch:${role}` : el.kind;
-    counts[key] = (counts[key] ?? 0) + 1;
+    const key = role !== 'single' ? `switch:${role}` : countKey(el);
+    counts[key] = (counts[key] ?? 0) + socketCount(el);
+    if (key === 'socket') counts.socket_groups = (counts.socket_groups ?? 0) + 1;
   }
   const lengths: Record<CableType, number> = { entry: 0, socket_feeder: 0, light_feeder: 0, socket: 0, motor: 0, light: 0, fan: 0, switch: 0 };
   const sizes = new Sizes();

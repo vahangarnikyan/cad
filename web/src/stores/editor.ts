@@ -6,6 +6,7 @@ import { useSession } from './session';
 import { areaOfElement, areaShapes, findAreas, nameAreas, type Area } from '../lib/areas';
 import { copyOutline, floorBelow } from '../lib/floors';
 import { groundFloor, linedUp, mapRisers, putRisers, risersOf, sourceThrough, viaRiser, wiredDesign } from '../lib/risers';
+import { canBeWireOut, isWallMounted } from '../lib/elements';
 import { uid } from '../lib/geometry';
 import { panelOf } from '../lib/panel';
 import { toImageFile } from '../lib/pdf';
@@ -18,6 +19,7 @@ import { attachOpenings, carryOpenings, findRoom, isLoose, placeOpenings } from 
 import { carryDimensions } from '../lib/dimensions';
 import { UNITS, type Unit } from '../lib/units';
 import { addPiece, carrySeparators, tidySeparators } from '../lib/walls/separators';
+import { snapToFace } from '../lib/walls/snapping';
 import { editWalls, nodeOf, type Ties } from '../lib/walls/ties';
 import { planRoutes, type Routes } from '../lib/routing';
 import { effectiveScale,
@@ -37,6 +39,9 @@ import { effectiveScale,
   wireLength,
 } from '../lib/wiring';
 import type { BoxType, CircuitSetup, DetectionResult, Dimension, El, ElKind, Floor, FloorDesign, LoadedProject, Opening, PanelSetup, Pt, WiringSettings } from '../types';
+
+/** How far a light may be from the wall that it moves to, in meters. */
+const WALL_REACH = 1;
 
 export type Tool = 'select' | 'wall' | Opening['type'] | 'calibrate' | 'ruler' | 'anchor' | 'room' | 'separator' | 'dimension' | 'connect' | ElKind;
 /** For a wall: seg is the segment that was clicked, point a selected point of the polyline. For an area: id is its key. */
@@ -65,7 +70,9 @@ const defaultView = {
   motors: true,
   switches: true,
   boxes: true,
-  labels: false,
+  /** Only labels that were given: not names such as Socket 1. */
+  names: true,
+  heights: false,
   symbolScale: 1,
   below: false,
   belowOpacity: 0.25,
@@ -123,7 +130,7 @@ export const useEditor = defineStore('editor', () => {
   const showPlot = ref(false);
   const mode = ref<'plan' | 'wiring'>('plan');
   const tool = ref<Tool>('select');
-  const toolOpts = reactive({ boxType: 'sockets' as BoxType, direct: false, height: null as number | null });
+  const toolOpts = reactive({ boxType: 'sockets' as BoxType, direct: false, height: null as number | null, count: 1, wireOut: { socket: false, light: false } });
   const selection = ref<Selection>(null);
   const linkingSwitchId = ref<string | null>(null);
   const connectFromId = ref<string | null>(null);
@@ -519,6 +526,8 @@ export const useEditor = defineStore('editor', () => {
     const el: El = { id: uid(), kind, x: pt.x, y: pt.y, rot };
     if (kind === 'local_box') el.boxType = toolOpts.boxType;
     if (kind === 'socket' && toolOpts.height != null) el.height = toolOpts.height;
+    if (canBeWireOut(kind) && toolOpts.wireOut[kind]) el.wireOut = true;
+    else if (kind === 'socket' && toolOpts.count > 1) el.count = toolOpts.count;
     const twin = kind === 'switch' && twinOfId.value ? byId(design.value!, twinOfId.value) : undefined;
     if (kind === 'switch') el.controls = [...(twin?.controls ?? [])];
     const via = viaRiser(project.value!, floor.value!);
@@ -608,6 +617,20 @@ export const useEditor = defineStore('editor', () => {
       const sw = byId(d, switchId);
       if (sw) sw.controls = [];
       rebuildSwitchWires(d, wiring.value);
+    });
+  }
+
+  /** Makes a socket or light a cable end, or back. A light moves from the ceiling to a wall close by, if there is one. */
+  function setWireOut(id: string, on: boolean) {
+    mutate((d) => {
+      const el = byId(d, id);
+      if (!el || !canBeWireOut(el.kind)) return;
+      const mounted = isWallMounted(el);
+      el.wireOut = on || undefined;
+      const spot = !mounted && on && snapToFace(el, d.walls, WALL_REACH / effectiveScale(floor.value!));
+      if (spot) Object.assign(el, spot.pt, { rot: spot.rot });
+      // The height was for where it was.
+      if (isWallMounted(el) !== mounted) el.height = undefined;
     });
   }
 
@@ -907,7 +930,7 @@ export const useEditor = defineStore('editor', () => {
     project, readOnly, activeFloorId, showPlot, mode, tool, toolOpts, selection, linkingSwitchId, connectFromId, twinOfId, openPanels, frontPanel, frontBox, circuitId, groupId, notice, saveState, canUndo, canRedo, view, prefs,
     floor, design, areas, areasOf, selectedArea, below, wired, wiring, routes, floorSummaries, throughRiser, selectedElement,
     showPanel, openPanel, closePanel, pickInBox, flash, load, flush, setFloor, setTool, setMode, undo, redo, mutate, beginGesture, endGesture,
-    placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addSeparatorPiece, finishSeparatorDrag, addDimension, facingIn, setOpeningType, addOpening, updateOpening, setOpeningWidth, addRoom, clearFloor, updateWiring,
+    placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setWireOut, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addSeparatorPiece, finishSeparatorDrag, addDimension, facingIn, setOpeningType, addOpening, updateOpening, setOpeningWidth, addRoom, clearFloor, updateWiring,
     setAnchor, addFloor, deleteFloor, patchFloor, uploadPlan, uploadPlot, applyDetection, supplyWire,
   };
 });

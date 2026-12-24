@@ -136,6 +136,10 @@ export interface El {
   /** Mounting height above the floor in meters; null/undefined uses the project default. */
   height?: number | null;
   boxType?: BoxType;
+  /** Socket only: how many there are in its frame; without it, one. */
+  count?: number;
+  /** Socket or light only: a cable that comes out of the wall instead, for an oven or a wall lamp. */
+  wireOut?: boolean;
   /** Fan only: runs on for a while after it is switched off, so it needs a constant phase as well. */
   timer?: boolean;
   /** Switch only: ids of the lights and fans it controls. */

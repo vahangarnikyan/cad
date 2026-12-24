@@ -1,5 +1,6 @@
 import type { BoxBuild, CableType, El, Floor, PanelSetup, Places, Project, Pt, RcdBy, WiringSettings } from '../types';
 import { areaReport, type Area, type AreaReport } from './areas';
+import { isWireOut, socketCount } from './elements';
 import { dist } from './geometry';
 import { sizesOf, type BoardSize } from './enclosures';
 import { sourceThrough, wiredDesign } from './risers';
@@ -70,16 +71,17 @@ const plural = (word: string, n: number) => (n === 1 ? word : word + 's');
 function servedAreas(els: El[], report: AreaReport) {
   const used = els.filter((e) => e.kind === 'socket' || e.kind === 'light' || e.kind === 'fan' || e.kind === 'roller_motor');
   const ids = new Set(used.map((e) => e.id));
-  const count = (list: El[]) => list.filter((e) => ids.has(e.id)).length;
+  const count = (list: El[]) => list.reduce((n, e) => n + (ids.has(e.id) ? socketCount(e) : 0), 0);
   const found = report.areas.map(({ area, elements }) => ({ name: area.name, labeled: area.labels.length > 0, count: count(elements) }));
   const all = [...found, { name: OUTSIDE, labeled: false, count: count(report.outside.elements) }].filter((a) => a.count).sort((a, b) => b.count - a.count);
   const areas = all.map(({ name, count }) => ({ name, count }));
   if (!all.some((a) => a.labeled)) return { areas };
   // Two rooms of the same name are named once.
   const names = [...new Set(areas.map((a) => a.name))];
-  const of = (kind: El['kind']) => used.filter((e) => e.kind === kind).length;
-  const [sockets, motors, lights, fans] = [of('socket'), of('roller_motor'), of('light'), of('fan')];
-  const what = [sockets && plural('socket', sockets), motors && plural('roller door', motors), lights ? plural('light', lights + fans) : fans && plural('fan', fans)].filter(Boolean).join(' + ');
+  const of = (kind: El['kind']) => used.reduce((n, e) => n + (e.kind === kind ? socketCount(e) : 0), 0);
+  const wireOuts = used.filter((e) => e.kind === 'socket' && isWireOut(e)).length;
+  const [sockets, motors, lights, fans] = [of('socket') - wireOuts, of('roller_motor'), of('light'), of('fan')];
+  const what = [sockets && plural('socket', sockets), wireOuts && plural('wire-out', wireOuts), motors && plural('roller door', motors), lights ? plural('light', lights + fans) : fans && plural('fan', fans)].filter(Boolean).join(' + ');
   return { areas, short: names.length > 2 ? `${names[0]} + ${names.length - 1} more` : names.join(' + '), what };
 }
 

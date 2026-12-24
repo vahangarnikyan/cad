@@ -732,12 +732,14 @@ code { padding: 1px 5px; border-radius: var(--r-check); background: var(--well);
 .plan .wire .halo { stroke: var(--soft-line); opacity: .45; pointer-events: none; }
 .plan .wire .hit { pointer-events: stroke; cursor: pointer; }
 .plan .symbol .glyph { stroke: none; font-weight: 700; }
+/* a dark edge, as cables can run behind it */
+.plan .symbol .count { stroke: var(--well); stroke-width: 3px; }
 .plan .el { cursor: pointer; }
 .plan .el.dim { opacity: .3; }
 .plan .ring { pointer-events: none; }
 .plan .ring.link { fill: none; stroke: #b39bff; }
 .plan .ring.warn { fill: none; stroke: #ff6a6a; stroke-width: 1.5; stroke-dasharray: 4 3; }
-.plan .el-label { fill: #c9d2d4; pointer-events: none; }
+.plan .el-label { fill: #c9d2d4; font-weight: 600; dominant-baseline: central; pointer-events: none; }
 .plan .ghost { opacity: .6; pointer-events: none; }
 .plan .handle { cursor: move; }
 .plan .handle.active { fill: var(--soft-text); }

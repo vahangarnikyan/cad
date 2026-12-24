@@ -65,6 +65,14 @@ describe('portOf', () => {
     expect(at(el('b', 10, 20, 'main_box', 90), 1, 0)).toEqual([[90, 50], [1, 0]]);
     expect(at(el('b', 0, 0, 'local_box', 180), 0, 1)).toEqual([[-36, 36], [0, 1]]);
   });
+  it('is on the circle of a wire-out, whether for power or a light', () => {
+    for (const kind of ['socket', 'light'] as const) {
+      const e: El = { ...el('w', 0, 0, kind, 90), wireOut: true };
+      expect(at(e, 0, 1)).toEqual([[0, 20], [0, 1]]);
+      expect(at(e, 1, 0)).toEqual([[10, 10], [1, 0]]);
+      expect(portOf(e, 100, { x: 1, y: 0 }).flush).toBe(false);
+    }
+  });
   it('is on the wall for a socket reached along the wall', () => {
     const s = el('s', 0, 0, 'socket');
     expect(at(s, 0, 1)[0]).toEqual([0, 0]);

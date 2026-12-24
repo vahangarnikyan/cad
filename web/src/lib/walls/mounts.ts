@@ -1,5 +1,5 @@
 import type { El, Wall, WallSeg } from '../../types';
-import { WALL_MOUNTED } from '../wiring';
+import { isWallMounted } from '../elements';
 import type { FollowSegment } from './edit';
 import { along, clamp, lengthOf, placeFollower, usableRange } from './follow';
 import { SAME, wallSegments } from './model';
@@ -21,7 +21,7 @@ export interface Mount {
  * half the wall's thickness in front of it: that is where it ends up when only the thickness changed.
  */
 export function findMount(el: El, segs: WallSeg[]): Mount | null {
-  if (!WALL_MOUNTED.includes(el.kind)) return null;
+  if (!isWallMounted(el)) return null;
   const angle = (el.rot * Math.PI) / 180;
   let best: Mount | null = null;
   let bestGap = Infinity;

@@ -288,6 +288,20 @@ describe('names of circuits', () => {
     expect([c.name, c.short, c.fed]).toEqual(['Kitchen + 2 more lights', 'Kitchen + 2 more', 'Lighting box 1']);
     expect(c.areas).toEqual([{ name: 'Kitchen', count: 2 }, { name: 'Hall', count: 1 }, { name: 'Bath', count: 1 }]);
   });
+  it('count every socket of a group', () => {
+    const p = home(['Kitchen', 'Hall'], [{ box: 'sockets', feeds: [['socket', 0], ['socket', 0], ['socket', 1]] }]);
+    p.floors[0].design.elements.find((e) => e.id === '0-2')!.count = 3;
+    expect(circuits(p)[0]).toMatchObject({ name: 'Hall + Kitchen sockets', areas: [{ name: 'Hall', count: 3 }, { name: 'Kitchen', count: 2 }] });
+    const one = home(['Kitchen'], [{ feeds: [['socket', 0]] }]);
+    expect(names(one)).toEqual(['Kitchen socket']);
+    one.floors[0].design.elements.find((e) => e.id === '0-0')!.count = 2;
+    expect(names(one)).toEqual(['Kitchen sockets']);
+  });
+  it('tell wire-outs from sockets, but not from lights', () => {
+    const p = home(['Kitchen'], [{ box: 'sockets', feeds: [['socket', 0], ['socket', 0]] }, { feeds: [['socket', 0]] }, { box: 'lighting', feeds: [['light', 0], ['light', 0]] }]);
+    for (const e of p.floors[0].design.elements) if (['0-1', '1-0', '2-1'].includes(e.id)) e.wireOut = true;
+    expect(names(p)).toEqual(['Kitchen socket + wire-out', 'Kitchen wire-out', 'Kitchen lights']);
+  });
   it('are those of the box itself for another main box', () => {
     const p = home(['Kitchen'], []);
     const u = withRooms(floor('Upstairs', 1, [el('r', 'riser'), el('m2', 'main_box'), el('s', 'socket', inRoom(0))]), ['Office']);

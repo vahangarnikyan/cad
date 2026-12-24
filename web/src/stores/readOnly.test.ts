@@ -81,6 +81,32 @@ describe('a read-only project', () => {
 });
 
 describe('an editable project', () => {
+  it('places wire-outs, and moves a light to the wall when it becomes one', async () => {
+    editable = true;
+    const ed = useEditor();
+    await ed.load('p');
+    Object.assign(ed.toolOpts, { count: 3, wireOut: { socket: true, light: false } });
+    ed.placeElement('socket', { x: 5, y: 5 }, 90);
+    ed.placeElement('light', { x: 100, y: 60 }, 0);
+    ed.placeElement('light', { x: 100, y: 200 }, 0);
+    const [socket, near, far] = ed.design!.elements;
+    expect([socket.wireOut, socket.count, near.wireOut]).toEqual([true, undefined, undefined]);
+    ed.setWireOut(near.id, true);
+    ed.setWireOut(far.id, true);
+    expect(ed.design!.elements.slice(1).map((e) => [e.x, e.y, Math.round(e.rot), e.wireOut])).toEqual([[100, 5, 90, true], [100, 200, 0, true]]);
+    ed.setWireOut(socket.id, false);
+    expect(ed.design!.elements[0].wireOut).toBeUndefined();
+  });
+  it('places sockets in groups of the chosen size', async () => {
+    editable = true;
+    const ed = useEditor();
+    await ed.load('p');
+    ed.placeElement('socket', { x: 5, y: 5 }, 0);
+    ed.toolOpts.count = 3;
+    ed.placeElement('socket', { x: 50, y: 5 }, 0);
+    ed.placeElement('light', { x: 90, y: 5 }, 0);
+    expect(ed.design!.elements.map((e) => e.count)).toEqual([undefined, 3, undefined]);
+  });
   it('saves changes', async () => {
     editable = true;
     const ed = useEditor();

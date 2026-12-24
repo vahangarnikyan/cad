@@ -15,6 +15,7 @@ import LengthInput from './LengthInput.vue';
 import AppAlert from './ui/AppAlert.vue';
 import AppIcon from './ui/AppIcon.vue';
 import ChoiceGroup from './ui/ChoiceGroup.vue';
+import CountField from './ui/CountField.vue';
 import SelectField from './ui/SelectField.vue';
 import SliderField from './ui/SliderField.vue';
 import TabBar from './ui/TabBar.vue';
@@ -32,6 +33,7 @@ import {
   cableCut,
   cableType,
   cableWidth,
+  countKey,
   cutLabel,
   effectiveScale,
   elementHeight,
@@ -41,6 +43,7 @@ import {
   supplyWire,
   wireLength,
 } from '../lib/wiring';
+import { MAX_SOCKETS, canBeWireOut, isFree, isWireOut, socketCount } from '../lib/elements';
 import { dist } from '../lib/geometry';
 import { doorFrame, openingHeight, openingSill, placeOpenings } from '../lib/walls/openings';
 import { wallSegments } from '../lib/walls/model';
@@ -183,7 +186,14 @@ const areaTotal = computed(() => ed.areas.reduce((s, a) => s + a.size, 0));
 /** What is in the selected area, by kind. */
 const areaContents = computed(() => {
   const els = report.value.areas.find((x) => x.area.key === selArea.value?.key)?.elements ?? [];
-  return COUNT_ROWS.map(([key, label]) => ({ label, n: els.filter((e) => key === (e.kind === 'local_box' ? `local_box:${e.boxType ?? 'sockets'}` : e.kind)).length })).filter((r) => r.n);
+  const groups = els.filter((e) => countKey(e) === 'socket');
+  const sockets = groups.reduce((n, e) => n + socketCount(e), 0);
+  const countOf = (key: string) => {
+    if (key === 'socket') return sockets;
+    if (key === 'socket_groups') return groups.length === sockets ? 0 : groups.length;
+    return els.filter((e) => countKey(e) === key).length;
+  };
+  return COUNT_ROWS.map(([key, label]) => ({ label, n: countOf(key) })).filter((r) => r.n);
 });
 const selSeparator = computed(() => (ed.selection?.type === 'separator' ? design.value.separators?.find((s) => s.id === ed.selection!.id) : undefined));
 const separated = computed(() => (selSeparator.value ? separatorSides(ed.areas, selSeparator.value) : null));
@@ -207,6 +217,8 @@ const openingGaps = computed(() => {
 });
 const OPENING_LABEL: Record<Opening['type'], string> = { door: 'Door', window: 'Window', roller: 'Roller door' };
 const OPENING_TYPES = (['door', 'window', 'roller'] as const).map((value) => ({ value, label: value === 'roller' ? 'Roller' : OPENING_LABEL[value] }));
+const typesOf = (kind: 'socket' | 'light') => [{ value: false, label: kind === 'socket' ? 'Socket' : 'Ceiling light' }, { value: true, label: 'Wire-out' }];
+const WIRE_OUT_HINT = { socket: 'A cable out of the wall, for an oven, a boiler or a lamp with its own switch.', light: 'A cable out of the wall for a lamp that a wall switch controls.' };
 const BOX_TYPES: { value: BoxType; label: string }[] = [{ value: 'sockets', label: 'Sockets' }, { value: 'lighting', label: 'Lighting' }];
 const editOpening = (patch: Partial<Opening>) => ed.updateOpening(selOpening.value!.id, patch);
 function setOpeningWidth(m: number | null) {
@@ -242,6 +254,11 @@ function editEl(fn: (e: NonNullable<typeof el.value>) => void) {
 function setHeight(meters: number | null) {
   editEl((x) => (x.height = meters !== null && meters >= 0 ? meters : null));
 }
+/** While typing, a number can be out of range: that waits until the field is left. */
+const isSocketCount = (n: number) => Number.isInteger(n) && n >= 1 && n <= MAX_SOCKETS;
+function setSockets(n: number) {
+  if (el.value?.kind === 'socket' && isSocketCount(n) && n !== socketCount(el.value)) editEl((x) => (x.count = n > 1 ? n : undefined));
+}
 function startConnect() {
   const id = el.value!.id;
   ed.setTool('connect');
@@ -276,7 +293,10 @@ const throughCount = computed(() => floors.value.reduce((n, f) => n + f.design.w
 const notLinedUp = computed(() => others.value.filter((f) => !linedUp(ground.value, f)));
 const COUNT_ROWS: [string, string][] = [
   ['socket', 'Sockets'],
+  ['socket_groups', 'Socket groups'],
+  ['wire_out:socket', 'Power wire-outs'],
   ['light', 'Lights'],
+  ['wire_out:light', 'Light wire-outs'],
   ['fan', 'Fans'],
   ['roller_motor', 'Automatic roller doors'],
   ['switch', 'Switches'],
@@ -287,6 +307,12 @@ const COUNT_ROWS: [string, string][] = [
   ['main_box', 'Main boxes'],
   ['riser', 'Risers'],
 ];
+/** Rows that say something: some kinds are only listed when there are any. */
+function hasRow(key: string) {
+  if (key.startsWith('switch:') || key.startsWith('wire_out:')) return !!sum.value.counts[key];
+  if (key === 'socket_groups') return sum.value.counts.socket_groups !== sum.value.counts.socket;
+  return key !== 'riser' || floors.value.length > 1;
+}
 const COLORS: [WireKind, string][] = [
   ['entry', 'Supply'],
   ['feeder', 'Main box'],
@@ -309,7 +335,8 @@ const LAYERS: [keyof typeof ed.view, string][] = [
   ['motors', 'Roller door motors'],
   ['switches', 'Switches'],
   ['boxes', 'Boxes & entry'],
-  ['labels', 'Labels & heights'],
+  ['names', 'Labels'],
+  ['heights', 'Heights'],
 ];
 </script>
 
@@ -323,7 +350,10 @@ const LAYERS: [keyof typeof ed.view, string][] = [
     <section v-if="el" class="panel">
       <h3>{{ elName }}</h3>
       <TextField label="Label" :value="el.label ?? ''" :placeholder="elName" raised maxlength="40" @change="(e: Event) => editEl((x) => (x.label = textOf(e) || undefined))" />
-      <LengthInput v-if="el.kind !== 'light' && el.kind !== 'riser'" :key="el.id" label="Height above floor" :value="el.height" :fallback="elementHeight({ ...el, height: null }, w, floor)" @change="setHeight" />
+      <ChoiceGroup v-if="canBeWireOut(el.kind)" caption label="Type" :options="typesOf(el.kind)" :model-value="isWireOut(el)" @update:model-value="ed.setWireOut(el.id, $event)" />
+      <p v-if="canBeWireOut(el.kind) && isWireOut(el)" class="hint">{{ WIRE_OUT_HINT[el.kind] }}</p>
+      <LengthInput v-if="!isFree(el)" :key="el.id" label="Height above floor" :value="el.height" :fallback="elementHeight({ ...el, height: null }, w, floor)" @change="setHeight" />
+      <CountField v-if="el.kind === 'socket' && !isWireOut(el)" :key="`${el.id} count`" label="Sockets in group" :model-value="socketCount(el)" :min="1" :max="MAX_SOCKETS" @update:model-value="setSockets" />
       <ChoiceGroup v-if="el.kind === 'local_box'" caption label="Box type" :options="BOX_TYPES" :model-value="el.boxType ?? 'sockets'" @update:model-value="ed.setBoxType(el.id, $event)" />
       <label v-if="el.kind === 'fan'" class="check" title="The fan keeps running for a few minutes after it is switched off. It then needs a constant phase as well: 4 wires instead of 3, unless the switch has its own cable to the fan.">
         <input type="checkbox" :checked="el.timer" @change="(e) => editEl((x) => (x.timer = (e.target as HTMLInputElement).checked || undefined))" /><span>Run-on timer<small>Needs a constant live wire.</small></span>
@@ -473,7 +503,12 @@ const LAYERS: [keyof typeof ed.view, string][] = [
       <h3>{{ KIND_LABEL[ed.tool as ElKind] }} tool</h3>
       <ChoiceGroup v-if="ed.tool === 'local_box'" v-model="ed.toolOpts.boxType" label="Box type" :options="[{ value: 'sockets' as BoxType, label: 'For sockets' }, { value: 'lighting' as BoxType, label: 'For lighting' }]" />
       <template v-else>
+        <template v-if="ed.tool === 'socket' || ed.tool === 'light'">
+          <ChoiceGroup v-model="ed.toolOpts.wireOut[ed.tool]" caption label="Type" :options="typesOf(ed.tool)" />
+          <p v-if="ed.toolOpts.wireOut[ed.tool]" class="hint">{{ WIRE_OUT_HINT[ed.tool] }}</p>
+        </template>
         <label class="check"><input v-model="ed.toolOpts.direct" type="checkbox" /><span>Feed directly from the main box</span></label>
+        <CountField v-if="ed.tool === 'socket' && !ed.toolOpts.wireOut.socket" label="Sockets in group" :model-value="ed.toolOpts.count" :min="1" :max="MAX_SOCKETS" @update:model-value="(n) => { if (isSocketCount(n)) ed.toolOpts.count = n; }" />
         <LengthInput v-if="ed.tool === 'socket'" label="Height" :value="ed.toolOpts.height" :fallback="w.socketHeight" @change="(m) => (ed.toolOpts.height = m !== null && m >= 0 ? m : null)" />
       </template>
     </section>
@@ -565,7 +600,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         <table class="table">
           <tbody>
             <template v-for="[key, label] in COUNT_ROWS" :key="key">
-              <tr v-if="key.startsWith('switch:') ? sum.counts[key] : key !== 'riser' || floors.length > 1"><td>{{ label }}</td><td class="num">{{ sum.counts[key] ?? 0 }}</td></tr>
+              <tr v-if="hasRow(key)"><td>{{ label }}</td><td class="num">{{ sum.counts[key] ?? 0 }}</td></tr>
             </template>
           </tbody>
         </table>

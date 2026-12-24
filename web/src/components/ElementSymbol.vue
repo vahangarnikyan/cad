@@ -1,23 +1,33 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { SwitchRole } from '../lib/switches';
-import { rectAround, shapeOf } from '../lib/symbols';
+import { COUNT_AT, PIGTAIL_PATH, rectAround, shapeOf } from '../lib/symbols';
+import { isFree, isWireOut, socketCount } from '../lib/elements';
 import type { El } from '../types';
 
 /** ring: the highlight around the symbol, if any. gap: how far from the symbol it runs, in plan units. */
 const props = withDefaults(defineProps<{ el: El; size: number; color: string; role?: SwitchRole; ring?: 'sel' | 'link' | 'warn' | null; gap?: number }>(), { gap: 0 });
-const shape = computed(() => shapeOf(props.el.kind, props.role));
+const count = computed(() => socketCount(props.el));
+const shape = computed(() => shapeOf(props.el, props.role));
 </script>
 
 <template>
-  <g :transform="`translate(${el.x} ${el.y}) rotate(${el.kind === 'light' || el.kind === 'riser' ? 0 : el.rot}) scale(${size})`" class="symbol" :stroke="color">
+  <g :transform="`translate(${el.x} ${el.y}) rotate(${isFree(el) ? 0 : el.rot}) scale(${size})`" class="symbol" :stroke="color">
     <rect v-if="ring" class="ring" :class="ring" v-bind="rectAround(shape, gap / size)" />
     <!-- What can be clicked. The stroke adds 3 screen pixels around the symbol. -->
     <rect v-bind="rectAround(shape)" fill="transparent" stroke="transparent" stroke-width="6" />
-    <template v-if="el.kind === 'socket'">
+    <template v-if="isWireOut(el)">
+      <circle cx="0.1" cy="0" r="0.1" fill="var(--well)" />
+      <circle cx="0.1" cy="0" r="0.1" :fill="color" fill-opacity="0.3" />
+      <path :d="PIGTAIL_PATH" stroke-linecap="round" stroke-linejoin="round" />
+    </template>
+    <template v-else-if="el.kind === 'socket'">
       <path d="M0,-0.125 A0.125,0.125 0 0 1 0,0.125 Z" :fill="color" fill-opacity="0.3" />
       <line x1="0" y1="-0.155" x2="0" y2="0.155" />
       <line x1="0.125" y1="0" x2="0.2" y2="0" />
+      <g v-if="count > 1" :transform="`translate(${COUNT_AT.x} ${COUNT_AT.y}) rotate(${-el.rot})`">
+        <text class="count" :fill="color" :font-size="COUNT_AT.size" text-anchor="middle" dominant-baseline="central">{{ count }}</text>
+      </g>
     </template>
     <template v-else-if="el.kind === 'switch'">
       <!-- Two-way: a lever to each side. Intermediate: the same, with a filled circle. -->

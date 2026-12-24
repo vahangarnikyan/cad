@@ -1,4 +1,5 @@
 import type { El, FloorDesign, Pt, Wire, WiringSettings } from '../types';
+import { isFree } from './elements';
 import { dist, segmentsCross } from './geometry';
 import { straightenRoutes } from './straighten';
 import { wallSegments } from './walls/model';
@@ -75,27 +76,32 @@ function inTheOpen(a: Pt, b: Pt, { segs, along = 0 }: Surroundings) {
   return open + hi - end;
 }
 
-/** An element, and the point in front of its wall from where its cables run along or across the room. */
+/** An element, and the point in front of its wall from where its cables run along or across the room. Without a wall behind it, that is the element itself. */
 interface Stop {
   el: Pt;
   front: Pt;
 }
 function stopOf(e: El, { segs, keep }: Surroundings): Stop {
   const el = { x: e.x, y: e.y };
-  if (e.kind === 'light' || e.kind === 'riser' || !keep) return { el, front: el };
+  if (isFree(e) || !keep) return { el, front: el };
   const angle = (e.rot * Math.PI) / 180;
   // Without the rounding errors that would make straight lines slightly slanted.
   const out = { x: Math.round(Math.cos(angle) * 1e6) / 1e6, y: Math.round(Math.sin(angle) * 1e6) / 1e6 };
   // Where the opposite wall is close, stay in the middle.
   let room = Infinity;
+  let mounted = false;
   for (const { a, b, half } of segs) {
     const d = { x: b.x - a.x, y: b.y - a.y };
     const slope = out.x * d.y - out.y * d.x;
     if (Math.abs(slope) < 1e-9) continue;
     const t = ((a.x - el.x) * d.y - (a.y - el.y) * d.x) / slope;
     const u = ((a.x - el.x) * out.y - (a.y - el.y) * out.x) / slope;
+    // On the face of this wall, or inside it, as with findMount. Around a corner, the face is longer than the line in the middle.
+    const past = half / Math.hypot(d.x, d.y);
+    if (Math.abs(t) <= 2 * half * 1.01 && u >= -past && u <= 1 + past) mounted = true;
     if (t > half && u >= 0 && u <= 1) room = Math.min(room, t - half);
   }
+  if (!mounted) return { el, front: el };
   const depth = Math.min(keep, room / 2);
   return { el, front: { x: el.x + out.x * depth, y: el.y + out.y * depth } };
 }

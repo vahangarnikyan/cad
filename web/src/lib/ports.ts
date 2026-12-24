@@ -1,4 +1,5 @@
 import type { El, ElKind, Pt } from '../types';
+import { isFree, isWireOut } from './elements';
 import { endKey, type Edge, type End, type Route } from './lanes';
 
 /** Where a cable can enter a symbol: the center of one of its edges. */
@@ -26,6 +27,8 @@ const EDGES: Record<Exclude<ElKind, 'light' | 'riser'>, { back: number; front: n
   // Half a circle on the wall: along the wall, its edge is the flat one.
   socket: { back: 0, front: 0.125, side: [0, 0] },
 };
+/** The circle of a wire-out. */
+const WIRE_OUT_EDGES: (typeof EDGES)['socket'] = { back: 0, front: 0.2, side: [0.1, 0.1] };
 /** Symbols that stand free, with their center on the element: from there to each edge. */
 const FREE: Partial<Record<ElKind, number>> = { light: 0.12, riser: 0.3 };
 
@@ -84,7 +87,7 @@ function meet(pts: Pt[], el: El, size: number, tiny: number): { pts: Pt[]; port:
 
 /** The edge center of el for a cable that comes from the given direction. */
 export function portOf(el: El, size: number, from: Pt): Port {
-  const half = FREE[el.kind];
+  const half = isFree(el) ? FREE[el.kind] : undefined;
   const angle = half ? 0 : (el.rot * Math.PI) / 180;
   const cos = Math.cos(angle);
   const sin = Math.sin(angle);
@@ -96,7 +99,7 @@ export function portOf(el: El, size: number, from: Pt): Port {
   let at: [number, number];
   if (half) at = along ? [0, sign * half] : [sign * half, 0];
   else {
-    const e = EDGES[el.kind as keyof typeof EDGES];
+    const e = isWireOut(el) ? WIRE_OUT_EDGES : EDGES[el.kind as keyof typeof EDGES];
     at = along ? [e.side[0], sign * e.side[1]] : [sign > 0 ? e.front : e.back, 0];
   }
   const p = turn(at[0], at[1]);
@@ -104,7 +107,7 @@ export function portOf(el: El, size: number, from: Pt): Port {
     at: { x: el.x + p.x * size, y: el.y + p.y * size },
     out: along ? turn(0, sign) : turn(sign, 0),
     aside: half ? (along ? { x: -1, y: 0 } : { x: 0, y: -1 }) : along ? turn(-1, 0) : turn(0, 1),
-    flush: el.kind === 'socket' && along,
+    flush: el.kind === 'socket' && !isWireOut(el) && along,
   };
 }
 
@@ -178,7 +181,7 @@ export function attachEnds(cables: Cable[], size: number, upp: number, gap: numb
     const to = toBox ?? arrive(c.pts, c.to, size, entries, 0.3 * upp);
     const back = to && [...to.pts].reverse();
     const fromBox = back && meet(back, c.from, size, 0.3 * upp);
-    const from = fromBox ?? (back && arrive(back, c.from, size, entries, 0.3 * upp, c.from.kind === 'light' ? BESIDE * size : 0));
+    const from = fromBox ?? (back && arrive(back, c.from, size, entries, 0.3 * upp, c.from.kind === 'light' && isFree(c.from) ? BESIDE * size : 0));
     // Seen from the box outward: the cable's whole way, and the side of it on which its element's edge center lies.
     const way = [...c.pts].reverse();
     const last = way[way.length - 1];

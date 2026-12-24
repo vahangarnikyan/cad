@@ -9,6 +9,13 @@ const typed = (e: Event) => {
   const { value } = e.target as HTMLInputElement;
   emit('update:modelValue', (value === '' ? '' : Number(value)) as number);
 };
+/** Also puts the number back in the field when that is what it was before. */
+const finish = (e: Event) => {
+  const input = e.target as HTMLInputElement;
+  const n = within(Number(input.value));
+  input.value = String(n);
+  emit('update:modelValue', n);
+};
 </script>
 
 <template>
@@ -16,7 +23,7 @@ const typed = (e: Event) => {
     <span class="label">{{ label }}</span>
     <span class="input count">
       <button type="button" class="in-button" aria-label="Less" :disabled="Number(modelValue) <= min" @click="emit('update:modelValue', within(Number(modelValue) - 1))"><AppIcon name="minus" :size="14" /></button>
-      <input type="number" :value="modelValue" :min="min" :max="max" step="1" required placeholder=" " @input="typed" @change="emit('update:modelValue', within(Number(($event.target as HTMLInputElement).value)))" />
+      <input type="number" :value="modelValue" :min="min" :max="max" step="1" required placeholder=" " @input="typed" @change="finish" />
       <button type="button" class="in-button" aria-label="More" :disabled="Number(modelValue) >= max" @click="emit('update:modelValue', within(Number(modelValue) + 1))"><AppIcon name="plus" :size="14" /></button>
     </span>
   </label>

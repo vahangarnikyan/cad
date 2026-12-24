@@ -343,6 +343,11 @@ describe('wall-mounted elements', () => {
     expect(spot(carryElements(e, line(0, 400), line(0, 400, 50)))).toEqual([100, y * 2.5, rot]);
     expect(spot(carryElements(e, line(0, 400), [wall('w', pts(0, 0, 0, 400), 20)]))).toEqual([-y, 100, (rot + 90) % 360]);
   });
+  it('are lights only when they are a cable from the wall', () => {
+    const light = el(100, 10, 90, 'light');
+    expect(spot(carryElements([light], line(0, 400), line(0, 400, 50)))).toEqual([100, 10, 90]);
+    expect(spot(carryElements([{ ...light, wireOut: true }], line(0, 400), line(0, 400, 50)))).toEqual([100, 25, 90]);
+  });
   it('are pushed along by a wall that moves in, not into it', () => {
     const corner = (x: number) => [wall('w', pts(0, 0, x, 0, x, 300), 20, 40)];
     expect(spot(carryElements([el(300, 10, 90)], corner(400), corner(200)))).toEqual([180, 10, 90]);

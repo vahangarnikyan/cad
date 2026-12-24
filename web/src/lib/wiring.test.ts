@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { El, Floor, FloorDesign, Wire } from '../types';
-import { connectedTo, CUTS, DEFAULT_WIRING, byId, cableColor, cableCut, cableType, cableWidth, resolveWiring, setSource, summarize } from './wiring';
+import { connectedTo, CUTS, DEFAULT_WIRING, byId, cableColor, cableCut, cableType, cableWidth, addSummaries, elementHeight, elementName, isDirectCable, isDirectSocket, rebuildSwitchWires, resolveWiring, setSource, summarize } from './wiring';
 
 const el = (id: string, kind: El['kind'], x: number, more: Partial<El> = {}): El => ({ id, kind, x, y: 0, rot: 90, ...more });
 function sample(): FloorDesign {
@@ -51,6 +51,84 @@ describe('cables', () => {
     expect(sum.sizes.reduce((t, s) => t + s.length, 0)).toBeCloseTo(sum.total);
     expect(sum.sizes[0].length).toBeCloseTo(sum.lengths.light);
     expect(sum.sizes[3].length).toBeCloseTo(sum.lengths.entry);
+  });
+});
+
+describe('a socket wired straight to the main box', () => {
+  it('is told from one behind a local box, another socket, or nothing', () => {
+    const d = sample();
+    const direct = () => ['s', 's2', 'l', 'sb'].map((id) => isDirectSocket(d, byId(d, id)!));
+    expect(direct()).toEqual([false, true, false, false]);
+    setSource(d, 's', 'm');
+    expect(direct()).toEqual([true, true, false, false]);
+    setSource(d, 's', 's2');
+    expect(direct()).toEqual([false, true, false, false]);
+    d.wires = d.wires.filter((w) => w.from !== 's2');
+    expect(direct()).toEqual([false, false, false, false]);
+  });
+  it('has a direct cable, also the part on the floor of the main box', () => {
+    const d = sample();
+    expect(d.wires.filter((w) => isDirectCable(d, w)).map((w) => w.from)).toEqual(['s2']);
+    d.elements.push(el('r', 'riser', 950));
+    const leg = (type: 'socket' | 'light'): Wire => ({ id: 'x:leg', from: 'r', to: 'm', kind: type, waypoints: [], through: { type, leg: { floor: 'u', wire: 'x' } } });
+    expect([leg('socket'), leg('light')].map((w) => isDirectCable(d, w))).toEqual([true, false]);
+  });
+  it('can be on another floor, if its riser leads to one', () => {
+    const d = sample();
+    d.elements.push(el('r', 'riser', 950));
+    setSource(d, 's2', 'r');
+    expect(isDirectSocket(d, byId(d, 's2')!)).toBe(true);
+    from(d, 's2').through = { type: 'socket', open: true };
+    expect(isDirectSocket(d, byId(d, 's2')!)).toBe(false);
+  });
+});
+
+describe('wire-outs', () => {
+  const floor = { ceiling_height: 2.7, scale: 0.01 } as Floor;
+  it('are wired like what they are a variation of', () => {
+    const [d, plain] = [sample(), sample()];
+    for (const id of ['s2', 'l']) byId(d, id)!.wireOut = true;
+    const look = (x: FloorDesign) => ['s2', 'l'].map((id) => [cableType(x, from(x, id)), cableCut(x, from(x, id), settings)]);
+    expect(look(d)).toEqual(look(plain));
+    expect(isDirectSocket(d, byId(d, 's2')!)).toBe(true);
+    d.elements.push(el('k', 'switch', 800, { controls: ['l', 's2'] }));
+    rebuildSwitchWires(d, settings);
+    expect(byId(d, 'k')!.controls).toEqual(['l']);
+    expect(from(d, 'k').to).toBe('lb');
+  });
+  it('are counted and named apart, one each', () => {
+    const d = sample();
+    Object.assign(byId(d, 's2')!, { wireOut: true, count: 3 });
+    byId(d, 'l')!.wireOut = true;
+    const { counts } = summarize(d, settings, floor);
+    expect(counts).toMatchObject({ socket: 1, socket_groups: 1, 'wire_out:socket': 1, 'wire_out:light': 1 });
+    expect(counts.light).toBeUndefined();
+    expect(['s', 's2', 'l'].map((id) => elementName(d, byId(d, id)!))).toEqual(['Socket 1', 'Power wire-out 1', 'Light wire-out 1']);
+  });
+  it('for a light are on the wall, not at the ceiling', () => {
+    const height = (more: Partial<El>) => elementHeight(el('l', 'light', 0, more), settings, floor);
+    expect([height({}), height({ wireOut: true }), height({ wireOut: true, height: 2 })]).toEqual([2.7, 1.8, 2]);
+  });
+});
+
+describe('sockets in a group', () => {
+  const floor = { ceiling_height: 2.7, scale: 0.01 } as Floor;
+  it('are all counted, over every floor, on one cable', () => {
+    const [d, single] = [sample(), sample()];
+    byId(d, 's')!.count = 3;
+    const sums = [d, single].map((x) => summarize(x, settings, floor));
+    expect(sums.map((s) => [s.counts.socket, s.counts.socket_groups])).toEqual([[4, 2], [2, 2]]);
+    expect(sums[0].total).toBeCloseTo(sums[1].total);
+    expect(addSummaries(sums).counts).toMatchObject({ socket: 6, socket_groups: 4 });
+  });
+  it('are in the name, unless it was given', () => {
+    const d = sample();
+    const name = () => elementName(d, byId(d, 's2')!);
+    expect(name()).toBe('Socket 2');
+    byId(d, 's2')!.count = 3;
+    expect(name()).toBe('Socket 2 ×3');
+    byId(d, 's2')!.label = 'Desk';
+    expect(name()).toBe('Desk');
   });
 });
 

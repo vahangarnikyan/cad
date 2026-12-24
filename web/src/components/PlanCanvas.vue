@@ -15,13 +15,15 @@ import { placement } from '../lib/risers';
 import { lengthText, parseLength, toUnit } from '../lib/units';
 import { surroundings } from '../lib/routing';
 import { attachEnds } from '../lib/ports';
-import { ROLE_LABEL, groupOf, switchRole } from '../lib/switches';
+import { groupOf, switchRole } from '../lib/switches';
 import { buildJoints, wallOutlines } from '../lib/walls/joints';
 import { wallSegments } from '../lib/walls/model';
 import { placeOpenings } from '../lib/walls/openings';
 import { snapSeparator } from '../lib/walls/separators';
 import { snapToFace } from '../lib/walls/snapping';
-import { WALL_MOUNTED, byId, cableColor, cableCut, cableType, cableWidth, connectedTo, effectiveScale, elementHeight, elementName, isSupplied, isSwitched, needsSupply, wirePath3D } from '../lib/wiring';
+import { canBeWireOut, isFree, isWallMounted, type Sort } from '../lib/elements';
+import { DIRECT_SOCKET_COLOR, byId, cableColor, cableCut, cableType, cableWidth, connectedTo, effectiveScale, elementHeight, isDirectCable, isDirectSocket, isSupplied, isSwitched, needsSupply, wirePath3D } from '../lib/wiring';
+import { shapeOf, textPlace } from '../lib/symbols';
 import { useEditor, type Tool } from '../stores/editor';
 import type { Dimension, El, ElKind, Pt, Wire } from '../types';
 import ElementSymbol from './ElementSymbol.vue';
@@ -202,7 +204,7 @@ const wires = computed(() => {
   return cables
     .map(({ wire, width }) => {
       const pts = drawn.get(wire.id)!;
-      return { wire, width, pts, points: pts.map((p) => `${p.x},${p.y}`).join(' '), color: cableColor(cableType(d, wire), ed.wiring) };
+      return { wire, width, pts, points: pts.map((p) => `${p.x},${p.y}`).join(' '), color: isDirectCable(d, wire) ? DIRECT_SOCKET_COLOR : cableColor(cableType(d, wire), ed.wiring) };
     })
     // Thick ones first, so that a thin cable stays visible where it crosses one.
     .sort((a, b) => b.width - a.width);
@@ -245,7 +247,7 @@ function elColor(el: El) {
   const c = ed.wiring.colors;
   switch (el.kind) {
     case 'socket':
-      return c.socket;
+      return isDirectSocket(ed.wired!, el) ? DIRECT_SOCKET_COLOR : c.socket;
     case 'light':
       return c.light;
     case 'fan':
@@ -264,7 +266,17 @@ function elColor(el: El) {
       return c.entry;
   }
 }
-const elLabel = (el: El) => `${elementName(design.value, el)}${(roles.value.get(el.id) ?? 'single') === 'single' ? '' : ' · ' + ROLE_LABEL[roles.value.get(el.id)!].split(' ')[0].toLowerCase()}${el.kind === 'light' || el.kind === 'riser' ? '' : ` · h ${lengthText(elementHeight(el, ed.wiring, floor.value), ed.prefs.units)}`}`;
+/** What stands next to an element: the label it was given, never an automatic name, and its height if those are shown. */
+function elText(el: El) {
+  const height = ed.view.heights && !isFree(el) ? `h ${lengthText(elementHeight(el, ed.wiring, floor.value), ed.prefs.units)}` : '';
+  return [ed.view.names ? el.label : '', height].filter(Boolean).join(' · ');
+}
+const elTexts = computed(() =>
+  elements.value.flatMap((el) => {
+    const text = elText(el);
+    return text ? [{ id: el.id, text, ...textPlace(el, shapeOf(el, roles.value.get(el.id)), sym.value, 8 * upp.value, 10.5 * upp.value) }] : [];
+  }),
+);
 
 // ---- interaction state
 const PLACE: ElKind[] = ['power_entry', 'main_box', 'local_box', 'socket', 'light', 'fan', 'switch', 'riser'];
@@ -358,8 +370,10 @@ const openingTool = useOpeningTool({ hover, scale, reach: snapR });
 const { preview: openingPreview } = openingTool;
 const openingDrag = useOpeningDrag({ placed: openings, scale });
 
-function mount(kind: ElKind, p: Pt): { pt: Pt; rot: number } {
-  if (WALL_MOUNTED.includes(kind) && !altDown.value && snapR.value > 0) {
+/** What a click places, if the tool places something. */
+const placing = computed(() => placeKind.value && { kind: placeKind.value, wireOut: canBeWireOut(placeKind.value) && ed.toolOpts.wireOut[placeKind.value] });
+function mount(el: Sort, p: Pt): { pt: Pt; rot: number } {
+  if (isWallMounted(el) && !altDown.value && snapR.value > 0) {
     const s = snapToFace(p, design.value.walls, 1.5 * snapR.value);
     if (s) return s;
   }
@@ -367,9 +381,9 @@ function mount(kind: ElKind, p: Pt): { pt: Pt; rot: number } {
 }
 
 const ghost = computed(() => {
-  if (!hover.value || !placeKind.value || drag) return null;
-  const m = mount(placeKind.value, hover.value);
-  return { id: 'ghost', kind: placeKind.value, x: m.pt.x, y: m.pt.y, rot: m.rot, boxType: ed.toolOpts.boxType } as El;
+  if (!hover.value || !placing.value || drag) return null;
+  const m = mount(placing.value, hover.value);
+  return { id: 'ghost', ...placing.value, x: m.pt.x, y: m.pt.y, rot: m.rot, boxType: ed.toolOpts.boxType, count: ed.toolOpts.count } as El;
 });
 
 // ---- room labels
@@ -419,9 +433,9 @@ function onDown(e: PointerEvent) {
   }
   const p = toWorld(e);
   if (ed.linkingSwitchId) return startPan(e);
-  if (placeKind.value) {
-    const m = mount(placeKind.value, p);
-    ed.placeElement(placeKind.value, m.pt, m.rot);
+  if (placing.value) {
+    const m = mount(placing.value, p);
+    ed.placeElement(placing.value.kind, m.pt, m.rot);
     return;
   }
   if (ed.tool === 'wall') return wallTool.click(p);
@@ -533,7 +547,7 @@ function onMove(e: PointerEvent) {
     begin(drag);
     const el = byId(design.value, drag.id);
     if (!el) return;
-    const m = mount(el.kind, p);
+    const m = mount(el, p);
     el.x = m.pt.x;
     el.y = m.pt.y;
     el.rot = m.rot;
@@ -722,7 +736,7 @@ const hint = computed(() => {
   if (ed.tool === 'room') return newLabel.at ? 'Enter to add the label · Esc to cancel' : 'Click in a room to name it · a room can have several labels · Esc when done';
   if (ed.twinOfId) return 'Click where the other switch for these lights and fans goes · Esc to cancel';
   if (placeKind.value === 'riser') return 'Click where cables pass through the slab · the riser appears on every floor';
-  if (placeKind.value) return WALL_MOUNTED.includes(placeKind.value) ? 'Click to place · snaps to walls · hold Alt to place freely' : 'Click to place';
+  if (placing.value) return isWallMounted(placing.value) ? 'Click to place · snaps to walls · hold Alt to place freely' : 'Click to place';
   return '';
 });
 const scaleBar = computed(() => {
@@ -866,8 +880,9 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
           @pointerdown="onItemDown($event, 'element', el.id)"
         >
           <ElementSymbol :el="el" :size="sym" :color="elColor(el)" :role="roles.get(el.id)" :ring="ringOf(el)" :gap="5 * upp" />
-          <text v-if="ed.view.labels" class="el-label" :x="el.x" :y="el.y + sym * 1.5 + 10 * upp" :font-size="10.5 * upp" text-anchor="middle">{{ elLabel(el) }}</text>
         </g>
+        <!-- After all symbols, so that none of them covers a label. -->
+        <text v-for="t in elTexts" :key="`text ${t.id}`" class="el-label" :x="t.x" :y="t.y" :font-size="10.5 * upp" :style="{ textAnchor: t.anchor }">{{ t.text }}</text>
       </g>
 
       <g v-if="ghost" class="ghost">
