@@ -107,7 +107,7 @@ function paintAround() {
         <LengthInput label="Shift right" :value="texture.x" @change="(m) => place({ x: m ?? 0 })" />
         <LengthInput label="Shift up" :value="texture.y" @change="(m) => place({ y: m ?? 0 })" />
       </div>
-      <TileSettings v-if="picture && surface" :surface="surface" :finish="finish!" :picture="picture" />
+      <TileSettings v-if="picture && surface" :surface="surface" :finish="finish!" :picture="picture" @pattern="place({ pattern: $event })" />
     </template>
     <div v-if="canSpread" class="buttons"><button type="button" class="btn small" @click="paintAround">{{ kind === 'none' ? 'Remove from' : 'Apply to' }} {{ everywhere }}</button></div>
   </fieldset>

@@ -2,6 +2,7 @@ import { ClipType, EndType, FillRule, JoinType, PolyTree64, areaPaths, booleanOp
 import type { Floor, Flooring, Look, Pt } from '../types';
 import { areaAt, fromSteps, isInside, toSteps, type Area, type AreaShape } from './areas';
 import { dist, uid } from './geometry';
+import type { Rect } from './patterns';
 import { SAME } from './walls/model';
 import { placeOpenings } from './walls/openings';
 import { effectiveScale } from './wiring';
@@ -120,13 +121,16 @@ export function hitGround({ regions, frame }: Ground, eye: Pt & { z: number }, w
   return isInside(ringsOf(regions), { x: (eye.x + way.x * t) / frame.scale, y: (eye.y + way.y * t) / frame.scale }) ? t : null;
 }
 
+/** The part of a floor within a rectangle in its frame. */
+export function withinRect({ regions, frame }: Ground, { x1, x2, y1, y2 }: Rect): Region[] {
+  const { scale, right, up, from } = frame;
+  const onPlan = (x: number, y: number): Pt => ({ x: (right.x * (x + from.x) + up.x * (y + from.y)) / scale, y: (right.y * (x + from.x) + up.y * (y + from.y)) / scale });
+  return regionsOf(ClipType.Intersection, regions.flatMap(pathsOf), [toSteps([onPlan(x1, y1), onPlan(x2, y1), onPlan(x2, y2), onPlan(x1, y2)])]);
+}
+
 /** Steps per meter while laying tiles. */
 const FINE = 1e5;
-export interface Part {
-  x1: number;
-  x2: number;
-  y1: number;
-  y2: number;
+export interface Part extends Rect {
   /** Of the part itself, in m²: less than the rectangle around it when it is not one. */
   size: number;
 }

@@ -1,6 +1,7 @@
 import type { Floor, Look, Project, TileSetup } from '../types';
 import { cutter, reachOf, type Ground } from './flooring';
-import { startsLeft } from './space/coats';
+import { canCount, tileGrid, type Piece, type Rect } from './patterns';
+import { overlap, panelRect } from './space/coats';
 import { facePanels, type Panel } from './space/faces';
 import type { Face } from './walls/faces';
 import { effectiveScale } from './wiring';
@@ -14,16 +15,9 @@ export const JOINT_COLOR = '#d5d3ce';
 export const MAX_JOINT = 0.02;
 /** What the saw takes away. */
 export const KERF = 0.003;
-/** Smaller tiles come on sheets, and are not counted one by one. */
-export const SMALLEST = 0.02;
 /** Smaller differences are not cut. */
 const EPS = 0.0005;
 
-/** As the tile stands in its picture: w along the picture's width. */
-export interface Piece {
-  w: number;
-  h: number;
-}
 export interface Layout {
   whole: number;
   pieces: Piece[];
@@ -33,14 +27,8 @@ type Placed = NonNullable<Look['texture']>;
 /** Without the joints around it. ratio: the picture's height for a width of 1. */
 export const tileSize = (width: number, ratio: number, { across, down }: Pick<TileSetup, 'across' | 'down'>): Piece => ({ w: width / across, h: (width * ratio) / down });
 
-interface Rect {
-  x1: number;
-  x2: number;
-  y1: number;
-  y2: number;
-}
 /** Parts that hang together, each as the rectangle around it: that is what has to come out of one tile. */
-function joined(parts: Rect[]): Rect[] {
+function joined(parts: Rect[]): (Rect & { size: number })[] {
   const groups: Rect[][] = [];
   const touch = (a: Rect, b: Rect) => {
     const x = Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1);
@@ -52,64 +40,36 @@ function joined(parts: Rect[]): Rect[] {
     for (const g of near) groups.splice(groups.indexOf(g), 1);
     groups.push([part, ...near.flat()]);
   }
-  return groups.map((g) => ({ x1: Math.min(...g.map((r) => r.x1)), x2: Math.max(...g.map((r) => r.x2)), y1: Math.min(...g.map((r) => r.y1)), y2: Math.max(...g.map((r) => r.y2)) }));
-}
-
-/** Where tiles lie: their size as they are turned, the corner of one of them, and the way to the next. The first one lies against its corner. */
-function gridOf(t: Placed, tile: Piece, length: number, height: number, joint: number) {
-  const lying = t.turn === 90 || t.turn === 270;
-  const [w, h] = lying ? [tile.h, tile.w] : [tile.w, tile.h];
-  const x0 = (t.corner.endsWith('r') ? length + joint : 0) + t.x;
-  const y0 = (t.corner.startsWith('t') ? height + joint : 0) + t.y;
-  return { w, h, x0, y0, stepX: w + joint, stepY: h + joint, pieceOf: (pw: number, ph: number): Piece => (lying ? { w: ph, h: pw } : { w: pw, h: ph }) };
+  return groups.map((g) => ({ x1: Math.min(...g.map((r) => r.x1)), x2: Math.max(...g.map((r) => r.x2)), y1: Math.min(...g.map((r) => r.y1)), y2: Math.max(...g.map((r) => r.y2)), size: g.reduce((sum, r) => sum + (r.x2 - r.x1) * (r.y2 - r.y1), 0) }));
 }
 
 /** The tiles on one wall face. panels: the face without its doors and windows. joint: between two tiles; the first one lies against its corner. */
 export function layTiles(face: Pick<Face, 'a' | 'b' | 'normal'>, panels: Panel[], t: Placed, tile: Piece, length: number, height: number, joint = 0): Layout {
-  const { w, h, x0, y0, stepX, stepY, pieceOf } = gridOf(t, tile, length, height, joint);
-  // From the lower left corner as seen from in front, like the picture is drawn.
-  const left = startsLeft(face as Face);
-  const free: Rect[] = panels.map((p) => ({ x1: left ? p.from : length - p.to, x2: left ? p.to : length - p.from, y1: p.bottom, y2: p.top }));
-  const out: Layout = { whole: 0, pieces: [] };
-  for (let i = Math.floor((0 - x0) / stepX); x0 + i * stepX < length - EPS; i++) {
-    const [x1, x2] = [x0 + i * stepX, x0 + i * stepX + w];
-    const column = free.filter((r) => r.x1 < x2 && r.x2 > x1);
-    if (!column.length) continue;
-    for (let j = Math.floor((0 - y0) / stepY); y0 + j * stepY < height - EPS; j++) {
-      const [y1, y2] = [y0 + j * stepY, y0 + j * stepY + h];
-      const parts = column.map((r) => ({ x1: Math.max(r.x1, x1), x2: Math.min(r.x2, x2), y1: Math.max(r.y1, y1), y2: Math.min(r.y2, y2) })).filter((r) => r.x2 - r.x1 > 1e-6 && r.y2 - r.y1 > 1e-6);
-      const missing = w * h - parts.reduce((sum, r) => sum + (r.x2 - r.x1) * (r.y2 - r.y1), 0);
-      if (missing < EPS * Math.min(w, h)) {
-        out.whole++;
-        continue;
-      }
-      for (const r of joined(parts)) {
-        const [pw, ph] = [r.x2 - r.x1, r.y2 - r.y1];
-        if (pw > EPS && ph > EPS) out.pieces.push(pieceOf(pw, ph));
-      }
-    }
-  }
-  return out;
+  const free = panels.map((p) => panelRect(face as Face, p, length));
+  const cut = (c: Rect) =>
+    joined(free.flatMap((r) => {
+      const part = overlap(r, c);
+      return part ? [part] : [];
+    }));
+  return lay(tileGrid(t, tile, length, height, joint), { x1: 0, x2: length, y1: 0, y2: height }, cut);
 }
-
 /** The tiles on the floor of an area, cut to its shape. Of a slanted piece, the rectangle around it has to come out of one tile. */
 export function layFloor(ground: Ground, t: Placed, tile: Piece, joint = 0): Layout {
-  const { w, h, x0, y0, stepX, stepY, pieceOf } = gridOf(t, tile, ground.frame.length, ground.frame.height, joint);
-  const reach = reachOf(ground);
   const cut = cutter(ground);
+  return lay(tileGrid(t, tile, ground.frame.length, ground.frame.height, joint), reachOf(ground), (c) => cut(c.x1, c.y1, c.x2, c.y2));
+}
+/** cut: what is on the surface of a tile, in pieces. */
+function lay(grid: ReturnType<typeof tileGrid>, reach: Rect, cut: (cell: Rect) => (Rect & { size: number })[]): Layout {
   const out: Layout = { whole: 0, pieces: [] };
-  for (let i = Math.floor((reach.x1 - x0) / stepX); x0 + i * stepX < reach.x2 - EPS; i++) {
-    for (let j = Math.floor((reach.y1 - y0) / stepY); y0 + j * stepY < reach.y2 - EPS; j++) {
-      const [x, y] = [x0 + i * stepX, y0 + j * stepY];
-      const parts = cut(x, y, x + w, y + h);
-      if (w * h - parts.reduce((sum, p) => sum + p.size, 0) < EPS * Math.min(w, h)) {
-        out.whole++;
-        continue;
-      }
-      for (const p of parts) {
-        const [pw, ph] = [p.x2 - p.x1, p.y2 - p.y1];
-        if (pw > EPS && ph > EPS) out.pieces.push(pieceOf(pw, ph));
-      }
+  for (const cell of grid.cells(reach)) {
+    const parts = cut(cell);
+    if (grid.size - parts.reduce((sum, p) => sum + p.size, 0) < EPS * grid.thin) {
+      out.whole++;
+      continue;
+    }
+    for (const p of parts) {
+      const [w, h] = [p.x2 - p.x1, p.y2 - p.y1];
+      if (w > EPS && h > EPS) out.pieces.push(grid.pieceOf(w, h));
     }
   }
   return out;
@@ -202,7 +162,7 @@ export function materialsOf(list: FinishedSurface[], setups: Project['settings']
     const key = t ? [t.asset, ...(tile ? [tile.w.toFixed(4), tile.h.toFixed(4)] : [])].join(' ') : finish.color!;
     let line = out.get(key);
     if (!line) out.set(key, (line = { key, ...(t ? { asset: t.asset } : { color: finish.color }), walls: 0, floors: 0, tile, ...(tile && setup?.joint && { joint: setup.joint }), setup, layouts: [] }));
-    const counted = t && tile && Math.min(tile.w, tile.h) >= SMALLEST - 1e-9;
+    const counted = t && tile && canCount(tile);
     if (ground) {
       line.floors += ground.size;
       if (counted) line.layouts.push(layFloor(ground, t, tile, setup?.joint));

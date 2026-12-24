@@ -221,6 +221,17 @@ export interface Look {
     /** Moves it to the right and up, in meters. */
     x: number;
     y: number;
+    /** For tiles; side by side without it. See lib/patterns. */
+    pattern?: {
+      /** shift: each row by one part of a tile more than the one before. random: each row by something else. */
+      kind: 'shift' | 'random';
+      /** The way the tiles are moved, as seen on the surface: x for rows, y for columns. */
+      along: 'x' | 'y';
+      /** For shift: 2 for half a tile, 3 for a third. */
+      parts?: number;
+      /** For random: another number gives another arrangement. */
+      seed?: number;
+    };
   };
 }
 /** What the floor of an area is covered with: the area around this point wears it, see lib/flooring. */

@@ -1,17 +1,19 @@
 <script setup lang="ts">
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
-import { hitGround, inFrame, rimOf, type Ground, type Region } from '../lib/flooring';
+import { hitGround, inFrame, reachOf, rimOf, withinRect, type Ground, type Region } from '../lib/flooring';
 import { groundFloor, linedUp, wiredDesign } from '../lib/risers';
 import { spaceCables, type SpaceCable } from '../lib/space/cables';
 import { elementSolids } from '../lib/space/elements';
 import { floorOffset, type Prism, type Solid, type SpaceLayer } from '../lib/space/place';
-import { panelPoints, rimPanels, startsLeft, texturePoint, withJoints } from '../lib/space/coats';
+import { panelPoints, rimPanels, rowPanels, startsLeft, texturePoint, withJoints } from '../lib/space/coats';
 import { facePanels, hitFace, type Panel } from '../lib/space/faces';
 import { slabPrisms } from '../lib/space/slabs';
 import { openingSolids, wallPrisms } from '../lib/space/walls';
-import { JOINT_COLOR } from '../lib/tiles';
+import { canCount, tileGrid } from '../lib/patterns';
+import { JOINT_COLOR, tileSize } from '../lib/tiles';
 import { effectiveScale } from '../lib/wiring';
 import type { Face } from '../lib/walls/faces';
 import { useEditor } from '../stores/editor';
@@ -283,6 +285,33 @@ function paintOf({ color, texture }: Look, ground: boolean) {
   }
   return paint;
 }
+/** A texture as it is drawn: with its joints, and with its tiles when they are laid in shifted rows. */
+function laidOut({ texture: t }: Look) {
+  const picture = t && ed.textures.get(t.asset);
+  if (!picture) return null;
+  const ratio = picture.height / picture.width;
+  const setup = ed.project!.settings.tiles?.[picture.id];
+  const tile = setup && tileSize(t.width, ratio, setup);
+  return { t, ...withJoints(t, ratio, setup), rows: t.pattern && tile && canCount(tile) ? { tile, setup } : null };
+}
+function groundCoat(on: Parameters<typeof groundSheet>[0], ground: Ground, laid: ReturnType<typeof laidOut>) {
+  const { regions, frame } = ground;
+  if (!laid) return groundSheet(on, regions, COAT);
+  const { t, texture, ratio, rows } = laid;
+  const part = (within: Region[], dx = 0, dy = 0) =>
+    groundSheet(on, within, COAT, (p) => {
+      const { x, y } = inFrame(frame, p);
+      return texturePoint({ ...texture, x: texture.x + dx, y: texture.y + dy }, ratio, frame.length, frame.height, x, y);
+    });
+  if (!rows) return part(regions);
+  const parts = [...tileGrid(t, rows.tile, frame.length, frame.height, rows.setup.joint).bands(reachOf(ground), rows.setup)].flatMap((band) => {
+    const within = withinRect(ground, band);
+    return within.length ? [part(within, band.dx, band.dy)] : [];
+  });
+  const whole = mergeGeometries(parts);
+  for (const p of parts) p.dispose();
+  return whole;
+}
 function coat() {
   for (const o of coats.children) (o as THREE.Mesh).geometry.dispose();
   coats.clear();
@@ -291,18 +320,12 @@ function coat() {
     const f = floors.value.find((x) => x.id === on.floor)!;
     const finishes = ed.finishesOf(f);
     const flooring = ed.flooringOf(f);
-    for (const { area, regions, frame } of on.grounds) {
-      const finish = flooring.get(area.key);
+    for (const ground of on.grounds) {
+      const finish = flooring.get(ground.area.key);
       const paint = finish && paintOf(finish, true);
       if (!paint) continue;
       used.add(paint);
-      const picture = finish.texture && ed.textures.get(finish.texture.asset);
-      const laid = picture && withJoints(finish.texture!, picture.height / picture.width, ed.project!.settings.tiles?.[picture.id]);
-      const geometry = groundSheet(on, regions, COAT, laid && ((p) => {
-        const { x, y } = inFrame(frame, p);
-        return texturePoint(laid.texture, laid.ratio, frame.length, frame.height, x, y);
-      }));
-      const mesh = new THREE.Mesh(geometry, paint.material);
+      const mesh = new THREE.Mesh(groundCoat(on, ground, laidOut(finish)), paint.material);
       mesh.userData = { paint };
       coats.add(mesh);
     }
@@ -311,14 +334,11 @@ function coat() {
       const paint = finish && paintOf(finish, false);
       if (!paint) continue;
       used.add(paint);
-      const geometry = sheet(on, face, panels, COAT);
-      const picture = finish.texture && ed.textures.get(finish.texture.asset);
-      if (picture) {
-        const length = Math.hypot(face.b.x - face.a.x, face.b.y - face.a.y) * on.scale;
-        const { texture, ratio } = withJoints(finish.texture!, picture.height / picture.width, ed.project!.settings.tiles?.[picture.id]);
-        const uv = panels.flatMap((p) => panelPoints(face, p, texture, ratio, length, f.ceiling_height));
-        geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv.flat(), 2));
-      }
+      const laid = laidOut(finish);
+      const length = Math.hypot(face.b.x - face.a.x, face.b.y - face.a.y) * on.scale;
+      const parts = laid?.rows ? rowPanels(face, panels, laid.t, laid.texture, laid.rows.tile, laid.rows.setup, length, f.ceiling_height) : panels.map((panel) => ({ panel, texture: laid?.texture }));
+      const geometry = sheet(on, face, parts.map((p) => p.panel), COAT);
+      if (laid) geometry.setAttribute('uv', new THREE.Float32BufferAttribute(parts.flatMap((p) => panelPoints(face, p.panel, p.texture!, laid.ratio, length, f.ceiling_height)).flat(), 2));
       const mesh = new THREE.Mesh(geometry, paint.material);
       mesh.userData = { paint };
       coats.add(mesh);
