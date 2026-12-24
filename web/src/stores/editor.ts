@@ -23,6 +23,7 @@ import { attachOpenings, carryOpenings, findRoom, isLoose, placeOpenings } from 
 import { carryFlooring, carryShafts, flooringOn, groundsOf, withFlooring, type Ground } from '../lib/flooring';
 import { carryFinishes, finishesOn, withFinish } from '../lib/walls/finishes';
 import { carryDimensions } from '../lib/dimensions';
+import { resizeDimension, type DimensionEnd } from '../lib/dimensionEdit';
 import { BEAM_DEFAULT, COLUMN_DEFAULT } from '../lib/structure';
 import { UNITS, type Unit } from '../lib/units';
 import { addPiece, carrySeparators, tidySeparators } from '../lib/walls/separators';
@@ -45,7 +46,7 @@ import { effectiveScale,
   supplyWire,
   wireLength,
 } from '../lib/wiring';
-import type { BoxType, CircuitSetup, DetectionResult, Beam, Column, Dimension, El, ElKind, Floor, FloorDesign, LoadedProject, Look, Opening, PanelSetup, Pt, Texture, TileSetup, WiringSettings } from '../types';
+import type { BoxType, CircuitSetup, DetectionResult, Beam, Column, Dimension, El, ElKind, Floor, FloorDesign, LoadedProject, Look, Opening, PanelSetup, Pt, Texture, TileSetup, Wall, WiringSettings } from '../types';
 
 /** How far a light may be from the wall that it moves to, in meters. */
 const WALL_REACH = 1;
@@ -970,6 +971,10 @@ export const useEditor = defineStore('editor', () => {
   /** Every change to walls other than a drag goes through here: connected walls stay together, and openings, separators, dimensions and wiring elements follow. */
   function changeWalls(d: FloorDesign, edit: wallEdit.WallEdit, opts?: Parameters<typeof editWalls>[2]) {
     const { walls, follow } = editWalls(d.walls, edit, opts);
+    putWalls(d, walls, follow);
+  }
+  /** Puts changed walls in the drawing, with everything that is attached to them. follow: where each old segment went, if they were cut or joined. */
+  function putWalls(d: FloorDesign, walls: Wall[], follow?: wallEdit.FollowSegment) {
     const before = { ...d };
     d.openings = carryOpenings(d.openings, d.walls, walls, follow);
     d.elements = carryElements(d.elements, d.walls, walls, follow);
@@ -1061,6 +1066,16 @@ export const useEditor = defineStore('editor', () => {
   function addDimension(dimension: Omit<Dimension, 'id'>) {
     mutate((d) => (d.dimensions = [...(d.dimensions ?? []), { id: uid(), ...dimension }]));
     view.dimensions = true;
+  }
+  /** Makes a dimension this long, in plan units, by moving the wall, door or window that one of its points is on. */
+  function setDimensionLength(id: string, length: number, end: DimensionEnd) {
+    const d = design.value;
+    const dimension = d?.dimensions?.find((x) => x.id === id);
+    if (!d || !dimension || readOnly.value || !floor.value?.scale) return;
+    const change = resizeDimension(d, dimension, end, length, 0.2 / floor.value.scale);
+    if ('error' in change) flash(change.error, 'error');
+    else if ('walls' in change) mutate((x) => putWalls(x, change.walls));
+    else if ('opening' in change) updateOpening(change.opening, change.patch);
   }
 
   // ---- doors and windows
@@ -1242,7 +1257,7 @@ export const useEditor = defineStore('editor', () => {
     project, readOnly, activeFloorId, showPlot, space, spaceFloorId, mode, tool, toolOpts, selection, linkingSwitchId, connectFromId, twinOfId, openPanels, frontPanel, frontBox, circuitId, groupId, notice, saveState, canUndo, canRedo, view, prefs,
     floor, design, areas, areasOf, facesOf, groundsIn, ceilings, ceilingsOf, hatchesOf, selectedArea, selectedFace, selectedCeiling, selectedSide, setSideLook, selectedHatch, setHatchColor, colors, setCeilingDrop, setCeilingThickness, below, wired, wiring, routes, routesOf, floorSummaries, throughRiser, selectedElement,
     showPanel, openPanel, closePanel, pickInBox, flash, load, flush, setFloor, setTool, setMode, setSpace, selectSurface, showFaceOnPlan, library, loadLibrary, textures, uploadTexture, changeTexture, removeTexture, finishesOf, setFinish, flooringOf, setFlooring, ceilingLooksOf, setCeilingLook, setShaft, setTiles, undo, redo, mutate, beginGesture, endGesture,
-    placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setWireOut, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addSeparatorPiece, finishSeparatorDrag, addColumn, addBeam, changeColumn, changeBeam, addDimension, facingIn, setOpeningType, addOpening, updateOpening, setOpeningWidth, addRoom, clearFloor, updateWiring,
+    placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setWireOut, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addSeparatorPiece, finishSeparatorDrag, addColumn, addBeam, changeColumn, changeBeam, addDimension, setDimensionLength, facingIn, setOpeningType, addOpening, updateOpening, setOpeningWidth, addRoom, clearFloor, updateWiring,
     setAnchor, addFloor, deleteFloor, patchFloor, uploadPlan, uploadPlot, applyDetection, supplyWire,
   };
 });

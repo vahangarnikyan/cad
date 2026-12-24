@@ -151,3 +151,34 @@ describe('dimensions during other drags', () => {
     expect(only().a).toEqual({ x: 90, y: 210 });
   });
 });
+
+describe('typing in the length of a dimension', () => {
+  const between: Dimension = { id: 'd', a: { x: 5, y: 100 }, b: { x: 395, y: 100 }, dir: 'x', off: 20 };
+  function room() {
+    const s = setup([between]);
+    s.ed.design!.walls = [wall('w', [0, 0], [400, 0]), wall('l', [0, 0], [0, 300]), wall('m', [400, 0], [400, 300])];
+    s.ed.design!.separators = [{ id: 's', points: [{ x: 5, y: 200 }, { x: 395, y: 200 }] }];
+    return s;
+  }
+  it('moves the wall with what is on it, and is undone in one step', () => {
+    const { ed, only } = room();
+    const before = JSON.stringify(ed.design);
+    ed.setDimensionLength('d', 490, 'b');
+    expect(layoutDimension(only()).length).toBeCloseTo(490, 4);
+    expect(ed.design!.separators![0].points[1].x).toBeCloseTo(495, 4);
+    expect(ed.design!.openings[0].pos).toBeCloseTo(100, 4);
+    ed.undo();
+    expect(JSON.stringify(ed.design)).toBe(before);
+  });
+  it('changes nothing when it is refused, without a scale, or read-only', () => {
+    const { ed } = room();
+    const before = JSON.stringify(ed.design);
+    ed.setDimensionLength('d', 20, 'b');
+    ed.project!.floors[0].scale = null;
+    ed.setDimensionLength('d', 490, 'b');
+    ed.project!.floors[0].scale = 1;
+    ed.project!.editable = false;
+    ed.setDimensionLength('d', 490, 'b');
+    expect(JSON.stringify(ed.design)).toBe(before);
+  });
+});

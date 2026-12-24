@@ -7,6 +7,7 @@ const lastTab = reactive<Record<Mode, Tab>>({ plan: 'floor', ceiling: 'ceilings'
 import { areaOfElement, areaReport, separatorSides, sizeText, type Area } from '../lib/areas';
 import { THICKNESS_RANGE, levelOver, mostDrop, stepPanel } from '../lib/ceilings';
 import { HATCH_SIZE, isBoxInBeam, isBoxTight } from '../lib/hatches';
+import { dimensionProblem, type DimensionEnd } from '../lib/dimensionEdit';
 import { layoutDimension } from '../lib/dimensions';
 import { lengthText } from '../lib/units';
 import { DEFAULT_SLAB, floorElevation } from '../lib/floors';
@@ -251,7 +252,23 @@ const blocked = computed(() => design.value.openings.length && (selColumn.value 
 }).map((o) => OPENING_LABEL[o.opening.type].toLowerCase()) : []);
 const selDimension = computed(() => {
   const d = ed.selection?.type === 'dimension' && design.value.dimensions?.find((x) => x.id === ed.selection!.id);
-  return d ? layoutDimension(d) : null;
+  return d ? { ...layoutDimension(d), d } : null;
+});
+/** The point of the selected dimension that moves when its length is typed in. */
+const movingEnd = ref<DimensionEnd>('b');
+watch(() => selDimension.value?.d.id, () => (movingEnd.value = 'b'));
+/** Both points, the left or upper one first. */
+const dimensionEnds = computed(() => {
+  const { dir, from, to } = selDimension.value!;
+  if (dir === 'slant') return [];
+  const names = dir === 'x' ? ['Left', 'Right'] : ['Top', 'Bottom'];
+  const order: DimensionEnd[] = from[dir] <= to[dir] ? ['a', 'b'] : ['b', 'a'];
+  return order.map((value, i) => ({ value, label: names[i] }));
+});
+/** Why the length cannot be typed in, if so. */
+const dimensionFixed = computed(() => {
+  if (!floor.value.scale) return 'Set the scale of the plan to change the distance here.';
+  return dimensionProblem(design.value, selDimension.value!.d, movingEnd.value);
 });
 const DIRECTION_LABEL = { x: 'Horizontal distance', y: 'Vertical distance', slant: 'Diagonal distance' };
 const elArea = computed(() => (el.value ? areaOfElement(ed.areas, el.value, wallSegments(design.value.walls)) : undefined));
@@ -619,7 +636,12 @@ const LAYERS: [keyof typeof ed.view, string][] = [
 
     <section v-else-if="selDimension" class="panel">
       <h3>Dimension</h3>
-      <dl class="values"><div><dt>{{ DIRECTION_LABEL[selDimension.dir] }}</dt><dd>{{ len(selDimension.length * scale, !!floor.scale) }}</dd></div></dl>
+      <LengthInput v-if="!ed.readOnly && !dimensionFixed" :key="selDimension.d.id" :label="DIRECTION_LABEL[selDimension.dir]" :value="selDimension.length * scale" :min="0.01" :step="0.05" @change="(m) => m !== null && ed.setDimensionLength(selDimension!.d.id, m / scale, movingEnd)" />
+      <dl v-else class="values"><div><dt>{{ DIRECTION_LABEL[selDimension.dir] }}</dt><dd>{{ len(selDimension.length * scale, !!floor.scale) }}</dd></div></dl>
+      <template v-if="!ed.readOnly">
+        <ChoiceGroup v-if="dimensionEnds.length && floor.scale" v-model="movingEnd" caption label="Moves" :options="dimensionEnds" />
+        <p class="hint">{{ dimensionFixed ?? 'Type a distance to move the wall, door or window on that side. The other side stays.' }}</p>
+      </template>
       <p class="hint how">Drag the number to move it, or one of the two points to measure from somewhere else. Between points that are not level, the number shows the horizontal distance when it is straight above or below them, the vertical one beside them, and the diagonal one in between; Shift keeps the direction.</p>
       <div class="buttons"><button type="button" class="btn small quiet danger" @click="ed.removeSelection()">Delete</button></div>
     </section>

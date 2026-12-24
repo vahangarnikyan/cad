@@ -107,7 +107,7 @@ export function moveDimensionPoint(d: Dimension, end: 'a' | 'b', to: Pt): Dimens
 
 // ---- doors and windows
 /** The edges of an opening: a, then b, each on the centerline and on both faces of the wall. */
-function edgesOf({ a, b, seg }: PlacedOpening): Pt[] {
+export function edgesOf({ a, b, seg }: PlacedOpening): Pt[] {
   const n = sideways(seg.a, seg.b, 'slant');
   return [a, b].flatMap((p) => [0, 1, -1].map((side) => ({ x: p.x + (n.x * side * seg.thickness) / 2, y: p.y + (n.y * side * seg.thickness) / 2 })));
 }

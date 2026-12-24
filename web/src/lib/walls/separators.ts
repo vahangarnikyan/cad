@@ -39,6 +39,8 @@ const CORNERS = ['c', 'plus', 'minus'] as const;
 /** The wall ends that have p as their middle or as one of their corners. */
 const cornersOf = (p: Pt, { segs, ends }: Joints) =>
   segs.flatMap((seg, i) => ([0, 1] as const).flatMap((end) => CORNERS.filter((part) => dist(ends[i][end][part], p) < SAME).map((part) => ({ seg, end, part }))));
+/** The segments that p is a corner of, or whose centerline or face it is on. */
+export const segmentsAt = (p: Pt, joints: Joints): WallSeg[] => [...new Set([...cornersOf(p, joints).map((c) => c.seg), ...hostsOf(p, joints.segs).filter(onLine).map((h) => h.seg)])];
 /** Outer corners lie outside the segments themselves. */
 export const isOnWall = (p: Pt, joints: Joints) => hostsOf(p, joints.segs).length > 0 || cornersOf(p, joints).length > 0;
 
