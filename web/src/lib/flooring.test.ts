@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Floor, Flooring, Look, Opening, Separator, Wall } from '../types';
-import { findAreas, type Area } from './areas';
-import { carryFlooring, flooringOn, groundsOf, hitGround, inFrame, perimeterOf, rimOf, withFlooring } from './flooring';
+import { areaAt, findAreas, type Area } from './areas';
+import { carryFlooring, carryShafts, flooringOn, groundsOf, hitGround, inFrame, perimeterOf, rimOf, withFlooring } from './flooring';
 import { TILE_DEFAULTS, layFloor, materialsOf } from './tiles';
 
 /** 1 plan unit is 1 cm, walls are 20 thick. */
@@ -115,6 +115,27 @@ describe('tiles on a floor', () => {
     expect(line.count).toMatchObject({ whole: 11, cut: 2, tiles: 12 });
     expect([+line.walls.toFixed(2), +line.floors.toFixed(2)]).toEqual([0.24, 1.86]);
     expect(materialsOf([{ floor: f, ground, finish: { color: '#f00' } }], {}, () => 0.5)).toMatchObject([{ walls: 0, floors: 18 }]);
+  });
+});
+
+describe('shafts', () => {
+  const at = (x: number) => areasOf(floorOf([box, wall('m', x, -10, x, 310)]));
+  const one = areasOf(floorOf([box]));
+  const marked = (areas: Area[], list: { id: string; x: number; y: number }[]) => areas.map((a) => list.some((s) => areaAt(areas, s) === a));
+  const shaftIn = (a: Area) => [{ id: 's', ...a.at }];
+  it('stay when a wall moves past their point', () => {
+    const before = at(300);
+    expect(marked(at(120), carryShafts(shaftIn(before[0]), before, at(120)))).toEqual([true, false]);
+  });
+  it('are both parts of a divided one', () => {
+    const after = at(300);
+    const carried = carryShafts(shaftIn(one[0]), one, after);
+    expect(marked(after, carried)).toEqual([true, true]);
+    expect(new Set(carried.map((s) => s.id)).size).toBe(2);
+  });
+  it('are gone when they become part of a larger room', () => {
+    const before = at(200);
+    expect(carryShafts(shaftIn(before[0]), before, one)).toEqual([]);
   });
 });
 

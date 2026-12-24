@@ -587,6 +587,7 @@ dialog.dialog.long { overflow: hidden; }
 .plan * { vector-effect: non-scaling-stroke; }
 .plan .grid { fill: none; stroke: #ffffff0b; }
 .plan .area { fill: #ffffff09; }
+.plan .shaft-line { fill: none; stroke: #ffffff3d; stroke-width: 1; }
 .plan .wall { fill: var(--wall); }
 .plan .cut { fill: var(--well); stroke: none; }
 .plan .door { stroke: var(--door); }
@@ -696,7 +697,7 @@ code { padding: 1px 5px; border-radius: var(--r-check); background: var(--well);
 
 /* the drawing itself. What can be pressed says so with .editable */
 .plan .paper { filter: invert(1) hue-rotate(180deg); mix-blend-mode: screen; pointer-events: none; }
-.plan .area { pointer-events: none; }
+.plan :is(.area, .shaft) { pointer-events: none; }
 .plan .area.selected { fill: color-mix(in srgb, var(--accent) 16%, transparent); }
 .plan .below { fill: #6f9fd8; pointer-events: none; }
 .plan .wall { stroke: none; }

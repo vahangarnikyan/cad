@@ -1,5 +1,5 @@
 import { ClipType, EndType, FillRule, JoinType, PolyTree64, areaPaths, booleanOpWithPolyTree, inflatePaths, intersect, type Path64, type Paths64, type PolyPath64 } from 'clipper2-ts';
-import type { Floor, Flooring, Look, Pt } from '../types';
+import type { Floor, Flooring, Look, Pt, Shaft } from '../types';
 import { areaAt, fromSteps, isInside, toSteps, type Area, type AreaShape } from './areas';
 import { dist, uid } from './geometry';
 import type { Rect } from './patterns';
@@ -185,22 +185,26 @@ export function withFlooring(list: Flooring[], areas: Area[], on: Area[], look: 
 
 /** Less than this part of the smaller one in common: they have nothing to do with each other. */
 const SHARED = 0.1;
-/** The finishes after the areas changed: each area has that of the old one it shares the most with, so both halves of a divided one keep it. */
-export function carryFlooring(list: Flooring[], before: AreaShape[], after: AreaShape[]): Flooring[] {
+/** The finishes after the areas changed. */
+export const carryFlooring = (list: Flooring[], before: AreaShape[], after: AreaShape[]) => carryPoints(list, before, after, (f) => ({ ...f, ...(f.texture && { texture: copyOf(f.texture) }) }));
+/** The shafts after the areas changed. */
+export const carryShafts = (list: Shaft[], before: AreaShape[], after: AreaShape[]) => carryPoints(list, before, after, (s) => ({ ...s }));
+/** What is tied to areas by a point, after they changed: each area has that of the old one it shares the most with, so both halves of a divided one keep it. */
+function carryPoints<T extends { id: string; x: number; y: number }>(list: T[], before: AreaShape[], after: AreaShape[], copy: (one: T) => T): T[] {
   const shapeOf = (areas: AreaShape[]) => JSON.stringify(areas.map((a) => [a.outline, a.holes]));
   if (!list.length || shapeOf(before) === shapeOf(after)) return list;
   const sized = (areas: AreaShape[]) => areas.map((area) => ({ area, paths: pathsOf(area) })).map((x) => ({ ...x, size: Math.abs(areaPaths(x.paths)) }));
-  const old = sized(before).map((x) => ({ ...x, wears: undefined as Flooring | undefined, lives: false }));
-  const waiting: Flooring[] = [];
+  const old = sized(before).map((x) => ({ ...x, wears: undefined as T | undefined, lives: false }));
+  const waiting: T[] = [];
   for (const f of list) {
     const area = areaAt(before, f);
     const at = old.find((x) => x.area === area);
     if (!at) waiting.push(f);
     else at.wears ??= f;
   }
-  const taken = new Set<Flooring>();
-  const carried = sized(after).flatMap(({ area, paths, size }): Flooring[] => {
-    let from: Flooring | undefined;
+  const taken = new Set<T>();
+  const carried = sized(after).flatMap(({ area, paths, size }): T[] => {
+    let from: T | undefined;
     let most = 0;
     for (const x of old) {
       const shared = Math.abs(areaPaths(intersect(x.paths, paths, FillRule.NonZero)));
@@ -211,7 +215,7 @@ export function carryFlooring(list: Flooring[], before: AreaShape[], after: Area
     if (!from) return [];
     const id = taken.has(from) ? uid() : from.id;
     taken.add(from);
-    return [{ ...from, ...(from.texture && { texture: copyOf(from.texture) }), id, x: area.at.x, y: area.at.y }];
+    return [{ ...copy(from), id, x: area.at.x, y: area.at.y }];
   });
   // Of an area that is open now: it comes back when the area does.
   const lost = old.flatMap((x) => (x.wears && !x.lives ? [x.wears] : []));

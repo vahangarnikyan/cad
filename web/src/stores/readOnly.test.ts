@@ -52,6 +52,7 @@ describe('a read-only project', () => {
     ed.addOpening({ type: 'door', wall: 'w', seg: 0, pos: 100, width: 80 });
     ed.addDimension({ a: { x: 0, y: 0 }, b: { x: 9, y: 9 }, dir: 'x', off: 0 });
     ed.addSeparatorPiece({ x: 0, y: 0 }, { x: 9, y: 9 });
+    ed.setShaft({ shaft: false, key: 'a', at: { x: 1, y: 1 } } as any, true);
     ed.setAnchor({ x: 1, y: 1 });
     ed.connect('a', 'b');
     ed.updateWiring({ slackPercent: 50 });
@@ -209,6 +210,34 @@ describe('the floor of an area selected in 3D', () => {
     expect([worn(ed), ed.selectedArea?.key]).toEqual([[undefined], ed.areas[0].key]);
     ed.selectSurface(null);
     expect(ed.selection).toBeNull();
+  });
+  it('takes no finish as a shaft, and has its old ones back as a room', async () => {
+    const ed = await open();
+    const walls = () => ed.finishesOf(ed.floor!).size;
+    const inside = () => ed.facesOf(ed.floor!).filter((f) => f.area);
+    ed.setFlooring(ed.areas, { color: '#f00' });
+    ed.setFinish(ed.facesOf(ed.floor!), { color: '#0f0' });
+    const all = walls();
+    ed.setShaft(ed.selectedArea!, true);
+    expect([ed.selectedArea?.name, worn(ed), walls()]).toEqual(['Hall', [undefined], all - inside().length]);
+    const before = JSON.stringify(ed.design);
+    ed.setFlooring(ed.areas, { color: '#00f' });
+    ed.setFinish(inside(), { color: '#00f' });
+    expect(JSON.stringify(ed.design)).toBe(before);
+    // The outside of its walls is still painted, without losing what is hidden.
+    ed.setFinish(ed.facesOf(ed.floor!).filter((f) => !f.area), { color: '#00f' });
+    ed.setShaft(ed.selectedArea!, false);
+    expect([ed.selectedArea?.name, worn(ed), walls()]).toEqual(['Hall', ['#f00'], all]);
+    ed.undo();
+    expect(ed.areas[0].shaft).toBe(true);
+  });
+  it('stays a shaft when a wall is dragged', async () => {
+    const ed = await open();
+    ed.setShaft(ed.selectedArea!, true);
+    ed.beginGesture();
+    for (const p of ed.design!.walls[0].points) if (p.x === 0) p.x = 400;
+    ed.endGesture();
+    expect(ed.areas.map((a) => a.name)).toEqual(['Shaft 1']);
   });
   it('keeps its finish when it is divided, also by a drag, and undo brings it back', async () => {
     const ed = await open();

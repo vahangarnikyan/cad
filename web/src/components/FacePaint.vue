@@ -66,7 +66,7 @@ const surface = computed((): Surface | undefined => {
   return ground && { ground };
 });
 const around = computed(() => (props.face ? ed.facesOf(ed.floor!).filter((f) => f.area?.key === props.face!.area?.key) : []));
-const others = computed(() => (props.area ? ed.areas : around.value));
+const others = computed(() => (props.area ? ed.areas.filter((a) => !a.shaft) : around.value));
 /** Without a finish here, there may be nothing to remove from the others. */
 const canSpread = computed(() => others.value.length > 1 && (kind.value !== 'none' || others.value.some((x) => finishes.value.has(x.key))));
 const everywhere = computed(() => (props.area ? 'all rooms on this floor' : props.face!.area ? 'the whole room' : 'all outside walls'));

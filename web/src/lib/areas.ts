@@ -1,6 +1,6 @@
 import { ClipType, EndType, FillRule, JoinType, PolyTree64, area as signedArea, booleanOpWithPolyTree, inflatePaths, type Path64, type PolyPath64 } from 'clipper2-ts';
-import type { El, Floor, FloorDesign, Pt, Room, Separator, WallSeg } from '../types';
-import { projectOnSegment } from './geometry';
+import type { El, Floor, FloorDesign, Pt, Room, Separator, Shaft, WallSeg } from '../types';
+import { projectOnSegment, uid } from './geometry';
 import { buildJoints, wallOutlines } from './walls/joints';
 import { SAME, wallSegments } from './walls/model';
 import { findMount } from './walls/mounts';
@@ -20,9 +20,11 @@ export interface AreaShape {
 /** Never saved: areas follow from the walls and the labels. */
 export interface Area extends AreaShape {
   key: string;
-  /** Its labels, joined; "Area 1" without any. */
+  /** Its labels, joined; "Area 1" or "Shaft 1" without any. */
   name: string;
   labels: Room[];
+  /** For ducts and pipes: its floor and the walls around it take no colors or textures. */
+  shaft: boolean;
 }
 
 /** Smaller spaces, in m², are leftovers between walls. */
@@ -132,24 +134,35 @@ export const areaAt = <T extends AreaShape>(areas: T[], p: Pt): T | undefined =>
 };
 
 /** Names the spaces after the labels in them, in the order the labels were added; those without any are numbered. */
-export function nameAreas(shapes: AreaShape[], rooms: Room[]): Area[] {
+export function nameAreas(shapes: AreaShape[], rooms: Room[], shafts: Shaft[] = []): Area[] {
   const labels = new Map<AreaShape, Room[]>(shapes.map((s) => [s, []]));
   for (const r of rooms) {
     const shape = areaAt(shapes, r);
     if (shape) labels.get(shape)!.push(r);
   }
+  const marked = new Set(shafts.map((s) => areaAt(shapes, s)));
+  // Rooms and shafts are numbered apart, but share the numbers in keys: those stay when one turns into the other.
   let unnamed = 0;
+  const numbers = { Area: 0, Shaft: 0 };
   return shapes.map((shape) => {
     const own = labels.get(shape)!;
+    const shaft = marked.has(shape);
     // The same name twice, however it is written, counts once.
     const names = new Map<string, string>();
     for (const name of own.map((r) => r.name.trim())) if (name && !names.has(name.toLowerCase())) names.set(name.toLowerCase(), name);
-    const name = [...names.values()].join(', ') || `Area ${++unnamed}`;
-    return { ...shape, key: own[0]?.id ?? `area-${unnamed}`, name, labels: own };
+    const kind = shaft ? 'Shaft' : 'Area';
+    const name = [...names.values()].join(', ') || `${kind} ${++numbers[kind]}`;
+    return { ...shape, key: own[0]?.id ?? `area-${++unnamed}`, name, labels: own, shaft };
   });
 }
 
-export const findAreas = (design: Outlines & Pick<FloorDesign, 'rooms'>, scale: number) => nameAreas(areaShapes(design, scale), design.rooms);
+export const findAreas = (design: Outlines & Pick<FloorDesign, 'rooms' | 'shafts'>, scale: number) => nameAreas(areaShapes(design, scale), design.rooms, design.shafts);
+
+/** The shafts with this area made one, or a room again. areas: all of the floor. */
+export function withShaft(shafts: Shaft[], areas: Area[], area: Area, on: boolean): Shaft[] {
+  const others = shafts.filter((s) => areaAt(areas, s)?.key !== area.key);
+  return on ? [...others, { id: uid(), x: area.at.x, y: area.at.y }] : others;
+}
 
 /** The areas next to a separator. It divides something when it has different ones, or none, on its two sides. */
 export function separatorSides(areas: Area[], { points }: Separator): { divides: boolean; areas: Area[] } {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { El, ElKind, Floor, Pt, Room, Separator, Wall } from '../types';
-import { areaAt, areaReport, findAreas, separatorSides } from './areas';
+import { areaAt, areaReport, findAreas, separatorSides, withShaft } from './areas';
 
 /** 1 plan unit is 1 cm; walls are 10 thick unless told otherwise. */
 const SCALE = 0.01;
@@ -67,6 +67,24 @@ describe('names of areas', () => {
   it('are numbers without a label', () => {
     expect(find(two).map((a) => a.name)).toEqual(['Area 1', 'Area 2']);
     expect(find(two, [label('Hall', 100, 50)]).map((a) => a.name)).toEqual(['Hall', 'Area 1']);
+  });
+});
+
+describe('shafts', () => {
+  const at = (shafts: { id: string; x: number; y: number }[], rooms: Room[] = []) => findAreas({ walls: two, rooms, shafts }, SCALE);
+  it('are numbered apart from other areas, and keep their key', () => {
+    const [plain, marked] = [at([]), at([{ id: 's', x: 100, y: 150 }])];
+    expect(marked.map((a) => [a.name, a.shaft])).toEqual([['Shaft 1', true], ['Area 1', false]]);
+    expect(marked.map((a) => a.key)).toEqual(plain.map((a) => a.key));
+  });
+  it('are named by a label', () => {
+    expect(at([{ id: 's', x: 100, y: 150 }], [label('Risers', 100, 50)]).map((a) => a.name)).toEqual(['Risers', 'Area 1']);
+  });
+  it('are marked and turned into rooms again one by one', () => {
+    const areas = at([]);
+    const both = withShaft(withShaft([], areas, areas[0], true), areas, areas[1], true);
+    expect(at(both).map((a) => a.name)).toEqual(['Shaft 1', 'Shaft 2']);
+    expect(at(withShaft(both, areas, areas[0], false)).map((a) => a.name)).toEqual(['Area 1', 'Shaft 1']);
   });
 });
 

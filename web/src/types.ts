@@ -240,6 +240,12 @@ export interface Flooring extends Look {
   x: number;
   y: number;
 }
+/** Makes the area around this point a shaft, for ducts and pipes: nothing in it is finished. */
+export interface Shaft {
+  id: string;
+  x: number;
+  y: number;
+}
 /** What one side of a wall is covered with. The face at this place wears it, see lib/walls/finishes. */
 export interface Finish extends Look {
   id: string;
@@ -260,6 +266,7 @@ export interface FloorDesign {
   dimensions?: Dimension[];
   finishes?: Finish[];
   flooring?: Flooring[];
+  shafts?: Shaft[];
   elements: El[];
   wires: Wire[];
   /** A point that every floor has in the same place, such as a corner of the house; lines the floors up. */

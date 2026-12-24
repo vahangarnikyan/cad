@@ -1,4 +1,5 @@
 import type { Floor, FloorDesign, Project } from '../types';
+import { areaAt, areaShapes } from './areas';
 import { uid } from './geometry';
 
 export const DEFAULT_SLAB = 0.3;
@@ -15,8 +16,20 @@ export function floorElevation(project: Project, floor: Floor) {
 export const floorBelow = (project: Project, floor: Floor) =>
   project.floors.reduce<Floor | null>((best, f) => (f.idx < floor.idx && (!best || f.idx > best.idx) ? f : best), null);
 
-/** The walls, doors and windows of a floor, as a start for another one. */
-export function copyOutline(design: FloorDesign): FloorDesign {
+/** The shafts with walls all around: separators are not copied, and without them another one could take up a whole room. */
+function walledShafts({ walls, separators, shafts = [] }: FloorDesign, scale: number) {
+  if (!shafts.length) return [];
+  const [all, walled] = [areaShapes({ walls, separators }, scale), areaShapes({ walls }, scale)];
+  return shafts.filter((s) => {
+    const [now, then] = [areaAt(all, s), areaAt(walled, s)];
+    // Separators are a hairline wide.
+    return now && then && then.size - now.size < 0.01 * now.size;
+  });
+}
+
+/** The walls, doors, windows and shafts of a floor, as a start for another one. scale: meters per plan unit. */
+export function copyOutline(design: FloorDesign, scale: number): FloorDesign {
+  const shafts = walledShafts(design, scale);
   const ids = new Map(design.walls.map((w) => [w.id, uid()]));
   return {
     walls: design.walls.map((w) => ({ ...w, id: ids.get(w.id)!, points: w.points.map((p) => ({ ...p })), thickness: [...w.thickness] })),
@@ -24,6 +37,7 @@ export function copyOutline(design: FloorDesign): FloorDesign {
     rooms: [],
     elements: [],
     wires: [],
+    ...(shafts.length && { shafts: shafts.map((s) => ({ ...s, id: uid() })) }),
     ...(design.anchor && { anchor: { ...design.anchor } }),
   };
 }

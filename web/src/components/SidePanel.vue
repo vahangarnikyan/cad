@@ -196,7 +196,11 @@ const selRoom = computed(() => (ed.selection?.type === 'room' ? design.value.roo
 const selArea = computed(() => ed.selectedArea);
 const perimeter = computed(() => perimeterOf(selArea.value!, scale.value));
 const report = computed(() => areaReport(floor.value, ed.areas));
-const areaTotal = computed(() => ed.areas.reduce((s, a) => s + a.size, 0));
+const totalOf = (areas: Area[]) => areas.reduce((s, a) => s + a.size, 0);
+const rooms = computed(() => ed.areas.filter((a) => !a.shaft));
+const shafts = computed(() => ed.areas.filter((a) => a.shaft));
+const AREA_KINDS = [{ value: false, label: 'Room' }, { value: true, label: 'Shaft' }];
+const SHAFT_HINT = 'For ventilation, plumbing and other ducts and pipes. Its floor and walls take no colors or textures; those it had come back when it is a room again.';
 /** What is in the selected area, by kind. */
 const areaContents = computed(() => {
   const els = report.value.areas.find((x) => x.area.key === selArea.value?.key)?.elements ?? [];
@@ -362,7 +366,11 @@ const LAYERS: [keyof typeof ed.view, string][] = [
     <section v-if="selFace && faceInfo" class="panel">
       <h3>Wall face</h3>
       <!-- The finish comes first: the rest is only information. -->
-      <FacePaint :key="selFace.key" :face="selFace" />
+      <template v-if="selFace.area?.shaft">
+        <ChoiceGroup caption label="This side is in a" :options="AREA_KINDS" :model-value="true" :disabled="ed.readOnly" @update:model-value="ed.setShaft(selFace.area, $event)" />
+        <p class="hint">{{ SHAFT_HINT }}</p>
+      </template>
+      <FacePaint v-else :key="selFace.key" :face="selFace" />
       <h3>Size</h3>
       <dl class="values">
         <div><dt>Area</dt><dd>{{ selFace.area?.name ?? 'Outside' }}</dd></div>
@@ -502,11 +510,13 @@ const LAYERS: [keyof typeof ed.view, string][] = [
     </section>
 
     <section v-else-if="selRoom || selArea" class="panel">
-      <h3>{{ selRoom ? 'Room label' : 'Area' }}</h3>
+      <h3>{{ selRoom ? 'Room label' : selArea?.shaft ? 'Shaft' : 'Area' }}</h3>
       <TextField v-if="selRoom" :key="selRoom.id" label="Name" :value="selRoom.name" maxlength="60" @change="(e: Event) => { const v = textOf(e); if (v) ed.mutate((d) => { const x = d.rooms.find((y) => y.id === selRoom!.id); if (x) x.name = v; }); }" />
       <TextField v-else-if="selArea && !selArea.labels.length" :key="selArea.key" label="Name" :placeholder="selArea.name" raised maxlength="60" @change="nameArea(selArea, $event)" />
       <template v-if="selArea">
-        <FacePaint :key="selArea.key" :area="selArea" />
+        <ChoiceGroup caption label="Used as" :options="AREA_KINDS" :model-value="selArea.shaft" :disabled="ed.readOnly" @update:model-value="ed.setShaft(selArea, $event)" />
+        <p v-if="selArea.shaft" class="hint">{{ SHAFT_HINT }}</p>
+        <FacePaint v-else :key="selArea.key" :area="selArea" />
         <h3>Size</h3>
         <dl class="values">
           <div v-if="selArea.labels.length"><dt>Area</dt><dd>{{ selArea.name }}</dd></div>
@@ -610,8 +620,9 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         <h3>Areas</h3>
         <table v-if="ed.areas.length" class="table">
           <tbody>
-            <tr v-for="a in ed.areas" :key="a.key" class="opens" title="Show on the plan" @click="ed.setTool('select'), (ed.selection = { type: 'area', id: a.key })"><td><a href="#" @click.prevent>{{ a.name }}</a></td><td class="num">{{ sizeText(a.size, floor) }}</td></tr>
-            <tr class="total"><td>Total</td><td class="num">{{ sizeText(areaTotal, floor) }}</td></tr>
+            <tr v-for="a in ed.areas" :key="a.key" class="opens" title="Show on the plan" @click="ed.setTool('select'), (ed.selection = { type: 'area', id: a.key })"><td><a href="#" @click.prevent>{{ a.name }}</a><template v-if="a.shaft && a.labels.length"> <span class="badge">Shaft</span></template></td><td class="num">{{ sizeText(a.size, floor) }}</td></tr>
+            <tr v-if="rooms.length" class="total"><td>{{ shafts.length ? 'Total without shafts' : 'Total' }}</td><td class="num">{{ sizeText(totalOf(rooms), floor) }}</td></tr>
+            <tr v-if="shafts.length" class="total"><td>Total of shafts</td><td class="num">{{ sizeText(totalOf(shafts), floor) }}</td></tr>
           </tbody>
         </table>
         <p v-else class="hint">None yet. An area needs walls or separators all around it, without gaps; doors and windows are fine.</p>

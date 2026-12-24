@@ -748,6 +748,9 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
         <pattern id="grid" :width="1 / scale" :height="1 / scale" patternUnits="userSpaceOnUse">
           <path :d="`M ${1 / scale} 0 L 0 0 0 ${1 / scale}`" class="grid" />
         </pattern>
+        <pattern id="shaft-lines" :width="7 * upp" :height="7 * upp" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <path :d="`M ${3.5 * upp} 0 V ${7 * upp}`" class="shaft-line" />
+        </pattern>
       </defs>
 
       <rect :x="vb.x" :y="vb.y" :width="vb.w" :height="vb.h" fill="url(#grid)" />
@@ -755,6 +758,7 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
 
       <g v-if="ed.view.areas">
         <path v-for="a in areaShapes" :key="a.area.key" class="area" :class="{ selected: ed.selectedArea?.key === a.area.key }" :d="a.path" fill-rule="evenodd" />
+        <path v-for="a in areaShapes.filter((x) => x.area.shaft)" :key="a.area.key + ' shaft'" class="shaft" :d="a.path" fill="url(#shaft-lines)" fill-rule="evenodd" />
         <g v-for="s in separators" :key="s.id" class="separator" :class="{ selected: isSel('separator', s.id), idle: s.idle, editable: ed.mode === 'plan' && ed.tool === 'select' }" @pointerdown="ed.mode === 'plan' && onItemDown($event, 'separator', s.id)">
           <polyline class="hit" :points="s.points" />
           <polyline class="line" :points="s.points" />
