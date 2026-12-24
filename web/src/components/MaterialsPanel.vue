@@ -6,7 +6,7 @@ import { useEditor } from '../stores/editor';
 import AppAlert from './ui/AppAlert.vue';
 import ChoiceGroup from './ui/ChoiceGroup.vue';
 
-/** What the finishes of all walls and floors take: tiles to buy, and surfaces. */
+/** What the finishes of all walls, floors and ceilings take: tiles to buy, and surfaces. */
 const ed = useEditor();
 const scope = ref<'floor' | 'house'>('house');
 const several = computed(() => ed.project!.floors.length > 1);
@@ -14,15 +14,16 @@ const wholeName = computed(() => (ed.project!.type === 'house' ? 'Whole house' :
 const floors = computed(() => (scope.value === 'house' ? ed.project!.floors : [ed.floor!]));
 const surfaces = computed(() =>
   floors.value.flatMap((floor): FinishedSurface[] => {
-    const [walls, grounds] = [ed.finishesOf(floor), ed.flooringOf(floor)];
+    const [walls, grounds, ceilings] = [ed.finishesOf(floor), ed.flooringOf(floor), ed.ceilingLooksOf(floor)];
     return [
       ...ed.facesOf(floor).flatMap((face) => (walls.has(face.key) ? [{ floor, face, finish: walls.get(face.key)! }] : [])),
       ...ed.groundsIn(floor).flatMap((ground) => (grounds.has(ground.area.key) ? [{ floor, ground, finish: grounds.get(ground.area.key)! }] : [])),
+      ...ed.ceilingsOf(floor).flatMap((ceiling) => (ceilings.has(ceiling.key) ? [{ floor, ceiling, finish: ceilings.get(ceiling.key)! }] : [])),
     ];
   }),
 );
-/** Walls and floors apart, those that there are. */
-const sizesOf = (m: Material) => [{ label: 'Walls', size: m.walls }, { label: 'Floors', size: m.floors }].filter((x) => x.size > 0);
+/** Walls, floors and ceilings apart, those that there are. */
+const sizesOf = (m: Material) => [{ label: 'Walls', size: m.walls }, { label: 'Floors', size: m.floors }, { label: 'Ceilings', size: m.ceilings }].filter((x) => x.size > 0);
 const lines = computed(() => {
   const ratioOf = (id: string) => {
     const t = ed.textures.get(id);
@@ -44,7 +45,7 @@ const len = (m: number) => lengthText(m, ed.prefs.units);
   <section class="panel">
     <h3>{{ several && scope === 'house' ? wholeName : ed.floor!.name }}</h3>
     <ChoiceGroup v-if="several" v-model="scope" label="Show" :options="[{ value: 'floor' as const, label: 'This floor' }, { value: 'house' as const, label: wholeName }]" />
-    <p v-if="!lines.length" class="hint">No wall or floor has a color or a texture yet. Select one in 3D to give it one.</p>
+    <p v-if="!lines.length" class="hint">No wall, floor or ceiling has a color or a texture yet. Select one in 3D to give it one.</p>
     <AppAlert v-else-if="unscaled.length" tone="warning">No scale set on {{ unscaled.join(', ') }}, so the numbers are rough.</AppAlert>
   </section>
   <section v-for="m in tiles" :key="m.key" class="panel">

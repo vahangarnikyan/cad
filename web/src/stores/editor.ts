@@ -285,6 +285,8 @@ export const useEditor = defineStore('editor', () => {
   /** The finish of every face that has one, by the key of the face. */
   const finishesOf = (f: Floor) => outsideShafts(finishesOn(facesOf(f), f.design.finishes ?? []), facesOf(f).filter((x) => x.area?.shaft));
   const flooringOf = (f: Floor) => outsideShafts(flooringOn(areasOf(f), f.design.flooring ?? []), areasOf(f).filter((a) => a.shaft));
+  /** The finish of every part of the ceiling that has one, by the key of the part. */
+  const ceilingLooksOf = (f: Floor) => new Map(ceilingsOf(f).flatMap((c): [string, Look][] => (!c.shaft && (c.ceiling?.color || c.ceiling?.texture) ? [[c.key, c.ceiling]] : [])));
   /** From now on its texture belongs to the project as well, also when it leaves the library. */
   function keepTexture(look: Look | null) {
     const texture = look?.texture && textures.value.get(look.texture.asset);
@@ -304,6 +306,13 @@ export const useEditor = defineStore('editor', () => {
     if (!floor.value || !rooms.length || readOnly.value) return;
     keepTexture(look);
     mutate((d) => (d.flooring = withFlooring(d.flooring ?? [], areas.value, rooms, look)));
+  }
+  /** The same for parts of the ceiling, with the steps that belong to them. */
+  function setCeilingLook(on: CeilingSheet[], look: Look | null) {
+    const parts = on.filter((c) => !c.shaft);
+    if (!floor.value || !parts.length || readOnly.value) return;
+    keepTexture(look);
+    mutate((d) => (d.ceilings = parts.reduce((list, part) => withCeiling(list, ceilings.value, part, { look }), d.ceilings ?? [])));
   }
   /** Makes an area of the active floor a shaft, or a room again. */
   function setShaft(area: Area, on: boolean) {
@@ -1142,7 +1151,7 @@ export const useEditor = defineStore('editor', () => {
   return {
     project, readOnly, activeFloorId, showPlot, space, spaceFloorId, mode, tool, toolOpts, selection, linkingSwitchId, connectFromId, twinOfId, openPanels, frontPanel, frontBox, circuitId, groupId, notice, saveState, canUndo, canRedo, view, prefs,
     floor, design, areas, areasOf, facesOf, groundsIn, ceilings, ceilingsOf, selectedArea, selectedFace, selectedCeiling, setCeilingDrop, below, wired, wiring, routes, routesOf, floorSummaries, throughRiser, selectedElement,
-    showPanel, openPanel, closePanel, pickInBox, flash, load, flush, setFloor, setTool, setMode, setSpace, selectSurface, showFaceOnPlan, library, loadLibrary, textures, uploadTexture, changeTexture, removeTexture, finishesOf, setFinish, flooringOf, setFlooring, setShaft, setTiles, undo, redo, mutate, beginGesture, endGesture,
+    showPanel, openPanel, closePanel, pickInBox, flash, load, flush, setFloor, setTool, setMode, setSpace, selectSurface, showFaceOnPlan, library, loadLibrary, textures, uploadTexture, changeTexture, removeTexture, finishesOf, setFinish, flooringOf, setFlooring, ceilingLooksOf, setCeilingLook, setShaft, setTiles, undo, redo, mutate, beginGesture, endGesture,
     placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setWireOut, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addSeparatorPiece, finishSeparatorDrag, addColumn, addBeam, changeColumn, changeBeam, addDimension, facingIn, setOpeningType, addOpening, updateOpening, setOpeningWidth, addRoom, clearFloor, updateWiring,
     setAnchor, addFloor, deleteFloor, patchFloor, uploadPlan, uploadPlot, applyDetection, supplyWire,
   };

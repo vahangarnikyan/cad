@@ -3,14 +3,14 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
-import { hitGround, inFrame, reachOf, rimOf, withinRect, type Ground } from '../lib/flooring';
+import { hitGround, inFrame, reachOf, rimOf, withinRect, type Ground, type Laid } from '../lib/flooring';
 import type { Region } from '../lib/regions';
-import { hitCeiling, type CeilingSheet } from '../lib/ceilings';
+import { hitCeiling, stepPanel, type CeilingSheet } from '../lib/ceilings';
 import { groundFloor, linedUp, wiredDesign } from '../lib/risers';
 import { spaceCables, type SpaceCable } from '../lib/space/cables';
 import { elementSolids } from '../lib/space/elements';
 import { floorOffset, type Prism, type Solid, type SpaceLayer } from '../lib/space/place';
-import { panelPoints, rimPanels, rowPanels, startsLeft, texturePoint, withJoints } from '../lib/space/coats';
+import { panelPoints, rimPanels, rowPanels, startsLeft, texturePoint, withJoints, type Side } from '../lib/space/coats';
 import { facePanels, heightOf, hitFace, type Panel } from '../lib/space/faces';
 import { slabPrisms } from '../lib/space/slabs';
 import { beamPrisms, columnPrisms, openingSolids, wallPrisms } from '../lib/space/walls';
@@ -169,7 +169,7 @@ function ceilingMesh({ scale, list }: Part['ceilings']) {
   };
   for (const { level, regions, steps } of list) {
     if (regions.length) add(turned(groundSheet(on, regions, level)));
-    for (const s of steps) add(sheet(on, s, [stepPanel(s, scale)], 0));
+    for (const s of steps) add(sheet(on, s, [stepAt(s, scale)], 0));
   }
   group.userData = { kind: 'ceiling', layer: 'ceilings' };
   return group;
@@ -251,7 +251,8 @@ function sheet(on: { scale: number; at: { x: number; y: number; z: number } }, {
     .setIndex(panels.flatMap((_, i) => order.map((n) => i * 4 + n)));
 }
 
-const stepPanel = (s: CeilingSheet['steps'][number], scale: number): Panel => ({ from: 0, to: Math.hypot(s.b.x - s.a.x, s.b.y - s.a.y) * scale, bottom: s.bottom, top: s.top });
+/** A step between two ceilings where it is, above the floor. */
+const stepAt = (s: CeilingSheet['steps'][number], scale: number): Panel => ({ ...stepPanel(s, scale).panel, bottom: s.bottom, top: s.top });
 
 /** The same for a floor, or a part of one: just above it. */
 function groundSheet(on: { scale: number; at: { x: number; y: number; z: number } }, regions: Region[], lift: number, uvOf?: (p: { x: number; y: number }) => [number, number]) {
@@ -273,8 +274,9 @@ const coats = new THREE.Group();
 scene.add(coats);
 /** In front of the wall or floor, and behind the mark of a selected face, in meters. */
 const COAT = 0.003;
+type On = 'wall' | 'floor' | 'ceiling';
 /** By color, or by texture and joints. Floors have their own: they are never see-through. ready: a picture is not drawn before it is there. */
-const paints = new Map<string, { material: THREE.MeshLambertMaterial; ready: boolean; ground: boolean }>();
+const paints = new Map<string, { material: THREE.MeshLambertMaterial; ready: boolean; kind: On }>();
 const loader = new THREE.ImageLoader();
 /** By texture: those that are loaded, or on their way. */
 const images = new Map<string, Promise<HTMLImageElement>>();
@@ -297,17 +299,17 @@ function jointed(image: HTMLImageElement, width: number, { across, down, joint, 
   for (let i = 0; i < across; i++) for (let j = 0; j < down; j++) g.drawImage(image, i * sw, j * sh, sw, sh, i * cw + gx / 2, j * ch + gy / 2, cw - gx, ch - gy);
   return el;
 }
-function paintOf({ color, texture }: Look, ground: boolean) {
+function paintOf({ color, texture }: Look, kind: On) {
   const setup = texture && ed.project!.settings.tiles?.[texture.asset];
   const tiled = setup?.joint ? setup : null;
   const look = texture ? [texture.asset, ...(tiled ? [texture.width, tiled.across, tiled.down, tiled.joint, tiled.jointColor] : [])].join(' ') : color!;
-  const key = (ground ? 'floor ' : 'wall ') + look;
+  const key = `${kind} ${look}`;
   const known = paints.get(key);
   if (known) return known;
   const picture = texture && ed.textures.get(texture.asset);
   // Deleted for good: the wall is bare.
   if (texture && !picture) return null;
-  const paint = { material: new THREE.MeshLambertMaterial(picture ? {} : { color }), ready: !picture, ground };
+  const paint = { material: new THREE.MeshLambertMaterial(picture ? {} : { color }), ready: !picture, kind };
   paints.set(key, paint);
   if (picture) {
     const image = images.get(picture.id) ?? loader.loadAsync(`/uploads/${picture.file}`);
@@ -344,12 +346,13 @@ function laidOut({ texture: t }: Look) {
   const tile = setup && tileSize(t.width, ratio, setup);
   return { t, ...withJoints(t, ratio, setup), rows: t.pattern && tile && canCount(tile) ? { tile, setup } : null };
 }
-function groundCoat(on: Parameters<typeof groundSheet>[0], ground: Ground, laid: ReturnType<typeof laidOut>) {
+/** Of a floor or a flat ceiling, this far above the floor. */
+function groundCoat(on: Parameters<typeof groundSheet>[0], ground: Laid, laid: ReturnType<typeof laidOut>, lift: number) {
   const { regions, frame } = ground;
-  if (!laid) return groundSheet(on, regions, COAT);
+  if (!laid) return groundSheet(on, regions, lift);
   const { t, texture, ratio, rows } = laid;
   const part = (within: Region[], dx = 0, dy = 0) =>
-    groundSheet(on, within, COAT, (p) => {
+    groundSheet(on, within, lift, (p) => {
       const { x, y } = inFrame(frame, p);
       return texturePoint({ ...texture, x: texture.x + dx, y: texture.y + dy }, ratio, frame.length, frame.height, x, y);
     });
@@ -362,36 +365,48 @@ function groundCoat(on: Parameters<typeof groundSheet>[0], ground: Ground, laid:
   for (const p of parts) p.dispose();
   return whole;
 }
+/** Of a wall face, or of a step between ceilings. */
+function faceCoat(on: Parameters<typeof sheet>[0], face: Side, panels: Panel[], laid: ReturnType<typeof laidOut>, length: number, height: number) {
+  const parts = laid?.rows ? rowPanels(face, panels, laid.t, laid.texture, laid.rows.tile, laid.rows.setup, length, height) : panels.map((panel) => ({ panel, texture: laid?.texture }));
+  const geometry = sheet(on, face, parts.map((p) => p.panel), COAT);
+  if (laid) geometry.setAttribute('uv', new THREE.Float32BufferAttribute(parts.flatMap((p) => panelPoints(face, p.panel, p.texture!, laid.ratio, length, height)).flat(), 2));
+  return geometry;
+}
 function coat() {
   for (const o of coats.children) (o as THREE.Mesh).geometry.dispose();
   coats.clear();
   const used = new Set<unknown>();
+  const put = (geometry: THREE.BufferGeometry, paint: NonNullable<ReturnType<typeof paintOf>>) => {
+    used.add(paint);
+    const mesh = new THREE.Mesh(geometry, paint.material);
+    mesh.userData = { paint };
+    coats.add(mesh);
+  };
   for (const on of faces.value) {
     const f = floors.value.find((x) => x.id === on.floor)!;
     const finishes = ed.finishesOf(f);
     const flooring = ed.flooringOf(f);
+    const looks = ed.ceilingLooksOf(f);
     for (const ground of on.grounds) {
       const finish = flooring.get(ground.area.key);
-      const paint = finish && paintOf(finish, true);
+      const paint = finish && paintOf(finish, 'floor');
+      if (paint) put(groundCoat(on, ground, laidOut(finish), COAT), paint);
+    }
+    for (const { key, laid, level, steps } of on.ceilings) {
+      const finish = looks.get(key);
+      const paint = finish && paintOf(finish, 'ceiling');
       if (!paint) continue;
-      used.add(paint);
-      const mesh = new THREE.Mesh(groundCoat(on, ground, laidOut(finish)), paint.material);
-      mesh.userData = { paint };
-      coats.add(mesh);
+      const look = laidOut(finish);
+      if (laid.regions.length) put(turned(groundCoat(on, laid, look, level - COAT)), paint);
+      for (const s of steps) {
+        const { panel, length, height } = stepPanel(s, on.scale);
+        put(faceCoat({ ...on, at: { ...on.at, z: on.at.z + s.bottom } }, s, [panel], look, length, height), paint);
+      }
     }
     for (const { face, panels } of on.list) {
       const finish = finishes.get(face.key);
-      const paint = finish && paintOf(finish, false);
-      if (!paint) continue;
-      used.add(paint);
-      const laid = laidOut(finish);
-      const length = Math.hypot(face.b.x - face.a.x, face.b.y - face.a.y) * on.scale;
-      const parts = laid?.rows ? rowPanels(face, panels, laid.t, laid.texture, laid.rows.tile, laid.rows.setup, length, heightOf(face)) : panels.map((panel) => ({ panel, texture: laid?.texture }));
-      const geometry = sheet(on, face, parts.map((p) => p.panel), COAT);
-      if (laid) geometry.setAttribute('uv', new THREE.Float32BufferAttribute(parts.flatMap((p) => panelPoints(face, p.panel, p.texture!, laid.ratio, length, heightOf(face))).flat(), 2));
-      const mesh = new THREE.Mesh(geometry, paint.material);
-      mesh.userData = { paint };
-      coats.add(mesh);
+      const paint = finish && paintOf(finish, 'wall');
+      if (paint) put(faceCoat(on, face, panels, laidOut(finish), Math.hypot(face.b.x - face.a.x, face.b.y - face.a.y) * on.scale, heightOf(face)), paint);
     }
   }
   // Every other size or joint makes a new picture: the old ones go.
@@ -405,9 +420,10 @@ function coat() {
 }
 /** See-through like the walls, so that cables behind them stay in sight. */
 function dressCoats() {
-  for (const o of coats.children) o.visible = o.userData.paint.ready && (o.userData.paint.ground || ed.view.walls);
-  for (const { material, ground } of paints.values()) {
-    const clear = seeThrough.value && !ground;
+  const shown = { floor: true, wall: ed.view.walls, ceiling: ed.view.ceilings };
+  for (const o of coats.children) o.visible = o.userData.paint.ready && shown[o.userData.paint.kind as On];
+  for (const { material, kind } of paints.values()) {
+    const clear = seeThrough.value && kind !== 'floor';
     if (material.transparent !== clear) material.needsUpdate = true;
     Object.assign(material, { transparent: clear, opacity: clear ? 0.4 : 1, depthWrite: !clear });
   }
@@ -431,7 +447,7 @@ function faceAt(e: PointerEvent): Spot | null {
     }
     if (ed.view.ceilings) for (const c of ceilings) {
       const sight = { x: way.x, y: way.z, z: way.y };
-      for (const t of [hitCeiling(c, from, sight), ...c.steps.map((s) => hitFace(s, [stepPanel(s, scale)], scale, from, sight))]) if (t !== null && t < nearest) [best, nearest] = [{ type: 'ceiling', floor, key: c.key }, t];
+      for (const t of [hitCeiling(c, from, sight), ...c.steps.map((s) => hitFace(s, [stepAt(s, scale)], scale, from, sight))]) if (t !== null && t < nearest) [best, nearest] = [{ type: 'ceiling', floor, key: c.key }, t];
     }
     if (ed.view.walls) for (const { face, panels } of list) {
       const t = hitFace(face, panels, scale, from, { x: way.x, y: way.z, z: way.y });
@@ -483,7 +499,7 @@ function mark() {
       };
       const all = (material: THREE.Material) => {
         put(groundSheet(on, ceiling.laid.regions, ceiling.level - LIFT), material);
-        for (const s of ceiling.steps) put(sheet(on, s, [stepPanel(s, on.scale)], LIFT), material);
+        for (const s of ceiling.steps) put(sheet(on, s, [stepAt(s, on.scale)], LIFT), material);
       };
       if (!selected) return all(markMaterials.hover);
       put(groundSheet(on, rimOf(ceiling.laid.regions, RIM / on.scale), ceiling.level - LIFT), markMaterials.rim);
@@ -677,7 +693,7 @@ onMounted(() => {
   canvas.value!.addEventListener('webglcontextrestored', redraw);
   watch([buildings, wirings, offsets], update, { immediate: true });
   watch([() => ({ ...ed.view }), seeThrough], () => (dress(), dressCoats()));
-  const finishes = () => JSON.stringify(floors.value.map((f) => [f.design.finishes, f.design.flooring]));
+  const finishes = () => JSON.stringify(floors.value.map((f) => [f.design.finishes, f.design.flooring, f.design.ceilings]));
   watch([faces, finishes, () => ed.textures, () => JSON.stringify(ed.project?.settings.tiles)], coat, { immediate: true });
   watch([faces, finishes, hover, () => ed.selectedFace, () => ed.selectedArea, () => ed.selectedCeiling, () => ed.view.walls, () => ed.view.ceilings], mark, { immediate: true });
   watch([camera, scope, () => ed.spaceFloorId], fit, { flush: 'post' });

@@ -1,13 +1,14 @@
 import type { Floor, Look, Project, TileSetup } from '../types';
-import { cutter, reachOf, type Ground } from './flooring';
+import { ceilingSize, stepPanel, type CeilingSheet } from './ceilings';
+import { cutter, reachOf, type Ground, type Laid } from './flooring';
 import { canCount, tileGrid, type Piece, type Rect } from './patterns';
-import { overlap, panelRect } from './space/coats';
+import { overlap, panelRect, type Side } from './space/coats';
 import { facePanels, heightOf, type Panel } from './space/faces';
 import type { Face } from './walls/faces';
 import { effectiveScale } from './wiring';
 
 /**
- * How many tiles the walls and floors take. Every one is laid out as it is drawn. Cut pieces come out of what is left of other
+ * How many tiles the walls, floors and ceilings take. Every one is laid out as it is drawn. Cut pieces come out of what is left of other
  * tiles where they fit, the largest first, as a tiler would. All lengths in meters.
  */
 export const TILE_DEFAULTS: TileSetup = { across: 1, down: 1, perBox: null, reserve: 10, turning: false, joint: 0 };
@@ -44,8 +45,8 @@ function joined(parts: Rect[]): (Rect & { size: number })[] {
 }
 
 /** The tiles on one wall face. panels: the face without its doors and windows. joint: between two tiles; the first one lies against its corner. */
-export function layTiles(face: Pick<Face, 'a' | 'b' | 'normal'>, panels: Panel[], t: Placed, tile: Piece, length: number, height: number, joint = 0): Layout {
-  const free = panels.map((p) => panelRect(face as Face, p, length));
+export function layTiles(face: Side, panels: Panel[], t: Placed, tile: Piece, length: number, height: number, joint = 0): Layout {
+  const free = panels.map((p) => panelRect(face, p, length));
   const cut = (c: Rect) =>
     joined(free.flatMap((r) => {
       const part = overlap(r, c);
@@ -53,8 +54,8 @@ export function layTiles(face: Pick<Face, 'a' | 'b' | 'normal'>, panels: Panel[]
     }));
   return lay(tileGrid(t, tile, length, height, joint), { x1: 0, x2: length, y1: 0, y2: height }, cut);
 }
-/** The tiles on the floor of an area, cut to its shape. Of a slanted piece, the rectangle around it has to come out of one tile. */
-export function layFloor(ground: Ground, t: Placed, tile: Piece, joint = 0): Layout {
+/** The tiles on the floor of an area or on a flat ceiling, cut to its shape. Of a slanted piece, the rectangle around it has to come out of one tile. */
+export function layFloor(ground: Laid, t: Placed, tile: Piece, joint = 0): Layout {
   const cut = cutter(ground);
   return lay(tileGrid(t, tile, ground.frame.length, ground.frame.height, joint), reachOf(ground), (c) => cut(c.x1, c.y1, c.x2, c.y2));
 }
@@ -138,30 +139,31 @@ export interface Material {
   key: string;
   color?: string;
   asset?: string;
-  /** In m²: of walls without doors and windows, and of floors. */
+  /** In m²: of walls without doors and windows, of floors, and of ceilings with their steps. */
   walls: number;
   floors: number;
+  ceilings: number;
   tile?: Piece;
   /** Between two tiles. */
   joint?: number;
   /** Missing where tiles are too small to count. */
   count?: TileCount;
 }
-/** A wall face, or the floor of an area. */
-export type Surface = { face: Face; ground?: undefined } | { ground: Ground; face?: undefined };
+/** A wall face, the floor of an area, or a part of the ceiling. */
+export type Surface = { face: Face; ground?: undefined; ceiling?: undefined } | { ground: Ground; face?: undefined; ceiling?: undefined } | { ceiling: CeilingSheet; face?: undefined; ground?: undefined };
 export type FinishedSurface = Surface & { floor: Floor; finish: Look };
 
 /** What these surfaces take. Leftovers of one are used on the others. ratioOf: height for a width of 1; undefined when the picture is gone. */
 export function materialsOf(list: FinishedSurface[], setups: Project['settings']['tiles'], ratioOf: (asset: string) => number | undefined): Material[] {
   const out = new Map<string, Material & { layouts: Layout[]; setup?: TileSetup }>();
-  for (const { floor, face, ground, finish } of list) {
+  for (const { floor, face, ground, ceiling, finish } of list) {
     const t = finish.texture;
     const ratio = t && ratioOf(t.asset);
     const setup = t && setups?.[t.asset];
     const tile = t && ratio && setup ? tileSize(t.width, ratio, setup) : undefined;
     const key = t ? [t.asset, ...(tile ? [tile.w.toFixed(4), tile.h.toFixed(4)] : [])].join(' ') : finish.color!;
     let line = out.get(key);
-    if (!line) out.set(key, (line = { key, ...(t ? { asset: t.asset } : { color: finish.color }), walls: 0, floors: 0, tile, ...(tile && setup?.joint && { joint: setup.joint }), setup, layouts: [] }));
+    if (!line) out.set(key, (line = { key, ...(t ? { asset: t.asset } : { color: finish.color }), walls: 0, floors: 0, ceilings: 0, tile, ...(tile && setup?.joint && { joint: setup.joint }), setup, layouts: [] }));
     const counted = t && tile && canCount(tile);
     if (ground) {
       line.floors += ground.size;
@@ -169,6 +171,17 @@ export function materialsOf(list: FinishedSurface[], setups: Project['settings']
       continue;
     }
     const scale = effectiveScale(floor);
+    if (ceiling) {
+      line.ceilings += ceilingSize(ceiling);
+      if (counted) {
+        line.layouts.push(layFloor(ceiling.laid, t, tile, setup?.joint));
+        for (const s of ceiling.steps) {
+          const { panel, length, height } = stepPanel(s, scale);
+          line.layouts.push(layTiles(s, [panel], t, tile, length, height, setup?.joint));
+        }
+      }
+      continue;
+    }
     const height = heightOf(face);
     const length = Math.hypot(face.b.x - face.a.x, face.b.y - face.a.y) * scale;
     const panels = facePanels(face, scale);
@@ -177,5 +190,5 @@ export function materialsOf(list: FinishedSurface[], setups: Project['settings']
   }
   return [...out.values()]
     .map(({ layouts, setup, ...line }) => ({ ...line, ...(line.tile && setup && layouts.length && { count: countTiles(layouts, line.tile, setup) }) }))
-    .sort((a, b) => Number(!!b.tile) - Number(!!a.tile) || Number(!!b.asset) - Number(!!a.asset) || b.walls + b.floors - a.walls - a.floors);
+    .sort((a, b) => Number(!!b.tile) - Number(!!a.tile) || Number(!!b.asset) - Number(!!a.asset) || b.walls + b.floors + b.ceilings - a.walls - a.floors - a.ceilings);
 }

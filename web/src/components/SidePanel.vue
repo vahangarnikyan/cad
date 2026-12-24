@@ -571,6 +571,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         <div><dt>Surface</dt><dd>{{ sizeText(selCeiling.laid.size, floor) }}</dd></div>
       </dl>
       <p class="hint how">0 for no lowered ceiling. To give a part of the room another height, divide it with a separator first.</p>
+      <FacePaint :key="selCeiling.key" :ceiling="selCeiling" />
     </section>
 
     <section v-else-if="selCeilingSeparator && ceilingSeparated" class="panel">

@@ -20,8 +20,8 @@ const MAX_ASSETS = 200;
 const AssetPatch = z.object({ name: z.string().trim().min(1).max(80).optional(), tile_width: z.number().min(0.01).max(50).optional() });
 const Id = z.object({ id: z.uuid() });
 
-/** Whether floor f has asset a on a wall, or on the floor of a room. */
-const USED_ON_FLOOR = `(${['finishes', 'flooring'].map((list) => `f.design->'${list}' @> jsonb_build_array(jsonb_build_object('texture', jsonb_build_object('asset', a.id::text)))`).join(' or ')})`;
+/** Whether floor f has asset a on a wall, or on the floor or ceiling of a room. */
+const USED_ON_FLOOR = `(${['finishes', 'flooring', 'ceilings'].map((list) => `f.design->'${list}' @> jsonb_build_array(jsonb_build_object('texture', jsonb_build_object('asset', a.id::text)))`).join(' or ')})`;
 
 /** owner: null for the shared library. */
 export const listAssets = async (q: Queryable, owner: string | null) =>

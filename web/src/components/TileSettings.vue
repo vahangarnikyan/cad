@@ -9,7 +9,7 @@ import ChoiceGroup from './ui/ChoiceGroup.vue';
 import CountField from './ui/CountField.vue';
 import TextField from './ui/TextField.vue';
 
-/** Whether a texture is made of tiles, and how many of them this wall or floor takes. The pattern is for this one alone, the other settings for everything with the texture. */
+/** Whether a texture is made of tiles, and how many of them this wall, floor or ceiling takes. The pattern is for this one alone, the other settings for everything with the texture. */
 const props = defineProps<{ surface: Surface; finish: Look; picture: Texture }>();
 const emit = defineEmits<{ pattern: [pattern: Pattern | undefined] }>();
 const ed = useEditor();
@@ -54,7 +54,7 @@ function typed(e: Event, min: number, max: number, empty: number | null, save: (
 </script>
 
 <template>
-  <label class="check"><input type="checkbox" :checked="!!setup" @change="(e) => ((e.target as HTMLInputElement).checked ? set({}) : ed.setTiles(picture.id, null))" /><span>Made of tiles<small>For all walls and floors with this texture</small></span></label>
+  <label class="check"><input type="checkbox" :checked="!!setup" @change="(e) => ((e.target as HTMLInputElement).checked ? set({}) : ed.setTiles(picture.id, null))" /><span>Made of tiles<small>For all walls, floors and ceilings with this texture</small></span></label>
   <template v-if="setup && size">
     <div class="texture-shift">
       <CountField label="Tiles across" :model-value="setup.across" :min="1" :max="100" @update:model-value="$event && set({ across: $event })" />
@@ -82,7 +82,7 @@ function typed(e: Event, min: number, max: number, empty: number | null, save: (
     <dl v-if="count" class="values">
       <div><dt>Whole tiles</dt><dd>{{ about }}{{ count.whole }}</dd></div>
       <div><dt>Cut pieces</dt><dd>{{ about }}{{ count.cut }}</dd></div>
-      <div title="For this one alone, without the reserve. Together with other walls and floors it can be less"><dt>Tiles needed</dt><dd>{{ about }}{{ count.tiles }}</dd></div>
+      <div title="For this one alone, without the reserve. Together with others it can be less"><dt>Tiles needed</dt><dd>{{ about }}{{ count.tiles }}</dd></div>
     </dl>
     <p v-else class="hint">Tiles smaller than {{ len(SMALLEST) }} are not counted or shifted: they come on sheets. Count a sheet as one tile.</p>
   </template>

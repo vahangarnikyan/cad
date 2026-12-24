@@ -1,7 +1,8 @@
+import type { Panel } from './space/faces';
 import type { Ceiling, El, Floor, FloorDesign, Look, Pt } from '../types';
 import { areaAt, areaShapes, type Area, type AreaShape } from './areas';
 import { isFree } from './elements';
-import { carryPoints, frameOf, textureCopy, wornBy, type Laid } from './flooring';
+import { carryPoints, frameOf, fromBelow, textureCopy, wornBy, type Laid } from './flooring';
 import { uid } from './geometry';
 import { common, edgesOf, isInside, region, ringsOf, sizeOf, stretchesInside, without, type Region } from './regions';
 import { beamShapes, columnRegions } from './structure';
@@ -98,12 +99,20 @@ export interface CeilingStep {
 export interface CeilingSheet extends CeilingPart {
   /** After the room it is over; numbered when that has several parts. */
   name: string;
-  /** What is seen of it from below: without the beams that come out of it. */
+  /** What is seen of it, as from below: without the beams that come out of it. */
   laid: Laid;
   steps: CeilingStep[];
   /** The depth of the deepest beam over it that comes out below it, or 0. */
   beam: number;
 }
+
+/** A step as a wall face of its own size, in meters: from its lower edge up. */
+export function stepPanel({ a, b, bottom, top }: CeilingStep, scale: number): { panel: Panel; length: number; height: number } {
+  const [length, height] = [Math.hypot(b.x - a.x, b.y - a.y) * scale, top - bottom];
+  return { panel: { from: 0, to: length, bottom: 0, top: height }, length, height };
+}
+/** The flat part and the steps, in m². */
+export const ceilingSize = ({ laid, steps }: CeilingSheet) => laid.size + steps.reduce((sum, s) => sum + stepPanel(s, laid.frame.scale).length * (s.top - s.bottom), 0);
 
 /** How far outside a part to look for what is beside it, in plan units: past a separator. */
 const OUT = 0.5;
@@ -150,7 +159,7 @@ export function ceilingSheets(floor: Floor, areas: Area[]): CeilingSheet[] {
     return {
       ...part,
       name: same ? `${over[i]} · ${over.slice(0, i + 1).filter((name) => name === over[i]).length}` : over[i],
-      laid: { regions, size: sizeOf(regions) * scale ** 2, frame: frameOf(part, scale) },
+      laid: { regions, size: sizeOf(regions) * scale ** 2, frame: fromBelow(frameOf(part, scale)) },
       steps: stepsOf(part, parts, solid, floor.ceiling_height),
       beam: Math.max(0, ...out.map((b) => b.beam.depth)),
     };

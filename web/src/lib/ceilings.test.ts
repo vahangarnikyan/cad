@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Beam, Ceiling, Floor, FloorDesign, Separator, Wall } from '../types';
 import { findAreas } from './areas';
-import { carryCeilings, ceilingParts, ceilingShapes, ceilingSheets, hitCeiling, levelOver, levelsOf, withCeiling } from './ceilings';
+import { carryCeilings, ceilingParts, ceilingShapes, ceilingSheets, ceilingSize, hitCeiling, levelOver, levelsOf, withCeiling } from './ceilings';
+import { inFrame } from './flooring';
+import { materialsOf } from './tiles';
 import { faceSize, wallFaces } from './walls/faces';
 import { placeOpenings } from './walls/openings';
 
@@ -104,6 +106,28 @@ it('a line of sight meets a ceiling from below only', () => {
   expect(hitCeiling(left, { x: 1, y: 1, z: 1 }, { x: 0, y: 0, z: 1 })).toBeCloseTo(1.8);
   expect(hitCeiling(left, { x: 3, y: 1, z: 1 }, { x: 0, y: 0, z: 1 })).toBeNull();
   expect(hitCeiling(left, { x: 1, y: 1, z: 5 }, { x: 0, y: 0, z: -1 })).toBeNull();
+});
+
+describe('finishes', () => {
+  const texture = { asset: 'x', width: 0.5, turn: 0 as const, corner: 'bl' as const, x: 0, y: 0 };
+  const setup = { across: 1, down: 1, perBox: null, reserve: 0, turning: false };
+  it('are laid as seen from below: left and right change places, and the top of the plan stays up', () => {
+    const { frame } = sheets(floor({}))[0].laid;
+    const at = inFrame(frame, { x: 0, y: 300 });
+    expect([at.x, at.y].map((v) => +v.toFixed(2))).toEqual([4, 0]);
+    const corner = inFrame(frame, { x: 400, y: 0 });
+    expect([corner.x, corner.y].map((v) => +v.toFixed(2))).toEqual([0, 3]);
+  });
+  it('are counted for the flat part and the steps that belong to it', () => {
+    const f = two();
+    const [high, low] = sheets(f);
+    expect(ceilingSize(high)).toBeCloseTo(6, 1);
+    expect(ceilingSize(low)).toBeCloseTo(6 + 3 * 0.3, 1);
+    const [line] = materialsOf([{ floor: f, ceiling: low, finish: { texture } }], { x: setup }, () => 1);
+    expect(line).toMatchObject({ walls: 0, floors: 0, ceilings: expect.closeTo(6.9, 1) });
+    // 4 by 6 on the flat part, those along the separator a hair smaller. The step takes 6 pieces of 30 cm high, one out of each tile.
+    expect(line.count).toMatchObject({ whole: 18, cut: 12, tiles: 30 });
+  });
 });
 
 describe('levels', () => {

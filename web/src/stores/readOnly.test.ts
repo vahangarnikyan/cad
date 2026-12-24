@@ -56,6 +56,7 @@ describe('a read-only project', () => {
     ed.addBeam({ x: 0, y: 0 }, { x: 90, y: 0 });
     ed.addSeparatorPiece({ x: 0, y: 0 }, { x: 50, y: 0 }, 'ceilingSeparator');
     ed.setCeilingDrop({ shaft: false, drop: 0, key: 'c', at: { x: 1, y: 1 } } as any, 0.3);
+    ed.setCeilingLook([{ shaft: false, drop: 0, key: 'c', at: { x: 1, y: 1 } } as any], { color: '#ffffff' });
     ed.setShaft({ shaft: false, key: 'a', at: { x: 1, y: 1 } } as any, true);
     ed.setAnchor({ x: 1, y: 1 });
     ed.connect('a', 'b');
@@ -102,6 +103,10 @@ describe('an editable project', () => {
     expect(ed.ceilings.map((c) => c.drop)).toEqual([0.3]);
     ed.undo();
     expect(ed.ceilings).toHaveLength(2);
+    ed.setCeilingLook(ed.ceilings, { color: '#ffffff' });
+    expect([...ed.ceilingLooksOf(ed.floor!).values()].map((l) => l.color)).toEqual(['#ffffff', '#ffffff']);
+    ed.setCeilingDrop(ed.ceilings[0], 0);
+    expect(ed.design!.ceilings!.map((c) => [c.drop, c.color])).toContainEqual([0, '#ffffff']);
   });
   it('places columns and beams in the chosen size, and deletes a column with its finishes', async () => {
     editable = true;

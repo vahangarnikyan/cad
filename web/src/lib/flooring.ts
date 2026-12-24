@@ -25,7 +25,7 @@ export interface Laid {
 export interface Ground extends Laid {
   area: Area;
 }
-interface Frame {
+export interface Frame {
   scale: number;
   right: Pt;
   up: Pt;
@@ -62,6 +62,8 @@ export function frameOf({ outline }: AreaShape, scale: number): Frame {
   const from = { x: Math.min(...xs), y: Math.min(...ys) };
   return { scale, right, up, from, length: Math.max(...xs) - from.x, height: Math.max(...ys) - from.y };
 }
+/** The same frame for somebody who looks at it from below, with the same side up: left and right change places. */
+export const fromBelow = ({ right, from, ...f }: Frame): Frame => ({ ...f, right: { x: -right.x, y: -right.y }, from: { x: -from.x - f.length, y: from.y } });
 /** Where a point of the plan is in a frame: to the right and up from its lower left corner, in meters. */
 export const inFrame = ({ scale, right, up, from }: Frame, p: Pt): Pt => ({ x: dot(p, right) * scale - from.x, y: dot(p, up) * scale - from.y });
 

@@ -144,7 +144,7 @@ describe('the summary', () => {
   it('has a line for each size, and only m² for the rest', () => {
     const color = { floor, face: wall(1), finish: { color: '#f00' } as Finish };
     expect(materialsOf([tiled(0.6), tiled(0.6, 0.6), color], { x: setup }, () => 0.5).map((m) => [m.asset ?? m.color, m.count?.tiles])).toEqual([['x', 1], ['x', 4], ['#f00', undefined]]);
-    expect(materialsOf([tiled(0.6), tiled(0.6, 0.6)], {}, () => 0.5)).toMatchObject([{ asset: 'x', walls: 0.36, floors: 0 }]);
+    expect(materialsOf([tiled(0.6), tiled(0.6, 0.6)], {}, () => 0.5)).toMatchObject([{ asset: 'x', walls: 0.36, floors: 0, ceilings: 0 }]);
   });
   it('does not count tiles that are too small', () => {
     const [line] = materialsOf([tiled(0.6, 0.02)], { x: setup }, () => 0.5);
