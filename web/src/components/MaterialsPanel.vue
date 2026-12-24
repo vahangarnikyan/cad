@@ -1,0 +1,70 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import { materialsOf, type Material } from '../lib/tiles';
+import { lengthText } from '../lib/units';
+import { useEditor } from '../stores/editor';
+import AppAlert from './ui/AppAlert.vue';
+import ChoiceGroup from './ui/ChoiceGroup.vue';
+
+/** What the finishes of all walls take: tiles to buy, and surfaces. */
+const ed = useEditor();
+const scope = ref<'floor' | 'house'>('house');
+const several = computed(() => ed.project!.floors.length > 1);
+const wholeName = computed(() => (ed.project!.type === 'house' ? 'Whole house' : 'Whole building'));
+const floors = computed(() => (scope.value === 'house' ? ed.project!.floors : [ed.floor!]));
+const faces = computed(() =>
+  floors.value.flatMap((floor) => {
+    const on = ed.finishesOf(floor);
+    return ed.facesOf(floor).flatMap((face) => (on.has(face.key) ? [{ floor, face, finish: on.get(face.key)! }] : []));
+  }),
+);
+const lines = computed(() => {
+  const ratioOf = (id: string) => {
+    const t = ed.textures.get(id);
+    return t && t.height / t.width;
+  };
+  return materialsOf(faces.value, ed.project!.settings.tiles, ratioOf);
+});
+const tiles = computed(() => lines.value.filter((m) => m.count));
+const rest = computed(() => lines.value.filter((m) => !m.count));
+const unscaled = computed(() => [...new Set(faces.value.filter((f) => !f.floor.scale).map((f) => f.floor.name))]);
+const about = computed(() => (unscaled.value.length ? '≈ ' : ''));
+const picture = (m: Material) => (m.asset ? ed.textures.get(m.asset) : undefined);
+const nameOf = (m: Material) => m.color ?? picture(m)?.name ?? 'A texture that is gone';
+const setupOf = (m: Material) => ed.project!.settings.tiles![m.asset!];
+const len = (m: number) => lengthText(m, ed.prefs.units);
+</script>
+
+<template>
+  <section class="panel">
+    <h3>{{ several && scope === 'house' ? wholeName : ed.floor!.name }}</h3>
+    <ChoiceGroup v-if="several" v-model="scope" label="Show" :options="[{ value: 'floor' as const, label: 'This floor' }, { value: 'house' as const, label: wholeName }]" />
+    <p v-if="!lines.length" class="hint">No wall has a color or a texture yet. Select a wall in 3D to give it one.</p>
+    <AppAlert v-else-if="unscaled.length" tone="warning">No scale set on {{ unscaled.join(', ') }}, so the numbers are rough.</AppAlert>
+  </section>
+  <section v-for="m in tiles" :key="m.key" class="panel">
+    <div class="texture-now">
+      <img v-if="picture(m)" :src="`/uploads/${picture(m)!.file}`" alt="" />
+      <span><strong>{{ nameOf(m) }}</strong><br /><span class="hint">{{ len(m.tile!.w) }} × {{ len(m.tile!.h) }}</span></span>
+    </div>
+    <dl class="values">
+      <div><dt>Surface</dt><dd>{{ about }}{{ m.size.toFixed(1) }} m²</dd></div>
+      <div><dt>Whole tiles</dt><dd>{{ about }}{{ m.count!.whole }}</dd></div>
+      <div><dt>Cut pieces</dt><dd>{{ about }}{{ m.count!.cut }}</dd></div>
+      <div><dt>Tiles needed</dt><dd>{{ about }}{{ m.count!.tiles }}</dd></div>
+      <div><dt>To buy, with {{ setupOf(m).reserve }}% reserve</dt><dd>{{ about }}{{ m.count!.buy }}</dd></div>
+      <div v-if="m.count!.boxes"><dt>Boxes of {{ setupOf(m).perBox }}</dt><dd>{{ about }}{{ m.count!.boxes }}</dd></div>
+    </dl>
+  </section>
+  <section v-if="rest.length" class="panel">
+    <h3>{{ tiles.length ? 'Other finishes' : 'Finishes' }}</h3>
+    <table class="table">
+      <tbody>
+        <tr v-for="m in rest" :key="m.key"><td><i v-if="m.color" class="swatch" :style="{ '--c': m.color }"></i>{{ nameOf(m) }}<span v-if="m.tile" class="hint"> (tiles too small to count)</span></td><td class="num">{{ about }}{{ m.size.toFixed(1) }} m²</td></tr>
+      </tbody>
+    </table>
+  </section>
+  <section v-if="tiles.length" class="panel">
+    <p class="hint">Pieces are cut from leftovers where they fit, with 3 mm for the saw. Sides of window and door openings are not included.</p>
+  </section>
+</template>

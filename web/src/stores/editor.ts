@@ -40,7 +40,7 @@ import { effectiveScale,
   supplyWire,
   wireLength,
 } from '../lib/wiring';
-import type { BoxType, CircuitSetup, DetectionResult, Dimension, El, ElKind, Finish, Floor, FloorDesign, LoadedProject, Opening, PanelSetup, Pt, Texture, WiringSettings } from '../types';
+import type { BoxType, CircuitSetup, DetectionResult, Dimension, El, ElKind, Finish, Floor, FloorDesign, LoadedProject, Opening, PanelSetup, Pt, Texture, TileSetup, WiringSettings } from '../types';
 
 /** How far a light may be from the wall that it moves to, in meters. */
 const WALL_REACH = 1;
@@ -252,6 +252,14 @@ export const useEditor = defineStore('editor', () => {
     // From now on it belongs to the project as well, also when it leaves the library.
     if (texture && !project.value!.assets?.some((t) => t.id === texture.id)) project.value!.assets = [...(project.value!.assets ?? []), texture];
     mutate((d) => (d.finishes = withFinish(d.finishes ?? [], all, faces, look)));
+  }
+  /** Has a texture counted as tiles, on every wall of the project; null to stop that. */
+  function setTiles(asset: string, setup: TileSetup | null) {
+    if (!project.value || readOnly.value) return;
+    const { [asset]: _, ...tiles } = project.value.settings.tiles ?? {};
+    project.value.settings = { ...project.value.settings, tiles: setup ? { ...tiles, [asset]: setup } : tiles };
+    // Saves the settings.
+    updateWiring({});
   }
   /** The selected area, or the one around the selected label. */
   const selectedArea = computed(() => {
@@ -1019,7 +1027,7 @@ export const useEditor = defineStore('editor', () => {
   return {
     project, readOnly, activeFloorId, showPlot, space, spaceFloorId, mode, tool, toolOpts, selection, linkingSwitchId, connectFromId, twinOfId, openPanels, frontPanel, frontBox, circuitId, groupId, notice, saveState, canUndo, canRedo, view, prefs,
     floor, design, areas, areasOf, facesOf, selectedArea, selectedFace, below, wired, wiring, routes, routesOf, floorSummaries, throughRiser, selectedElement,
-    showPanel, openPanel, closePanel, pickInBox, flash, load, flush, setFloor, setTool, setMode, setSpace, selectFace, showFaceOnPlan, library, loadLibrary, textures, uploadTexture, changeTexture, removeTexture, finishesOf, setFinish, undo, redo, mutate, beginGesture, endGesture,
+    showPanel, openPanel, closePanel, pickInBox, flash, load, flush, setFloor, setTool, setMode, setSpace, selectFace, showFaceOnPlan, library, loadLibrary, textures, uploadTexture, changeTexture, removeTexture, finishesOf, setFinish, setTiles, undo, redo, mutate, beginGesture, endGesture,
     placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setWireOut, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addSeparatorPiece, finishSeparatorDrag, addDimension, facingIn, setOpeningType, addOpening, updateOpening, setOpeningWidth, addRoom, clearFloor, updateWiring,
     setAnchor, addFloor, deleteFloor, patchFloor, uploadPlan, uploadPlot, applyDetection, supplyWire,
   };

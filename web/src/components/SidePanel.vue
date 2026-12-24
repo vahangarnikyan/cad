@@ -1,5 +1,5 @@
 <script lang="ts">
-type Tab = 'item' | 'floor' | 'summary' | 'setup' | 'cables' | 'view';
+type Tab = 'item' | 'floor' | 'materials' | 'summary' | 'setup' | 'cables' | 'view';
 /** The tab of each stage to go back to from Item; kept until the page is reloaded. */
 const lastTab = reactive<{ plan: Tab; wiring: Tab }>({ plan: 'floor', wiring: 'summary' });
 </script>
@@ -13,6 +13,7 @@ import { ROLE_LABEL, cableCores, groupOf, switchRole } from '../lib/switches';
 import DeleteFloorDialog from './DeleteFloorDialog.vue';
 import FacePaint from './FacePaint.vue';
 import LengthInput from './LengthInput.vue';
+import MaterialsPanel from './MaterialsPanel.vue';
 import AppAlert from './ui/AppAlert.vue';
 import AppIcon from './ui/AppIcon.vue';
 import ChoiceGroup from './ui/ChoiceGroup.vue';
@@ -68,7 +69,7 @@ function setDefaultHeight(key: HeightSetting, meters: number | null) {
 
 // ---- tabs
 const TABS: Record<typeof ed.mode, [Tab, string][]> = {
-  plan: [['item', 'Item'], ['floor', 'Floor'], ['view', 'View']],
+  plan: [['item', 'Item'], ['floor', 'Floor'], ['materials', 'Materials'], ['view', 'View']],
   wiring: [['item', 'Item'], ['summary', 'Summary'], ['setup', 'Setup'], ['cables', 'Cables'], ['view', 'View']],
 };
 const side = ref<HTMLElement>();
@@ -625,6 +626,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
     </fieldset>
 
     <!-- wiring stage -->
+    <MaterialsPanel v-else-if="tab === 'materials'" />
     <template v-else-if="tab === 'summary'">
       <section class="panel">
         <h3>{{ wholeHouse ? wholeName : floor.name }}</h3>

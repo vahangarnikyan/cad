@@ -4,6 +4,7 @@ import type { Face } from '../lib/walls/faces';
 import { useEditor } from '../stores/editor';
 import type { Finish, Texture } from '../types';
 import LengthInput from './LengthInput.vue';
+import TileSettings from './TileSettings.vue';
 import TextureDialog from './TextureDialog.vue';
 import ChoiceGroup from './ui/ChoiceGroup.vue';
 import IconButton from './ui/IconButton.vue';
@@ -94,6 +95,7 @@ function paintAround() {
         <LengthInput label="Shift right" :value="texture.x" @change="(m) => place({ x: m ?? 0 })" />
         <LengthInput label="Shift up" :value="texture.y" @change="(m) => place({ y: m ?? 0 })" />
       </div>
+      <TileSettings v-if="picture" :face="face" :finish="finish!" :picture="picture" />
     </template>
     <div v-if="canSpread" class="buttons"><button type="button" class="btn small" @click="paintAround">{{ kind === 'none' ? 'Remove from' : 'Apply to' }} {{ face.area ? 'the whole room' : 'all outside walls' }}</button></div>
   </fieldset>

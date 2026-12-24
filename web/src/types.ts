@@ -192,6 +192,17 @@ export interface Texture {
   /** For everybody, from the admins; else the user's own. */
   shared: boolean;
 }
+/** How tiles are counted for a texture. */
+export interface TileSetup {
+  /** Tiles in one picture. */
+  across: number;
+  down: number;
+  perBox: number | null;
+  /** For what breaks, in percent. */
+  reserve: number;
+  /** Whether cut pieces may be turned by 90 degrees. */
+  turning: boolean;
+}
 /** A color or a texture on one side of a wall. The face at this place wears it, see lib/walls/finishes. */
 export interface Finish {
   id: string;
@@ -281,7 +292,7 @@ export interface Project {
   id: string;
   name: string;
   type: ProjectType;
-  settings: { wiring?: Partial<WiringSettings>; slabThickness?: number; /** The floor at level 0; without it, the lowest one. */ groundFloor?: string };
+  settings: { wiring?: Partial<WiringSettings>; slabThickness?: number; /** The floor at level 0; without it, the lowest one. */ groundFloor?: string; /** Textures that are tiles, by the id of the texture. */ tiles?: Record<string, TileSetup> };
   plot_file: string | null;
   plot_width: number | null;
   plot_height: number | null;
