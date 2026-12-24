@@ -128,6 +128,8 @@ export const useEditor = defineStore('editor', () => {
   const readOnly = computed(() => !project.value?.editable);
   const activeFloorId = ref<string | null>(null);
   const showPlot = ref(false);
+  /** The building in 3D instead of the plan of one floor. Nothing can be drawn there. */
+  const space = ref(false);
   const mode = ref<'plan' | 'wiring'>('plan');
   const tool = ref<Tool>('select');
   const toolOpts = reactive({ boxType: 'sockets' as BoxType, direct: false, height: null as number | null, count: 1, wireOut: { socket: false, light: false } });
@@ -464,6 +466,7 @@ export const useEditor = defineStore('editor', () => {
   // ---- loading / navigation
   async function load(id: string) {
     project.value = null;
+    space.value = false;
     panels.value = [];
     front.value = null;
     history.clear();
@@ -507,11 +510,20 @@ export const useEditor = defineStore('editor', () => {
   }
   function setTool(t: Tool) {
     if (readOnly.value && t !== 'select' && t !== 'ruler') return;
+    // Tools work on the plan.
+    if (t !== 'select') space.value = false;
     tool.value = t;
     twinOfId.value = null;
     linkingSwitchId.value = null;
     connectFromId.value = null;
     if (t !== 'select') selection.value = null;
+  }
+  function setSpace(on: boolean) {
+    if (on) {
+      setTool('select');
+      selection.value = null;
+    }
+    space.value = on;
   }
   function setMode(m: 'plan' | 'wiring') {
     mode.value = m;
@@ -927,9 +939,9 @@ export const useEditor = defineStore('editor', () => {
   }
 
   return {
-    project, readOnly, activeFloorId, showPlot, mode, tool, toolOpts, selection, linkingSwitchId, connectFromId, twinOfId, openPanels, frontPanel, frontBox, circuitId, groupId, notice, saveState, canUndo, canRedo, view, prefs,
-    floor, design, areas, areasOf, selectedArea, below, wired, wiring, routes, floorSummaries, throughRiser, selectedElement,
-    showPanel, openPanel, closePanel, pickInBox, flash, load, flush, setFloor, setTool, setMode, undo, redo, mutate, beginGesture, endGesture,
+    project, readOnly, activeFloorId, showPlot, space, mode, tool, toolOpts, selection, linkingSwitchId, connectFromId, twinOfId, openPanels, frontPanel, frontBox, circuitId, groupId, notice, saveState, canUndo, canRedo, view, prefs,
+    floor, design, areas, areasOf, selectedArea, below, wired, wiring, routes, routesOf, floorSummaries, throughRiser, selectedElement,
+    showPanel, openPanel, closePanel, pickInBox, flash, load, flush, setFloor, setTool, setMode, setSpace, undo, redo, mutate, beginGesture, endGesture,
     placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setWireOut, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addSeparatorPiece, finishSeparatorDrag, addDimension, facingIn, setOpeningType, addOpening, updateOpening, setOpeningWidth, addRoom, clearFloor, updateWiring,
     setAnchor, addFloor, deleteFloor, patchFloor, uploadPlan, uploadPlot, applyDetection, supplyWire,
   };

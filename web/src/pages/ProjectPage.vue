@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { onBeforeRouteLeave } from 'vue-router';
 import AddFloorDialog from '../components/AddFloorDialog.vue';
 import PlanCanvas from '../components/PlanCanvas.vue';
 import SettingsDialog from '../components/SettingsDialog.vue';
 import SideBar from '../components/SideBar.vue';
+import SpaceStatus from '../components/SpaceStatus.vue';
 import AppAlert from '../components/ui/AppAlert.vue';
 import AppIcon from '../components/ui/AppIcon.vue';
 import ChoiceGroup from '../components/ui/ChoiceGroup.vue';
@@ -12,6 +13,9 @@ import IconButton from '../components/ui/IconButton.vue';
 import TabBar from '../components/ui/TabBar.vue';
 import type { IconName } from '../components/ui/icons';
 import { useEditor, type Tool } from '../stores/editor';
+
+/** Loaded when it is first opened: the library behind it is large. */
+const SpaceView = defineAsyncComponent({ loader: () => import('../components/SpaceView.vue'), loadingComponent: SpaceStatus, errorComponent: SpaceStatus });
 
 const props = defineProps<{ id: string }>();
 const ed = useEditor();
@@ -91,6 +95,10 @@ const STEPS = [
   { value: 'plan' as const, label: '1 · Plan' },
   { value: 'wiring' as const, label: '2 · Wiring' },
 ];
+const VIEWS = [
+  { value: false, label: '2D' },
+  { value: true, label: '3D' },
+];
 const SAVE_TEXT = { saved: 'Saved', dirty: 'Unsaved changes', saving: 'Saving…', error: 'Save failed' };
 
 // ---- plot
@@ -131,6 +139,7 @@ async function uploadPlot(file?: File) {
       <span class="space"></span>
       <template v-if="!ed.showPlot">
         <ChoiceGroup label="Step" :options="STEPS" :model-value="ed.mode" @update:model-value="ed.setMode" />
+        <ChoiceGroup label="View" :options="VIEWS" :model-value="ed.space" @update:model-value="ed.setSpace" />
         <div v-if="!ed.readOnly" class="group" role="group" aria-label="Undo and redo">
           <IconButton icon="undo" label="Undo" keys="Ctrl Z" :disabled="!ed.canUndo" @click="ed.undo()" />
           <IconButton icon="redo" label="Redo" keys="Ctrl Y" :disabled="!ed.canRedo" @click="ed.redo()" />
@@ -160,7 +169,7 @@ async function uploadPlot(file?: File) {
     </div>
 
     <div v-else-if="ed.floor" class="workspace">
-      <div class="toolbar" role="toolbar" aria-orientation="vertical" :aria-label="ed.mode === 'plan' ? 'Plan tools' : 'Wiring tools'">
+      <div v-if="!ed.space" class="toolbar" role="toolbar" aria-orientation="vertical" :aria-label="ed.mode === 'plan' ? 'Plan tools' : 'Wiring tools'">
         <template v-for="(group, i) in tools" :key="ed.mode + i">
           <hr v-if="i" />
           <button v-for="t in group" :key="t.id" type="button" class="tool" :aria-pressed="ed.tool === t.id" :aria-keyshortcuts="t.key" :title="`${t.label} (${t.key})`" @click="ed.setTool(t.id)">
@@ -168,7 +177,8 @@ async function uploadPlot(file?: File) {
           </button>
         </template>
       </div>
-      <PlanCanvas :key="ed.floor.id" />
+      <SpaceView v-if="ed.space" />
+      <PlanCanvas v-else :key="ed.floor.id" />
       <SideBar />
     </div>
 

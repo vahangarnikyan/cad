@@ -63,6 +63,13 @@ function unite({ walls, separators = [] }: Outlines): PolyTree64 {
   return tree;
 }
 
+/** The outer outlines of the building: along the outside of the walls, with all that they enclose. */
+export function footprint({ walls }: Pick<FloorDesign, 'walls'>): Pt[][] {
+  if (!walls.length) return [];
+  const tree = unite({ walls });
+  return Array.from({ length: tree.count }, (_, i) => tree.child(i).poly!.map((p) => ({ x: p.x / STEPS, y: p.y / STEPS })));
+}
+
 /** The enclosed spaces, from top to bottom and left to right. scale: meters per plan unit. */
 export function areaShapes(design: Outlines, scale: number): AreaShape[] {
   const out: AreaShape[] = [];

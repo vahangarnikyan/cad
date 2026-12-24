@@ -22,7 +22,7 @@ import { placeOpenings } from '../lib/walls/openings';
 import { snapSeparator } from '../lib/walls/separators';
 import { snapToFace } from '../lib/walls/snapping';
 import { canBeWireOut, isFree, isWallMounted, type Sort } from '../lib/elements';
-import { DIRECT_SOCKET_COLOR, byId, cableColor, cableCut, cableType, cableWidth, connectedTo, effectiveScale, elementHeight, isDirectCable, isDirectSocket, isSupplied, isSwitched, needsSupply, wirePath3D } from '../lib/wiring';
+import { DIRECT_SOCKET_COLOR, byId, cableColor, cableCut, cableType, cableWidth, connectedTo, effectiveScale, elementColor, elementHeight, isDirectCable, isSupplied, isSwitched, needsSupply, wirePath3D } from '../lib/wiring';
 import { shapeOf, textPlace } from '../lib/symbols';
 import { useEditor, type Tool } from '../stores/editor';
 import type { Dimension, El, ElKind, Pt, Wire } from '../types';
@@ -243,29 +243,7 @@ const roles = computed(() => new Map(design.value.elements.filter((e) => e.kind 
 const selectedWire = computed(() => (ed.selection?.type === 'wire' ? design.value.wires.find((w) => w.id === ed.selection!.id) : undefined));
 const isSel = (type: string, id: string) => ed.selection?.type === type && ed.selection.id === id;
 
-function elColor(el: El) {
-  const c = ed.wiring.colors;
-  switch (el.kind) {
-    case 'socket':
-      return isDirectSocket(ed.wired!, el) ? DIRECT_SOCKET_COLOR : c.socket;
-    case 'light':
-      return c.light;
-    case 'fan':
-      return c.fan;
-    case 'switch':
-      return c.switch;
-    case 'local_box':
-      return el.boxType === 'lighting' ? c.light : c.socket;
-    case 'main_box':
-      return c.feeder;
-    case 'roller_motor':
-      return c.motor;
-    case 'riser':
-      return '#4fd1b5';
-    default:
-      return c.entry;
-  }
-}
+const elColor = (el: El) => elementColor(el, ed.wired!, ed.wiring);
 /** What stands next to an element: the label it was given, never an automatic name, and its height if those are shown. */
 function elText(el: El) {
   const height = ed.view.heights && !isFree(el) ? `h ${lengthText(elementHeight(el, ed.wiring, floor.value), ed.prefs.units)}` : '';

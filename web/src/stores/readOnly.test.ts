@@ -134,3 +134,23 @@ describe('an editable project', () => {
     expect(changes()).toEqual([]);
   });
 });
+
+describe('the 3D view', () => {
+  it('opens for a read-only project', async () => {
+    const ed = useEditor();
+    await ed.load('p');
+    ed.setSpace(true);
+    expect(ed.space).toBe(true);
+    expect(changes()).toEqual([]);
+  });
+  it('goes back to the plan for a tool that draws', async () => {
+    editable = true;
+    const ed = useEditor();
+    await ed.load('p');
+    ed.setTool('wall');
+    ed.setSpace(true);
+    expect(ed.tool).toBe('select');
+    ed.setTool('wall');
+    expect(ed.space).toBe(false);
+  });
+});

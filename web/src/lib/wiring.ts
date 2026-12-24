@@ -130,6 +130,26 @@ export function isDirectSocket(design: FloorDesign, el: El) {
   const wire = el.kind === 'socket' && supplyWire(design, el.id);
   return !!wire && isDirectCable(design, wire);
 }
+/** The color of an element, on the plan and in 3D. design: as wiredDesign gives it. */
+export function elementColor(el: El, design: FloorDesign, settings: WiringSettings): string {
+  const c = settings.colors;
+  switch (el.kind) {
+    case 'socket':
+      return isDirectSocket(design, el) ? DIRECT_SOCKET_COLOR : c.socket;
+    case 'local_box':
+      return el.boxType === 'lighting' ? c.light : c.socket;
+    case 'main_box':
+      return c.feeder;
+    case 'power_entry':
+      return c.entry;
+    case 'riser':
+      return '#4fd1b5';
+    case 'roller_motor':
+      return c.motor;
+    default:
+      return c[el.kind];
+  }
+}
 
 /** What an element is counted as. */
 export function countKey(el: El) {

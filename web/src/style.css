@@ -676,6 +676,12 @@ code { padding: 1px 5px; border-radius: var(--r-check); background: var(--well);
 
 .drawing { position: relative; flex: 1; min-width: 0; background: var(--well); overflow: hidden; }
 .drawing > svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; user-select: none; }
+/* the building in 3D */
+.drawing > .space { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
+.drawing > .space:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
+.drawing > .views { position: absolute; left: 14px; right: 14px; bottom: 14px; display: flex; flex-wrap: wrap; gap: 10px; pointer-events: none; }
+.drawing > .views > * { pointer-events: auto; }
+.drawing > .message { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); width: max-content; max-width: min(420px, calc(100% - 28px)); }
 .drawing .hint-bar { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 28px); text-align: center; pointer-events: none; }
 .drawing > .group { position: absolute; left: 14px; bottom: 14px; }
 .drawing > .group .value { min-width: 66px; font-variant-numeric: tabular-nums; }
