@@ -6,7 +6,7 @@ const lastTab = reactive<Record<Mode, Tab>>({ plan: 'floor', ceiling: 'ceilings'
 <script setup lang="ts">
 import { areaOfElement, areaReport, separatorSides, sizeText, type Area } from '../lib/areas';
 import { levelOver, mostDrop } from '../lib/ceilings';
-import { HATCH_DEFAULT, HATCH_SIZE, isBoxTight } from '../lib/hatches';
+import { HATCH_DEFAULT, HATCH_SIZE, isBoxInBeam, isBoxTight } from '../lib/hatches';
 import { layoutDimension } from '../lib/dimensions';
 import { lengthText } from '../lib/units';
 import { DEFAULT_SLAB, floorElevation } from '../lib/floors';
@@ -307,6 +307,7 @@ const elHatch = computed(() => (el.value?.kind === 'local_box' ? ed.hatchesOf(fl
 /** The box whose door it is, when that is not the selected one. */
 const hatchOwner = computed(() => (elHatch.value && elHatch.value.boxes[0] !== el.value!.id ? byId(design.value, elHatch.value.boxes[0]) : undefined));
 const boxTight = computed(() => el.value?.kind === 'local_box' && isBoxTight(el.value, w.value, floor.value));
+const boxInBeam = computed(() => el.value?.kind === 'local_box' && isBoxInBeam(el.value, w.value, floor.value));
 function setHatch(patch: Partial<NonNullable<El['hatch']>>) {
   editEl((x) => {
     const size = { ...(x.hatch ?? HATCH_DEFAULT), ...patch };
@@ -451,6 +452,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
       <CountField v-if="el.kind === 'socket' && !isWireOut(el)" :key="`${el.id} count`" label="Sockets in group" :model-value="socketCount(el)" :min="1" :max="MAX_SOCKETS" @update:model-value="setSockets" />
       <ChoiceGroup v-if="el.kind === 'local_box'" caption label="Box type" :options="BOX_TYPES" :model-value="el.boxType ?? 'sockets'" @update:model-value="ed.setBoxType(el.id, $event)" />
       <AppAlert v-if="boxTight" tone="warning">Too little room for the box: it is 6 cm high, and has to fit between the lowered ceiling and the slab.</AppAlert>
+      <AppAlert v-if="boxInBeam" tone="warning">This box is inside a beam. Move it out from under the beam, or set its height below it.</AppAlert>
       <template v-if="elHatch">
         <h3>Access door</h3>
         <p v-if="hatchOwner" class="hint">Reached through the door of {{ elementName(design, hatchOwner) }}.</p>

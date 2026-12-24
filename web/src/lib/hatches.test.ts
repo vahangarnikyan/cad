@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { El, Floor, FloorDesign, Wall } from '../types';
 import { findAreas } from './areas';
 import { ceilingSheets } from './ceilings';
-import { hatchesOf, isBoxTight } from './hatches';
+import { hatchesOf, isBoxInBeam, isBoxTight } from './hatches';
 import { sizeOf } from './regions';
 import { elementSolids } from './space/elements';
 import { elementHeight, resolveWiring, routeHeight, summarize } from './wiring';
@@ -50,6 +50,25 @@ describe('heights under a lowered ceiling', () => {
 it('junction boxes lie flat', () => {
   const f = floor([junction(200)]);
   expect(elementSolids(f, f.design, settings)[0].size).toEqual([0.15, 0.15, 0.06]);
+});
+
+describe('boxes at beams', () => {
+  // From 2.6 to 3 m high, and 40 cm wide around x = 200.
+  const beams = [{ id: 'b', a: { x: 200, y: -10 }, b: { x: 200, y: 310 }, width: 40, depth: 0.4 }];
+  const inside = (x: number, more?: Partial<El>, drop = 0.3) => isBoxInBeam(junction(x, more), settings, floor([], drop, { beams }));
+  it('are inside one when any part of them is, with or without a lowered ceiling', () => {
+    expect([200, 225, 240, 100].map((x) => inside(x))).toEqual([true, true, false, false]);
+    expect(inside(200, {}, 0)).toBe(true);
+  });
+  it('can hang below it', () => expect([inside(200, { height: 2.5 }), inside(200, { height: 2.6 })]).toEqual([false, true]));
+  it('may touch it, as on a wall with a beam in it', () => {
+    const along = [{ id: 'b', a: { x: 0, y: -10 }, b: { x: 400, y: -10 }, width: 20, depth: 0.4 }];
+    expect(isBoxInBeam(junction(200), settings, floor([], 0.3, { beams: along }))).toBe(false);
+  });
+  it('block their door, also when it is shared', () => {
+    const blocked = (...list: El[]) => hatchesOf(floor(list, 0.3, { beams }), settings).map((h) => h.blocked);
+    expect([blocked(junction(200)), blocked(junction(100)), blocked(junction(160), junction(175))]).toEqual([[true], [false], [true]]);
+  });
 });
 
 describe('access doors', () => {

@@ -195,7 +195,7 @@ const KIND_LAYER: Record<ElKind, 'sockets' | 'lights' | 'fans' | 'switches' | 'm
 const showWiring = computed(() => ed.mode === 'wiring');
 const levels = computed(() => levelsOf(floor.value));
 /** The access doors in lowered ceilings. */
-const hatches = computed(() => (ed.mode !== 'plan' && ed.view.ceilings ? ed.hatchesOf(floor.value).map((h) => ({ id: h.boxes[0], points: pathOf(h.region.outline), fits: h.fits })) : []));
+const hatches = computed(() => (ed.mode !== 'plan' && ed.view.ceilings ? ed.hatchesOf(floor.value).map((h) => ({ id: h.boxes[0], points: pathOf(h.region.outline), fits: h.fits && !h.blocked })) : []));
 const elements = computed(() => (showWiring.value ? design.value.elements.filter((e) => ed.view[KIND_LAYER[e.kind]]) : []));
 /** Cables as drawn: those on a shared route lie side by side. */
 const wires = computed(() => {
