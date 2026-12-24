@@ -11,7 +11,7 @@ import { placeOpenings } from './walls/openings';
 const box: Wall = { id: 'o', points: [[-10, -10], [410, -10], [410, 310], [-10, 310], [-10, -10]].map(([x, y]) => ({ x, y })), thickness: [20, 20, 20, 20] };
 const line = (...c: number[]): Separator => ({ id: 's' + c.join(), points: c.flatMap((x, i) => (i % 2 ? [] : [{ x, y: c[i + 1] }])) });
 const ceiling = (x: number, y: number, drop: number, more: Partial<Ceiling> = {}): Ceiling => ({ id: `c${x},${y}`, x, y, drop, ...more });
-const floor = (design: Partial<FloorDesign>) => ({ id: 'f', idx: 0, name: 'f', ceiling_height: 3, scale: 0.01, design: { walls: [box], openings: [], rooms: [], elements: [], wires: [], ...design } }) as unknown as Floor;
+const floor = (design: Partial<FloorDesign>) => ({ id: 'f', idx: 0, name: 'f', ceiling_height: 3, scale: 0.01, design: { walls: [box], openings: [], rooms: [], elements: [], wires: [], ceilingThickness: 0, ...design } }) as unknown as Floor;
 const sheets = (f: Floor) => ceilingSheets(f, findAreas(f.design, 0.01));
 const middle = line(200, -10, 200, 310);
 /** The left half is 20 cm lower than the slab, the right one 50 cm. */
@@ -45,6 +45,28 @@ describe('parts of a ceiling', () => {
     const none = levelsOf({ ceiling_height: 3 } as Floor);
     expect([none.at({ x: 0, y: 0 }), none.least]).toEqual([3, null]);
   });
+});
+
+describe('the thickness of a ceiling', () => {
+  // The ceiling sits right below a beam of the same depth.
+  const beams: Beam[] = [{ id: 'b', a: { x: 0, y: 150 }, b: { x: 400, y: 150 }, width: 20, depth: 0.4 }];
+  const f = (ceilingThickness?: number) => floor({ beams, ceilings: [ceiling(100, 150, 0.4)], ceilingThickness });
+  it('is below the height that it is lowered to', () => {
+    const [sheet] = sheets(f());
+    expect([sheet.drop, sheet.thickness, sheet.level]).toEqual([0.4, 0.012, expect.closeTo(2.588)]);
+    expect(sheets(f(0.05))[0].level).toBeCloseTo(2.55);
+    expect(levelsOf(f()).at({ x: 100, y: 100 })).toBeCloseTo(2.588);
+    expect(wallFaces(f(), findAreas(f().design, 0.01)).filter((x) => x.area).every((x) => x.tops.every((t) => Math.abs(t.top - 2.588) < 1e-6))).toBe(true);
+  });
+  it('hides a beam that is as deep as the ceiling is lowered', () => {
+    const [sheet] = sheets(f());
+    expect([sheet.beam, sheet.laid.regions[0].holes.length]).toEqual([0, 0]);
+  });
+  it('is not there where the ceiling is not lowered', () => {
+    const [sheet] = sheets(floor({ ceilingThickness: 0.05 }));
+    expect([sheet.thickness, sheet.level]).toEqual([0, 3]);
+  });
+  it('is met on top from above', () => expect(hitCeiling(sheets(f(0.1))[0], { x: 1, y: 1, z: 5 }, { x: 0, y: 0, z: -1 })).toBeCloseTo(2.4));
 });
 
 describe('steps between levels', () => {

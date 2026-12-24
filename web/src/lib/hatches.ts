@@ -146,7 +146,7 @@ export function isBoxTight(el: El, settings: WiringSettings, floor: Floor): bool
   const level = levels.at(spotOf(el));
   const z = elementHeight(el, settings, floor, levels);
   const half = BOX.high / 2;
-  return level < floor.ceiling_height && z + half > level + 1e-6 && (z - half < level - 1e-6 || z + half > floor.ceiling_height + 1e-6);
+  return level < floor.ceiling_height && z + half > level + 1e-6 && (z - half < level + levels.thickness - 1e-6 || z + half > floor.ceiling_height + 1e-6);
 }
 
 /** Less than this part of a box in a beam: they only touch. */

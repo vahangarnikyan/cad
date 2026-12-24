@@ -370,8 +370,9 @@ export function elementHeight(el: El, settings: WiringSettings, floor: Floor, le
       return settings.mainBoxHeight;
     case 'local_box': {
       const usual = Math.max(floor.ceiling_height - settings.boxCeilingOffset, 0);
-      const level = (levels ?? levelsOf(floor)).at(spotOf(el));
-      return level < floor.ceiling_height ? Math.min(floor.ceiling_height - HALF_BOX, Math.max(usual, level + HALF_BOX)) : usual;
+      const { at, thickness } = levels ?? levelsOf(floor);
+      const level = at(spotOf(el));
+      return level < floor.ceiling_height ? Math.min(floor.ceiling_height - HALF_BOX, Math.max(usual, level + thickness + HALF_BOX)) : usual;
     }
     case 'light':
       return isWireOut(el) ? WALL_LIGHT_HEIGHT : (levels ?? levelsOf(floor)).at(el);

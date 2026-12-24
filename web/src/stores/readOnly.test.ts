@@ -56,6 +56,7 @@ describe('a read-only project', () => {
     ed.addBeam({ x: 0, y: 0 }, { x: 90, y: 0 });
     ed.addSeparatorPiece({ x: 0, y: 0 }, { x: 50, y: 0 }, 'ceilingSeparator');
     ed.setCeilingDrop({ shaft: false, drop: 0, key: 'c', at: { x: 1, y: 1 } } as any, 0.3);
+    ed.setCeilingThickness(0.05);
     ed.setCeilingLook([{ shaft: false, drop: 0, key: 'c', at: { x: 1, y: 1 } } as any], { color: '#ffffff' });
     ed.setShaft({ shaft: false, key: 'a', at: { x: 1, y: 1 } } as any, true);
     ed.setAnchor({ x: 1, y: 1 });

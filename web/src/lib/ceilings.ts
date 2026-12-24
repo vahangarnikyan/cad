@@ -17,7 +17,12 @@ import { effectiveScale } from './wiring';
 
 /** Below a ceiling, at least this much is left. */
 const LEAST = 0.5;
-export const mostDrop = (floor: Pick<Floor, 'ceiling_height'>) => Math.max(0, floor.ceiling_height - LEAST);
+/** Of a lowered ceiling, unless told otherwise: a board. */
+export const CEILING_THICKNESS = 0.012;
+/** With none at all, it would lie in one plane with the underside of a beam above it. */
+export const THICKNESS_RANGE = { least: 0.005, most: 0.3 };
+export const thicknessOf = (floor: Pick<Floor, 'design'>) => floor.design?.ceilingThickness ?? CEILING_THICKNESS;
+export const mostDrop = (floor: Pick<Floor, 'ceiling_height' | 'design'>) => Math.max(0, floor.ceiling_height - LEAST - thicknessOf(floor));
 
 export interface CeilingPart extends AreaShape {
   key: string;
@@ -25,9 +30,11 @@ export interface CeilingPart extends AreaShape {
   regions: Region[];
   shaft: boolean;
   ceiling?: Ceiling;
-  /** How far it is lowered from the slab; 0 where it is not. */
+  /** How far its top is below the slab; 0 where it is not lowered. */
   drop: number;
-  /** Above the floor. */
+  /** 0 where it is not lowered. */
+  thickness: number;
+  /** Of its underside, above the floor. */
   level: number;
 }
 
@@ -43,7 +50,7 @@ const KEPT = 20;
 export function ceilingParts(floor: Floor): CeilingPart[] {
   const { walls, columns, separators, ceilingSeparators, ceilings = [], shafts = [] } = floor.design;
   const scale = effectiveScale(floor);
-  const key = JSON.stringify([walls, columns, separators, ceilingSeparators, ceilings, shafts, scale, floor.ceiling_height]);
+  const key = JSON.stringify([walls, columns, separators, ceilingSeparators, ceilings, shafts, scale, floor.ceiling_height, thicknessOf(floor)]);
   const before = known.get(key);
   if (before) return before;
   const rooms = shafts.length ? areaShapes({ walls, columns, separators }, scale) : [];
@@ -56,7 +63,8 @@ export function ceilingParts(floor: Floor): CeilingPart[] {
   const out = parts.map((p): CeilingPart => {
     const ceiling = worn.get(p.key);
     const drop = p.shaft ? 0 : Math.min(Math.max(0, ceiling?.drop ?? 0), mostDrop(floor));
-    return { ...p, ceiling, drop, level: floor.ceiling_height - drop };
+    const thickness = drop ? thicknessOf(floor) : 0;
+    return { ...p, ceiling, drop, thickness, level: floor.ceiling_height - drop - thickness };
   });
   known.set(key, out);
   if (known.size > KEPT) known.delete(known.keys().next().value!);
@@ -71,12 +79,15 @@ export interface Levels {
   at: (p: Pt) => number;
   /** How far the least lowered of the lowered parts is; null when none are. */
   least: number | null;
+  /** From the underside of a lowered ceiling to its top. */
+  thickness: number;
 }
 export function levelsOf(floor: Floor): Levels {
   const parts = loweredParts(floor).map((p) => ({ rings: ringsOf(p.regions), level: p.level, drop: p.drop }));
   return {
     at: (p) => parts.find((x) => isInside(x.rings, p))?.level ?? floor.ceiling_height,
     least: parts.length ? Math.min(...parts.map((p) => p.drop)) : null,
+    thickness: thicknessOf(floor),
   };
 }
 /** In front of a wall, to be in the room and not in the wall, in plan units. */
@@ -176,9 +187,9 @@ export function ceilingSheets(floor: Floor, areas: Area[], doors: Region[] = [])
 }
 
 /** How far along a line of sight it meets a flat ceiling, in steps of `way`; null when it does not. A lowered one is there from above as well. In meters, as seen from the floor. */
-export function hitCeiling({ laid, level, drop }: CeilingSheet, eye: Pt & { z: number }, way: Pt & { z: number }): number | null {
+export function hitCeiling({ laid, level, drop, thickness }: CeilingSheet, eye: Pt & { z: number }, way: Pt & { z: number }): number | null {
   if (Math.abs(way.z) < 1e-9 || (way.z < 0 && !drop)) return null;
-  const t = (level - eye.z) / way.z;
+  const t = (level + (way.z < 0 ? thickness : 0) - eye.z) / way.z;
   if (t <= 0) return null;
   const { scale } = laid.frame;
   return isInside(ringsOf(laid.regions), { x: (eye.x + way.x * t) / scale, y: (eye.y + way.y * t) / scale }) ? t : null;

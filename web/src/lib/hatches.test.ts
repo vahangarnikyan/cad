@@ -14,7 +14,7 @@ const settings = resolveWiring({ slackPercent: 0 });
 const el = (id: string, kind: El['kind'], x: number, more: Partial<El> = {}): El => ({ id, kind, x, y: 0, rot: 90, ...more });
 const junction = (x: number, more: Partial<El> = {}) => el('b' + x, 'local_box', x, { boxType: 'sockets', ...more });
 const floor = (elements: El[], drop = 0.3, more: Partial<FloorDesign> = {}) =>
-  ({ id: 'f', idx: 0, name: 'f', ceiling_height: 3, scale: 0.01, design: { walls: [box], openings: [], rooms: [], elements, wires: [], ceilings: drop ? [{ id: 'c', x: 200, y: 150, drop }] : [], ...more } }) as unknown as Floor;
+  ({ id: 'f', idx: 0, name: 'f', ceiling_height: 3, scale: 0.01, design: { walls: [box], openings: [], rooms: [], elements, wires: [], ceilings: drop ? [{ id: 'c', x: 200, y: 150, drop }] : [], ceilingThickness: 0, ...more } }) as unknown as Floor;
 const xs = (f: Floor) => hatchesOf(f, settings).map((h) => [Math.min(...h.region.outline.map((p) => p.x)), Math.max(...h.region.outline.map((p) => p.x))].map(Math.round));
 
 describe('heights under a lowered ceiling', () => {
@@ -28,6 +28,14 @@ describe('heights under a lowered ceiling', () => {
   it('put junction boxes above it', () => {
     // 20 cm below the slab, as the setting says; closer where there is less room.
     expect([0, 0.5, 0.3, 0.1, 0.02].map((drop) => +height(junction(200), drop).toFixed(3))).toEqual([2.8, 2.8, 2.8, 2.93, 2.97]);
+  });
+  it('put boxes on top of the ceiling, not into its thickness', () => {
+    const thick = { ceilingThickness: 0.05 };
+    // The top of the ceiling is at 2.9 m, whatever its thickness.
+    expect(elementHeight(junction(200), settings, floor([], 0.1, thick))).toBeCloseTo(2.93);
+    expect(isBoxTight(junction(200), settings, floor([], 0.1, thick))).toBe(false);
+    expect(isBoxTight(junction(200, { height: 2.92 }), settings, floor([], 0.1, thick))).toBe(true);
+    expect(elementHeight(el('l', 'light', 200, { y: 100 }), settings, floor([], 0.1, thick))).toBeCloseTo(2.85);
   });
   it('tell when there is too little room for a box', () => {
     const tight = (drop: number, more?: Partial<El>) => isBoxTight(junction(200, more), settings, floor([], drop));

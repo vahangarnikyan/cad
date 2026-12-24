@@ -5,11 +5,11 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { hitGround, inFrame, reachOf, rimOf, withinRect, type Ground, type Laid } from '../lib/flooring';
 import { without, type Region } from '../lib/regions';
-import { hitCeiling, stepPanel, type CeilingSheet } from '../lib/ceilings';
+import { hitCeiling, stepPanel, thicknessOf, type CeilingSheet } from '../lib/ceilings';
 import { groundFloor, linedUp, wiredDesign } from '../lib/risers';
 import { spaceCables, type SpaceCable } from '../lib/space/cables';
 import { elementSolids } from '../lib/space/elements';
-import { floorOffset, type Prism, type Solid, type SpaceLayer } from '../lib/space/place';
+import { floorOffset, toMeters, type Prism, type Solid, type SpaceLayer } from '../lib/space/place';
 import { panelPoints, rimPanels, rowPanels, startsLeft, texturePoint, withJoints, type Side } from '../lib/space/coats';
 import { facePanels, heightOf, hitFace, type Panel } from '../lib/space/faces';
 import { slabPrisms } from '../lib/space/slabs';
@@ -62,7 +62,7 @@ interface Part {
   key: string;
   floor: string;
   prisms: { kind: PrismKind; list: Prism[] }[];
-  ceilings: { scale: number; list: Pick<CeilingSheet, 'level' | 'drop' | 'regions' | 'steps'>[]; doors: { region: Region; level: number }[] };
+  ceilings: { scale: number; list: Pick<CeilingSheet, 'level' | 'thickness' | 'regions' | 'steps'>[]; doors: { region: Region; level: number; thickness: number }[] };
   solids: Solid[];
   cables: SpaceCable[];
 }
@@ -76,7 +76,7 @@ const buildings = computed<Part[]>(() =>
       { kind: 'column', list: columnPrisms(f) },
       { kind: 'beam', list: beamPrisms(f) },
     ],
-    ceilings: { scale: effectiveScale(f), list: ed.ceilingsOf(f).filter((c) => !c.shaft).map(({ level, drop, laid, steps }) => ({ level: drop ? level : level - UNDER, drop, regions: laid.regions, steps })), doors: ed.hatchesOf(f).map(({ region, level }) => ({ region, level })) },
+    ceilings: { scale: effectiveScale(f), list: ed.ceilingsOf(f).filter((c) => !c.shaft).map(({ level, thickness, laid, steps }) => ({ level: thickness ? level : level - UNDER, thickness, regions: laid.regions, steps })), doors: ed.hatchesOf(f).map(({ region, level }) => ({ region, level, thickness: thicknessOf(f) })) },
     solids: openingSolids(f),
     cables: [],
   })),
@@ -131,14 +131,16 @@ const shapes = {
 };
 
 const LAYER_OF_PRISM: Record<PrismKind, SpaceLayer | undefined> = { wall: 'walls', slab: undefined, column: 'structure', beam: 'structure' };
+function prismGeometry({ outline, holes = [], from, to }: Prism) {
+  const pathOf = (ring: Prism['outline']) => ring.map((p) => new THREE.Vector2(p.x, -p.y));
+  const shape = new THREE.Shape(pathOf(outline));
+  shape.holes.push(...holes.map((h) => new THREE.Path(pathOf(h))));
+  return new THREE.ExtrudeGeometry(shape, { depth: to - from, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(0, from, 0);
+}
 function prismMesh(kind: PrismKind, list: Prism[]) {
   const group = new THREE.Group();
-  const pathOf = (ring: Prism['outline']) => ring.map((p) => new THREE.Vector2(p.x, -p.y));
-  for (const { outline, holes = [], from, to } of list) {
-    const shape = new THREE.Shape(pathOf(outline));
-    shape.holes.push(...holes.map((h) => new THREE.Path(pathOf(h))));
-    const geometry = new THREE.ExtrudeGeometry(shape, { depth: to - from, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(0, from, 0);
-    const mesh = new THREE.Mesh(geometry, materials[kind]);
+  for (const prism of list) {
+    const mesh = new THREE.Mesh(prismGeometry(prism), materials[kind]);
     mesh.userData.own = true;
     group.add(mesh);
   }
@@ -172,12 +174,16 @@ function ceilingMesh({ scale, list, doors }: Part['ceilings']) {
     mesh.userData = { own: true, lowered };
     group.add(mesh);
   };
-  for (const { level, drop, regions, steps } of list) {
-    if (regions.length) add(turned(groundSheet(on, regions, level)), drop > 0);
+  const board = (regions: Region[], level: number, thickness: number) => {
+    for (const { outline, holes } of regions) add(prismGeometry({ outline: outline.map((p) => toMeters(p, scale)), holes: holes.map((h) => h.map((p) => toMeters(p, scale))), from: level, to: level + thickness }));
+  };
+  for (const { level, thickness, regions, steps } of list) {
+    if (thickness) board(regions, level, thickness);
+    else if (regions.length) add(turned(groundSheet(on, regions, level)), false);
     for (const s of steps) add(sheet(on, s, [stepAt(s, scale)], 0));
   }
   // The slit around a door shows what it is.
-  for (const { region, level } of doors) add(turned(groundSheet(on, without([region], rimOf([region], SLIT / scale)), level)));
+  for (const { region, level, thickness } of doors) board(without([region], rimOf([region], SLIT / scale)), level, thickness);
   group.userData = { kind: 'ceiling', layer: 'ceilings' };
   return group;
 }
@@ -505,11 +511,11 @@ function mark() {
         marks.add(mesh);
       };
       // Below it, and above it when it is seen from there.
-      const sides = ceiling.drop ? [LIFT, -LIFT] : [LIFT];
+      const sides = ceiling.drop ? [LIFT, -ceiling.thickness - LIFT] : [LIFT];
       const all = (material: THREE.Material) => {
         for (const lift of sides) {
           put(groundSheet(on, ceiling.laid.regions, ceiling.level - lift), material);
-          for (const s of ceiling.steps) put(sheet(on, s, [stepAt(s, on.scale)], lift), material);
+          for (const s of ceiling.steps) put(sheet(on, s, [stepAt(s, on.scale)], Math.sign(lift) * LIFT), material);
         }
       };
       if (!selected) return all(markMaterials.hover);
