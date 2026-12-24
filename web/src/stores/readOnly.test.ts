@@ -90,6 +90,38 @@ describe('a read-only project', () => {
   });
 });
 
+describe('opening a project', () => {
+  const kept = new Map<string, string>();
+  beforeEach(() => {
+    kept.clear();
+    vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) });
+  });
+  const again = async () => {
+    await nextTick();
+    setActivePinia(createPinia());
+    const ed = useEditor();
+    await ed.load('p');
+    return [ed.activeFloorId, ed.mode, ed.space];
+  };
+  it('starts with the plan, and later goes on where one was', async () => {
+    expect(await again()).toEqual(['f', 'plan', false]);
+    const ed = useEditor();
+    ed.setMode('ceiling');
+    ed.setSpace(true);
+    expect(await again()).toEqual(['f', 'ceiling', true]);
+    useEditor().setSpace(false);
+    expect(await again()).toEqual(['f', 'ceiling', false]);
+  });
+  it('copes with a floor that is gone, and with nonsense', async () => {
+    kept.set('area53.places', JSON.stringify([{ project: 'p', floor: 'gone', mode: 'wiring', space: false }]));
+    expect(await again()).toEqual(['f', 'wiring', false]);
+    for (const text of ['{', '{}', '[null, 1, {"project":"p","mode":"x"}]']) {
+      kept.set('area53.places', text);
+      expect(await again()).toEqual(['f', 'plan', false]);
+    }
+  });
+});
+
 describe('an editable project', () => {
   it('lowers a part of the ceiling, which keeps its level when it is divided and when a wall changes', async () => {
     editable = true;

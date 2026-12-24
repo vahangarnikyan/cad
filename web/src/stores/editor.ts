@@ -99,6 +99,33 @@ function loadView(): typeof defaultView {
   }
 }
 
+const PLACES_KEY = 'area53.places';
+/** Where one was in a project: it opens there again, in this browser. */
+interface Place {
+  project: string;
+  floor: string | null;
+  mode: Mode;
+  space: boolean;
+}
+const MODES: Mode[] = ['plan', 'ceiling', 'wiring'];
+/** For this many projects, the last one first. */
+const PLACES = 50;
+function loadPlaces(): Place[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(PLACES_KEY) || '[]');
+    return Array.isArray(list) ? list.filter((x) => x && MODES.includes(x.mode)) : [];
+  } catch {
+    return [];
+  }
+}
+function savePlace(place: Place) {
+  try {
+    localStorage.setItem(PLACES_KEY, JSON.stringify([place, ...loadPlaces().filter((x) => x.project !== place.project)].slice(0, PLACES)));
+  } catch {
+    // Not kept, then: it is only for convenience.
+  }
+}
+
 const PREFS_KEY = 'area53.prefs';
 /**
  * Editor preferences kept in this browser, in screen pixels.
@@ -171,6 +198,10 @@ export const useEditor = defineStore('editor', () => {
   watch(view, (v) => localStorage.setItem(VIEW_KEY, JSON.stringify(v)), { deep: true });
   const prefs = reactive(loadPrefs());
   watch(prefs, (v) => localStorage.setItem(PREFS_KEY, JSON.stringify(v)), { deep: true });
+
+  watch([() => project.value?.id, activeFloorId, mode, space], ([id, at, m, on]) => {
+    if (id) savePlace({ project: id, floor: at, mode: m, space: on });
+  });
 
   const floor = computed(() => project.value?.floors.find((f) => f.id === activeFloorId.value) ?? null);
   const design = computed(() => floor.value?.design ?? null);
@@ -694,9 +725,11 @@ export const useEditor = defineStore('editor', () => {
     }
     converted.forEach((fid) => touch(fid));
     showPlot.value = false;
-    activeFloorId.value = spaceFloorId.value = p.floors[0]?.id ?? null;
-    mode.value = p.floors[0]?.design.walls.length ? 'wiring' : 'plan';
+    const last = loadPlaces().find((x) => x.project === p.id);
+    activeFloorId.value = spaceFloorId.value = (p.floors.find((f) => f.id === last?.floor) ?? p.floors[0])?.id ?? null;
+    mode.value = last?.mode ?? 'plan';
     setTool('select');
+    space.value = last?.space === true && p.floors.length > 0;
     selection.value = null;
     syncHistory();
   }
