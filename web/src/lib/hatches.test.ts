@@ -84,8 +84,8 @@ describe('access doors', () => {
   it('move along the wall beside a corner or another door', () => {
     expect(xs(floor([junction(8)]))[0][0]).toBeLessThanOrEqual(2);
     expect(hatchesOf(floor([junction(8)]), settings)[0].fits).toBe(true);
-    const [first, second] = xs(floor([junction(200), junction(230)]));
-    expect(second[0]).toBeGreaterThanOrEqual(first[1]);
+    const [first, second] = hatchesOf(floor([junction(200), junction(230)]), { ...settings, hatchJoin: 0 }).map((h) => { const x = h.region.outline.map((p) => p.x); return [Math.min(...x), Math.max(...x)]; });
+    expect(second[0]).toBeGreaterThanOrEqual(first[1] - 0.2);
   });
   it('have their middle below a box that is on no wall', () => {
     const [{ region }] = hatchesOf(floor([junction(200, { y: 150 })]), settings);
@@ -93,9 +93,36 @@ describe('access doors', () => {
     // The box is 15 cm deep, from 150 on.
     expect([Math.min(...ys), Math.max(...ys)].map((v) => +v.toFixed(1))).toEqual([137.5, 177.5]);
   });
-  it('are shared by boxes right beside each other, unless one has a size of its own', () => {
-    expect(hatchesOf(floor([junction(200), junction(216)]), settings).map((h) => h.boxes)).toEqual([['b200', 'b216']]);
-    expect(hatchesOf(floor([junction(200), junction(216, { hatch: { width: 0.2, depth: 0.2 } })]), settings)).toHaveLength(2);
+  it('join when they would be closer than the setting, and then have all boxes right above them', () => {
+    // 40 cm wide each: 15 cm between them, and 25 cm.
+    expect([255, 265].map((x) => hatchesOf(floor([junction(200), junction(x)]), settings).length)).toEqual([1, 2]);
+    expect(hatchesOf(floor([junction(200), junction(265)]), { ...settings, hatchJoin: 0.3 })).toHaveLength(1);
+    const f = floor([junction(200), junction(255)]);
+    expect(hatchesOf(f, settings)[0]).toMatchObject({ boxes: ['b200', 'b255'], width: expect.closeTo(0.7), depth: 0.4, fits: true });
+    expect(xs(f)).toEqual([[193, 263].map((v) => v)]);
+  });
+  it('join for a box on a wall and one that stands free in front of it', () => {
+    const [door, ...more] = hatchesOf(floor([junction(200, { id: 'free', y: 30 }), junction(200)]), settings);
+    expect(more).toEqual([]);
+    // In the direction of the one on the wall.
+    expect(door).toMatchObject({ boxes: ['b200', 'free'], width: 0.4, depth: expect.closeTo(0.45), fits: true });
+  });
+  it('have exactly the size that was set, also for several boxes', () => {
+    const set = { width: 0.437, depth: 0.212 };
+    for (const list of [[junction(200, { hatch: set }), junction(230)], [junction(200), junction(230, { hatch: set })]]) {
+      const doors = hatchesOf(floor(list), settings);
+      expect(doors).toHaveLength(1);
+      expect(doors[0]).toMatchObject(set);
+      expect(sizeOf([doors[0].region]) * 1e-4).toBeCloseTo(0.437 * 0.212, 3);
+    }
+  });
+  it('stay apart where there is no room for a joined one, or it would get too long', () => {
+    const column = { id: 'c', x: 227, y: 30, shape: 'rect' as const, width: 4, depth: 30, rot: 0 };
+    const doors = hatchesOf(floor([junction(200), junction(254)], 0.3, { columns: [column] }), settings);
+    expect(doors.map((d) => [d.boxes.length, d.fits])).toEqual([[1, true], [1, true]]);
+    const row = hatchesOf(floor([20, 70, 120, 170, 220, 270, 320].map((x) => junction(x))), settings);
+    expect(row.length).toBeGreaterThan(1);
+    expect(Math.max(...row.map((d) => d.width))).toBeLessThanOrEqual(1.5);
   });
   it('say when they do not fit', () => {
     expect(hatchesOf(floor([junction(200, { hatch: { width: 0.4, depth: 1.5 } })]), settings)[0].fits).toBe(true);

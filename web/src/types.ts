@@ -169,7 +169,7 @@ export interface El {
   controls?: string[];
   /** Roller door motor only: id of its door. */
   opening?: string;
-  /** Local box only: size of the access door in the ceiling below it, in meters, see lib/hatches. */
+  /** Local box only: size of the access door in the ceiling below it, in meters; without it, automatic, see lib/hatches. */
   hatch?: { width: number; depth: number };
   /** Main box only. */
   panel?: PanelSetup;
@@ -337,6 +337,8 @@ export interface WiringSettings {
   mainBoxHeight: number;
   /** Junction boxes sit this far below the ceiling. */
   boxCeilingOffset: number;
+  /** Access doors that would be closer together than this, in meters, become one. */
+  hatchJoin: number;
   routing: 'ceiling' | 'floor';
   /** Horizontal runs sit this far below the ceiling when routing is 'ceiling'. */
   routeCeilingOffset: number;

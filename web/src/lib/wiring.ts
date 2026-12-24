@@ -15,6 +15,7 @@ export const DEFAULT_WIRING: WiringSettings = {
   switchHeight: 0.9,
   mainBoxHeight: 1.5,
   boxCeilingOffset: 0.2,
+  hatchJoin: 0.2,
   routing: 'ceiling',
   routeCeilingOffset: 0.15,
   wireStyle: 'orthogonal',

@@ -237,7 +237,7 @@ export const useEditor = defineStore('editor', () => {
   /** The parts of its ceiling, as they are built, and the access doors in it. */
   const knownCeilings = new Map<string, { key: string; ceilings: CeilingSheet[]; hatches: Hatch[] }>();
   function overheadOf(f: Floor) {
-    const key = JSON.stringify([wiring.value.boxCeilingOffset, f.design.elements.filter((e) => e.kind === 'local_box').map((e) => [e.id, e.x, e.y, e.rot, e.height, e.hatch]), f.design.walls, f.design.columns, f.design.beams, f.design.ceilings, f.design.ceilingSeparators, f.design.separators, f.design.rooms, f.design.shafts, effectiveScale(f), f.ceiling_height]);
+    const key = JSON.stringify([wiring.value.boxCeilingOffset, wiring.value.hatchJoin, f.design.elements.filter((e) => e.kind === 'local_box').map((e) => [e.id, e.x, e.y, e.rot, e.height, e.hatch]), f.design.walls, f.design.columns, f.design.beams, f.design.ceilings, f.design.ceilingSeparators, f.design.separators, f.design.rooms, f.design.shafts, effectiveScale(f), f.ceiling_height]);
     let known = knownCeilings.get(f.id);
     if (known?.key !== key) {
       const hatches = hatchesIn(f, wiring.value);

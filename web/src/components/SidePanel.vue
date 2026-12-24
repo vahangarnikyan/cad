@@ -6,7 +6,7 @@ const lastTab = reactive<Record<Mode, Tab>>({ plan: 'floor', ceiling: 'ceilings'
 <script setup lang="ts">
 import { areaOfElement, areaReport, separatorSides, sizeText, type Area } from '../lib/areas';
 import { levelOver, mostDrop } from '../lib/ceilings';
-import { HATCH_DEFAULT, HATCH_SIZE, isBoxInBeam, isBoxTight } from '../lib/hatches';
+import { HATCH_SIZE, isBoxInBeam, isBoxTight } from '../lib/hatches';
 import { layoutDimension } from '../lib/dimensions';
 import { lengthText } from '../lib/units';
 import { DEFAULT_SLAB, floorElevation } from '../lib/floors';
@@ -304,15 +304,21 @@ function setHeight(meters: number | null) {
 }
 /** The access door below the selected box, when it is above a lowered ceiling. */
 const elHatch = computed(() => (el.value?.kind === 'local_box' ? ed.hatchesOf(floor.value).find((h) => h.boxes.includes(el.value!.id)) : undefined));
-/** The box whose door it is, when that is not the selected one. */
-const hatchOwner = computed(() => (elHatch.value && elHatch.value.boxes[0] !== el.value!.id ? byId(design.value, elHatch.value.boxes[0]) : undefined));
+/** The boxes behind that door. */
+const hatchBoxes = computed(() => (elHatch.value?.boxes ?? []).flatMap((id) => byId(design.value, id) ?? []));
+const hatchIsSet = computed(() => hatchBoxes.value.some((b) => b.hatch));
 const boxTight = computed(() => el.value?.kind === 'local_box' && isBoxTight(el.value, w.value, floor.value));
 const boxInBeam = computed(() => el.value?.kind === 'local_box' && isBoxInBeam(el.value, w.value, floor.value));
-function setHatch(patch: Partial<NonNullable<El['hatch']>>) {
-  editEl((x) => {
-    const size = { ...(x.hatch ?? HATCH_DEFAULT), ...patch };
-    if (size.width === HATCH_DEFAULT.width && size.depth === HATCH_DEFAULT.depth) delete x.hatch;
-    else x.hatch = size;
+/** The size of the door, from whichever of its boxes. null: automatic again. */
+function setHatch(patch: Partial<NonNullable<El['hatch']>> | null) {
+  const door = elHatch.value;
+  if (!door) return;
+  const fit = (m: number) => Math.min(HATCH_SIZE.most, Math.max(HATCH_SIZE.least, m));
+  const { width, depth } = { ...door, ...patch };
+  ed.mutate((d) => {
+    for (const x of d.elements) if (door.boxes.includes(x.id)) delete x.hatch;
+    const owner = byId(d, door.boxes[0]);
+    if (patch && owner) owner.hatch = { width: fit(width), depth: fit(depth) };
   });
 }
 /** While typing, a number can be out of range: that waits until the field is left. */
@@ -455,15 +461,14 @@ const LAYERS: [keyof typeof ed.view, string][] = [
       <AppAlert v-if="boxInBeam" tone="warning">This box is inside a beam. Move it out from under the beam, or set its height below it.</AppAlert>
       <template v-if="elHatch">
         <h3>Access door</h3>
-        <p v-if="hatchOwner" class="hint">Reached through the door of {{ elementName(design, hatchOwner) }}.</p>
-        <template v-else>
-          <div class="row">
-            <LengthInput :key="`${el.id} door width`" label="Width" title="Along the wall" :value="elHatch.width" :min="HATCH_SIZE.least" :max="HATCH_SIZE.most" :step="0.05" @change="(m) => m && setHatch({ width: m })" />
-            <LengthInput :key="`${el.id} door depth`" label="Depth" title="Out from the wall" :value="elHatch.depth" :min="HATCH_SIZE.least" :max="HATCH_SIZE.most" :step="0.05" @change="(m) => m && setHatch({ depth: m })" />
-          </div>
-          <AppAlert v-if="!elHatch.fits" tone="warning">There is no room for this door here. Make it smaller, or move the box.</AppAlert>
-          <p v-else class="hint">In the lowered ceiling below the box. It moves with the box.</p>
-        </template>
+        <div class="two">
+          <LengthInput :key="`${el.id} door width`" label="Width" title="Along the wall" :value="elHatch.width" :min="HATCH_SIZE.least" :max="HATCH_SIZE.most" :step="0.05" @change="(m) => m && setHatch({ width: m })" />
+          <LengthInput :key="`${el.id} door depth`" label="Depth" title="Out from the wall" :value="elHatch.depth" :min="HATCH_SIZE.least" :max="HATCH_SIZE.most" :step="0.05" @change="(m) => m && setHatch({ depth: m })" />
+        </div>
+        <AppAlert v-if="!elHatch.fits" tone="warning">There is no room for this door here. Make it smaller, or move the box.</AppAlert>
+        <p v-else-if="hatchBoxes.length > 1" class="hint">One door for {{ hatchBoxes.map((b) => elementName(design, b)).join(', ') }}. How close doors have to be to join is in Setup.</p>
+        <p v-else class="hint">In the lowered ceiling below the box. It moves with the box.</p>
+        <div v-if="hatchIsSet" class="buttons"><button type="button" class="btn small" @click="setHatch(null)">Automatic size</button></div>
       </template>
       <label v-if="el.kind === 'fan'" class="check" title="The fan keeps running for a few minutes after it is switched off. It then needs a constant phase as well: 4 wires instead of 3, unless the switch has its own cable to the fan.">
         <input type="checkbox" :checked="el.timer" @change="(e) => editEl((x) => (x.timer = (e.target as HTMLInputElement).checked || undefined))" /><span>Run-on timer<small>Needs a constant live wire.</small></span>
@@ -844,6 +849,11 @@ const LAYERS: [keyof typeof ed.view, string][] = [
       <section class="panel">
         <h3>Default heights</h3>
         <div class="two"><LengthInput v-for="[key, label] in HEIGHTS" :key="key" :label="label" :value="w[key]" :min="0" :step="0.05" @change="(m) => setDefaultHeight(key, m)" /></div>
+      </section>
+      <section class="panel">
+        <h3>Access doors</h3>
+        <LengthInput label="Join doors closer than" title="Measured between the edges of the doors" :value="w.hatchJoin" :min="0" :max="HATCH_SIZE.most" :step="0.05" @change="(m) => m !== null && set({ hatchJoin: Math.min(HATCH_SIZE.most, Math.max(0, m)) })" />
+        <p class="hint how">Below a lowered ceiling, each junction box has a door. Doors that are close together become one for all their boxes. 0 keeps them apart.</p>
       </section>
     </fieldset>
 
