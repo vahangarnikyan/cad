@@ -3,15 +3,16 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
-import { hitGround, inFrame, reachOf, rimOf, withinRect, type Ground, type Region } from '../lib/flooring';
+import { hitGround, inFrame, reachOf, rimOf, withinRect, type Ground } from '../lib/flooring';
+import type { Region } from '../lib/regions';
 import { groundFloor, linedUp, wiredDesign } from '../lib/risers';
 import { spaceCables, type SpaceCable } from '../lib/space/cables';
 import { elementSolids } from '../lib/space/elements';
 import { floorOffset, type Prism, type Solid, type SpaceLayer } from '../lib/space/place';
 import { panelPoints, rimPanels, rowPanels, startsLeft, texturePoint, withJoints } from '../lib/space/coats';
-import { facePanels, hitFace, type Panel } from '../lib/space/faces';
+import { facePanels, heightOf, hitFace, type Panel } from '../lib/space/faces';
 import { slabPrisms } from '../lib/space/slabs';
-import { openingSolids, wallPrisms } from '../lib/space/walls';
+import { beamPrisms, columnPrisms, openingSolids, wallPrisms } from '../lib/space/walls';
 import { canCount, tileGrid } from '../lib/patterns';
 import { JOINT_COLOR, tileSize } from '../lib/tiles';
 import { effectiveScale } from '../lib/wiring';
@@ -54,11 +55,12 @@ const loose = computed(() => {
   return floors.value.length > 1 ? floors.value.filter((f) => f.design.walls.length && !linedUp(f, ground)).map((f) => f.name) : [];
 });
 
+type PrismKind = 'wall' | 'slab' | 'column' | 'beam';
 /** Per floor, its shapes in two parts that change apart from each other. */
 interface Part {
   key: string;
   floor: string;
-  prisms: { kind: 'wall' | 'slab'; list: Prism[] }[];
+  prisms: { kind: PrismKind; list: Prism[] }[];
   solids: Solid[];
   cables: SpaceCable[];
 }
@@ -69,6 +71,8 @@ const buildings = computed<Part[]>(() =>
     prisms: [
       { kind: 'wall', list: wallPrisms(f) },
       { kind: 'slab', list: slabPrisms(ed.project!, f) },
+      { kind: 'column', list: columnPrisms(f) },
+      { kind: 'beam', list: beamPrisms(f) },
     ],
     solids: openingSolids(f),
     cables: [],
@@ -102,6 +106,8 @@ const materials = {
   wall: new THREE.MeshLambertMaterial({ color: '#b9c4c8' }),
   clearWall: new THREE.MeshLambertMaterial({ color: '#b9c4c8', transparent: true, opacity: 0.2, depthWrite: false }),
   slab: new THREE.MeshLambertMaterial({ color: '#66757b' }),
+  column: new THREE.MeshLambertMaterial({ color: '#9aa7ac' }),
+  beam: new THREE.MeshLambertMaterial({ color: '#8c9aa0' }),
   solid: new THREE.MeshLambertMaterial(),
   glass: new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.35, depthWrite: false }),
 };
@@ -114,16 +120,19 @@ const shapes = {
   joint: new THREE.SphereGeometry(1, 8, 6),
 };
 
-function prismMesh(kind: 'wall' | 'slab', list: Prism[]) {
+const LAYER_OF_PRISM: Record<PrismKind, SpaceLayer | undefined> = { wall: 'walls', slab: undefined, column: 'structure', beam: 'structure' };
+function prismMesh(kind: PrismKind, list: Prism[]) {
   const group = new THREE.Group();
-  for (const { outline, from, to } of list) {
-    const shape = new THREE.Shape(outline.map((p) => new THREE.Vector2(p.x, -p.y)));
+  const pathOf = (ring: Prism['outline']) => ring.map((p) => new THREE.Vector2(p.x, -p.y));
+  for (const { outline, holes = [], from, to } of list) {
+    const shape = new THREE.Shape(pathOf(outline));
+    shape.holes.push(...holes.map((h) => new THREE.Path(pathOf(h))));
     const geometry = new THREE.ExtrudeGeometry(shape, { depth: to - from, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(0, from, 0);
     const mesh = new THREE.Mesh(geometry, materials[kind]);
     mesh.userData.own = true;
     group.add(mesh);
   }
-  group.userData = { kind, layer: kind === 'wall' ? 'walls' : undefined };
+  group.userData = { kind, layer: LAYER_OF_PRISM[kind] };
   return group;
 }
 
@@ -186,7 +195,7 @@ const hover = shallowRef<Spot | null>(null);
 const faces = computed(() =>
   floors.value.map((f) => {
     const scale = effectiveScale(f);
-    return { floor: f.id, scale, at: offsets.value.get(f.id)!, list: ed.facesOf(f).map((face) => ({ face, panels: facePanels(face, scale, f.ceiling_height) })), grounds: ed.groundsIn(f) };
+    return { floor: f.id, scale, at: offsets.value.get(f.id)!, list: ed.facesOf(f).map((face) => ({ face, panels: facePanels(face, scale) })), grounds: ed.groundsIn(f) };
   }),
 );
 
@@ -336,9 +345,9 @@ function coat() {
       used.add(paint);
       const laid = laidOut(finish);
       const length = Math.hypot(face.b.x - face.a.x, face.b.y - face.a.y) * on.scale;
-      const parts = laid?.rows ? rowPanels(face, panels, laid.t, laid.texture, laid.rows.tile, laid.rows.setup, length, f.ceiling_height) : panels.map((panel) => ({ panel, texture: laid?.texture }));
+      const parts = laid?.rows ? rowPanels(face, panels, laid.t, laid.texture, laid.rows.tile, laid.rows.setup, length, heightOf(face)) : panels.map((panel) => ({ panel, texture: laid?.texture }));
       const geometry = sheet(on, face, parts.map((p) => p.panel), COAT);
-      if (laid) geometry.setAttribute('uv', new THREE.Float32BufferAttribute(parts.flatMap((p) => panelPoints(face, p.panel, p.texture!, laid.ratio, length, f.ceiling_height)).flat(), 2));
+      if (laid) geometry.setAttribute('uv', new THREE.Float32BufferAttribute(parts.flatMap((p) => panelPoints(face, p.panel, p.texture!, laid.ratio, length, heightOf(face))).flat(), 2));
       const mesh = new THREE.Mesh(geometry, paint.material);
       mesh.userData = { paint };
       coats.add(mesh);
@@ -386,7 +395,7 @@ function faceAt(e: PointerEvent): Spot | null {
   }
   if (!best) return null;
   const solid = [...drawn.values()].flatMap(({ group }) =>
-    group.children.filter((o) => o.visible && (o.userData.kind === 'slab' || o.userData.layer === 'openings' || (o.userData.kind === 'wall' && !seeThrough.value))),
+    group.children.filter((o) => o.visible && (o.userData.kind === 'slab' || o.userData.layer === 'structure' || o.userData.layer === 'openings' || (o.userData.kind === 'wall' && !seeThrough.value))),
   );
   // The wall that the face is on counts as well, and may be a hair in front of it.
   const [first] = ray.intersectObjects(solid, true);
@@ -429,7 +438,8 @@ function mark() {
     if (!selected) return put(found.panels, markMaterials.hover);
     const f = floors.value.find((x) => x.id === spot.floor)!;
     const { a, b } = found.face;
-    put(rimPanels(found.panels, Math.hypot(b.x - a.x, b.y - a.y) * on.scale, f.ceiling_height, RIM), markMaterials.rim);
+    const tops = found.face.tops.map((t) => ({ from: t.from * on.scale, to: t.to * on.scale, top: t.top }));
+    put(rimPanels(found.panels, Math.hypot(b.x - a.x, b.y - a.y) * on.scale, tops, RIM), markMaterials.rim);
     if (!ed.finishesOf(f).has(spot.key)) put(found.panels, markMaterials.selected);
   };
   const chosen = ed.selectedFace ?? ed.selectedArea;

@@ -53,6 +53,29 @@ export interface Separator {
   id: string;
   points: Pt[];
 }
+/** A column of concrete or steel, from the floor to the slab. It takes the place of the walls it is in. */
+export interface Column {
+  id: string;
+  /** The middle. */
+  x: number;
+  y: number;
+  shape: 'rect' | 'round';
+  /** In plan units; of a round one, width is the diameter. */
+  width: number;
+  depth: number;
+  /** Degrees: where its width points. */
+  rot: number;
+}
+/** A straight beam under the slab. Beams that meet at a point are joined like walls. */
+export interface Beam {
+  id: string;
+  a: Pt;
+  b: Pt;
+  /** In plan units. */
+  width: number;
+  /** Down from the slab, in meters. */
+  depth: number;
+}
 /**
  * The distance between two points, drawn as a line with a number. x: horizontal distance, y: vertical distance,
  * slant: straight from a to b. off: how far the line is from the middle between a and b, in plan units:
@@ -249,6 +272,7 @@ export interface Shaft {
 /** What one side of a wall is covered with. The face at this place wears it, see lib/walls/finishes. */
 export interface Finish extends Look {
   id: string;
+  /** Or a rectangular column: seg is one of its four sides then. */
   wall: string;
   seg: number;
   /** 1: the side of the segment's normal (-dy, dx); -1: the other one. */
@@ -263,6 +287,8 @@ export interface FloorDesign {
   rooms: Room[];
   /** Floors saved before there were any have none. */
   separators?: Separator[];
+  columns?: Column[];
+  beams?: Beam[];
   dimensions?: Dimension[];
   finishes?: Finish[];
   flooring?: Flooring[];

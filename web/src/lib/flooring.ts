@@ -1,8 +1,9 @@
-import { ClipType, EndType, FillRule, JoinType, PolyTree64, areaPaths, booleanOpWithPolyTree, inflatePaths, intersect, type Path64, type Paths64, type PolyPath64 } from 'clipper2-ts';
+import { ClipType, EndType, FillRule, JoinType, areaPaths, inflatePaths, intersect, type Path64, type Paths64 } from 'clipper2-ts';
 import type { Floor, Flooring, Look, Pt, Shaft } from '../types';
-import { areaAt, fromSteps, isInside, toSteps, type Area, type AreaShape } from './areas';
+import { areaAt, type Area, type AreaShape } from './areas';
 import { dist, uid } from './geometry';
 import type { Rect } from './patterns';
+import { STEPS, fromSteps, isInside, pathsOf, regionsOf, ringsOf, toSteps, type Region } from './regions';
 import { SAME } from './walls/model';
 import { placeOpenings } from './walls/openings';
 import { effectiveScale } from './wiring';
@@ -12,11 +13,6 @@ import { effectiveScale } from './wiring';
  * around it wears it, as with labels. When walls change, carryFlooring puts it in the area that came in its place.
  */
 
-/** A part of a floor in one piece, in plan units. */
-export interface Region {
-  outline: Pt[];
-  holes: Pt[][];
-}
 /** The floor of an area as it is laid: with the half of each doorway that is on its side. */
 export interface Ground {
   area: Area;
@@ -38,20 +34,6 @@ interface Frame {
 }
 
 const dot = (p: Pt, q: Pt) => p.x * q.x + p.y * q.y;
-export const ringsOf = (regions: Region[]) => regions.flatMap((r) => [r.outline, ...r.holes]);
-
-function regionsOf(clip: ClipType, subject: Paths64, other: Paths64 | null): Region[] {
-  const tree = new PolyTree64();
-  booleanOpWithPolyTree(clip, subject, other, tree, FillRule.NonZero);
-  const children = (node: PolyPath64) => Array.from({ length: node.count }, (_, i) => node.child(i));
-  const visit = (node: PolyPath64): Region[] => {
-    const holes = children(node);
-    return [{ outline: fromSteps(node.poly!), holes: holes.map((h) => fromSteps(h.poly!)) }, ...holes.flatMap((h) => children(h).flatMap(visit))];
-  };
-  return children(tree).flatMap(visit);
-}
-/** Holes run the other way, so that they take away. */
-const pathsOf = (r: Region): Paths64 => [toSteps(r.outline), ...r.holes.map((h) => toSteps(h).reverse())];
 
 /** A pattern follows the direction that most of the walls have, at most 45 degrees away from the plan's own. */
 function frameOf({ outline }: AreaShape, scale: number): Frame {
@@ -102,8 +84,6 @@ export function groundsOf(floor: Floor, areas: Area[]): Ground[] {
     return { area, regions, size, frame: frameOf(area, scale) };
   });
 }
-/** Steps per plan unit. */
-const STEPS = toSteps([{ x: 1, y: 0 }])[0].x;
 
 /** A line of this width along the edges of a floor, in plan units. */
 export function rimOf(regions: Region[], width: number): Region[] {

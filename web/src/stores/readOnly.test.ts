@@ -52,6 +52,8 @@ describe('a read-only project', () => {
     ed.addOpening({ type: 'door', wall: 'w', seg: 0, pos: 100, width: 80 });
     ed.addDimension({ a: { x: 0, y: 0 }, b: { x: 9, y: 9 }, dir: 'x', off: 0 });
     ed.addSeparatorPiece({ x: 0, y: 0 }, { x: 9, y: 9 });
+    ed.addColumn({ x: 50, y: 50, rot: 0 });
+    ed.addBeam({ x: 0, y: 0 }, { x: 90, y: 0 });
     ed.setShaft({ shaft: false, key: 'a', at: { x: 1, y: 1 } } as any, true);
     ed.setAnchor({ x: 1, y: 1 });
     ed.connect('a', 'b');
@@ -82,6 +84,23 @@ describe('a read-only project', () => {
 });
 
 describe('an editable project', () => {
+  it('places columns and beams in the chosen size, and deletes a column with its finishes', async () => {
+    editable = true;
+    const ed = useEditor();
+    await ed.load('p');
+    ed.toolOpts.column.width = 0.5;
+    ed.addColumn({ x: 100, y: 100, rot: 0 });
+    ed.addBeam({ x: 0, y: 0 }, { x: 100, y: 0 });
+    expect(ed.design!.columns).toMatchObject([{ x: 100, width: 50, depth: 30 }]);
+    expect(ed.design!.beams).toMatchObject([{ width: 30, depth: 0.4 }]);
+    const { id } = ed.design!.columns![0];
+    ed.mutate((d) => (d.finishes = [{ id: 'x', wall: id, seg: 0, side: 1, pos: 5, color: '#ffffff' }]));
+    ed.selection = { type: 'column', id };
+    ed.removeSelection();
+    expect([ed.design!.columns, ed.design!.finishes]).toEqual([[], []]);
+    ed.undo();
+    expect([ed.design!.columns!.length, ed.design!.finishes!.length]).toEqual([1, 1]);
+  });
   it('places wire-outs, and moves a light to the wall when it becomes one', async () => {
     editable = true;
     const ed = useEditor();

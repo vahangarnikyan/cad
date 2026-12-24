@@ -10,7 +10,7 @@ export interface Snap {
   landed: boolean;
 }
 
-/** To the points and centerlines of walls. */
+/** To the points and centerlines of walls, or of what is given as walls. */
 export function snapToWalls(p: Pt, from: Pt | null, walls: Wall[], reach: number): Snap {
   if (reach <= 0) return { pt: p, landed: false };
   const point = walls
@@ -24,11 +24,11 @@ export function snapToWalls(p: Pt, from: Pt | null, walls: Wall[], reach: number
 }
 
 /**
- * The Wall and the Separator tool: each click adds a point, so a run of clicks draws one polyline.
+ * The Wall, the Beam and the Separator tool: each click adds a point, so a run of clicks draws one polyline.
  * snapTo: where a click at p lands, after a point at from. add: takes each new piece.
  * upp: plan units per screen pixel. reach: snap distance in plan units.
  */
-export function useWallTool(o: { tool: 'wall' | 'separator'; snapTo: (p: Pt, from: Pt | null, reach: number) => Snap; add: (a: Pt, b: Pt) => void; hover: Ref<Pt | null>; shiftDown: Ref<boolean>; upp: Ref<number>; reach: Ref<number> }) {
+export function useWallTool(o: { tool: 'wall' | 'separator' | 'beam'; snapTo: (p: Pt, from: Pt | null, reach: number) => Snap; add: (a: Pt, b: Pt) => void; hover: Ref<Pt | null>; shiftDown: Ref<boolean>; upp: Ref<number>; reach: Ref<number> }) {
   const ed = useEditor();
   const start = ref<Pt | null>(null);
 

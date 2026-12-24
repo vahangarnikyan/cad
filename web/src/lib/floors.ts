@@ -17,9 +17,9 @@ export const floorBelow = (project: Project, floor: Floor) =>
   project.floors.reduce<Floor | null>((best, f) => (f.idx < floor.idx && (!best || f.idx > best.idx) ? f : best), null);
 
 /** The shafts with walls all around: separators are not copied, and without them another one could take up a whole room. */
-function walledShafts({ walls, separators, shafts = [] }: FloorDesign, scale: number) {
+function walledShafts({ walls, separators, columns, shafts = [] }: FloorDesign, scale: number) {
   if (!shafts.length) return [];
-  const [all, walled] = [areaShapes({ walls, separators }, scale), areaShapes({ walls }, scale)];
+  const [all, walled] = [areaShapes({ walls, separators, columns }, scale), areaShapes({ walls, columns }, scale)];
   return shafts.filter((s) => {
     const [now, then] = [areaAt(all, s), areaAt(walled, s)];
     // Separators are a hairline wide.
@@ -27,7 +27,7 @@ function walledShafts({ walls, separators, shafts = [] }: FloorDesign, scale: nu
   });
 }
 
-/** The walls, doors, windows and shafts of a floor, as a start for another one. scale: meters per plan unit. */
+/** The walls, doors, windows, columns, beams and shafts of a floor, as a start for another one. scale: meters per plan unit. */
 export function copyOutline(design: FloorDesign, scale: number): FloorDesign {
   const shafts = walledShafts(design, scale);
   const ids = new Map(design.walls.map((w) => [w.id, uid()]));
@@ -37,6 +37,8 @@ export function copyOutline(design: FloorDesign, scale: number): FloorDesign {
     rooms: [],
     elements: [],
     wires: [],
+    ...(design.columns?.length && { columns: design.columns.map((c) => ({ ...c, id: uid() })) }),
+    ...(design.beams?.length && { beams: design.beams.map((b) => ({ ...b, id: uid(), a: { ...b.a }, b: { ...b.b } })) }),
     ...(shafts.length && { shafts: shafts.map((s) => ({ ...s, id: uid() })) }),
     ...(design.anchor && { anchor: { ...design.anchor } }),
   };

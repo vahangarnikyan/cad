@@ -1,6 +1,8 @@
 import { ClipType, EndType, FillRule, JoinType, PolyTree64, area as signedArea, booleanOpWithPolyTree, inflatePaths, type Path64, type PolyPath64 } from 'clipper2-ts';
 import type { El, Floor, FloorDesign, Pt, Room, Separator, Shaft, WallSeg } from '../types';
 import { projectOnSegment, uid } from './geometry';
+import { STEPS, crossings, edgesOf, fromSteps, isInside, toSteps } from './regions';
+import { columnOutline } from './structure';
 import { buildJoints, wallOutlines } from './walls/joints';
 import { SAME, wallSegments } from './walls/model';
 import { findMount } from './walls/mounts';
@@ -29,18 +31,9 @@ export interface Area extends AreaShape {
 
 /** Smaller spaces, in m², are leftovers between walls. */
 const MIN_SIZE = 0.1;
-/** The union works in whole numbers: steps per plan unit. */
-const STEPS = 100;
-
 /** Half the width of a separator, in plan units: just enough to keep both sides apart. */
 const HAIRLINE = 0.05;
 
-export const toSteps = (points: Pt[]): Path64 => {
-  const path = points.map((p) => ({ x: Math.round(p.x * STEPS), y: Math.round(p.y * STEPS) }));
-  // Overlapping shapes of opposite direction would cancel each other out.
-  return signedArea(path) < 0 ? path.reverse() : path;
-};
-export const fromSteps = (path: Path64): Pt[] => path.map((p) => ({ x: p.x / STEPS, y: p.y / STEPS }));
 /** Every piece of a separator as a strip, a little longer than the piece, so that strips overlap at bends. */
 const strips = ({ points }: Separator) =>
   points.slice(1).map((b, i) => {
@@ -55,10 +48,10 @@ const strips = ({ points }: Separator) =>
     ]);
   });
 
-export type Outlines = Pick<FloorDesign, 'walls' | 'separators'>;
-/** All walls and separators as one shape: outer outlines with the spaces they enclose, those with the walls inside them, and so on. */
-function unite({ walls, separators = [] }: Outlines): PolyTree64 {
-  const outlines = wallOutlines(buildJoints(walls)).map(({ points }) => toSteps(points));
+export type Outlines = Pick<FloorDesign, 'walls' | 'separators' | 'columns'>;
+/** All walls, columns and separators as one shape: outer outlines with the spaces they enclose, those with the walls inside them, and so on. */
+function unite({ walls, separators = [], columns = [] }: Outlines): PolyTree64 {
+  const outlines = [...wallOutlines(buildJoints(walls)).map(({ points }) => points), ...columns.map(columnOutline)].map(toSteps);
   const tree = new PolyTree64();
   // Growing and shrinking again closes hairline gaps.
   const grow = (paths: Path64[], by: number) => inflatePaths(paths, by * STEPS, JoinType.Miter, EndType.Polygon);
@@ -67,9 +60,9 @@ function unite({ walls, separators = [] }: Outlines): PolyTree64 {
 }
 
 /** The outer outlines of the building: along the outside of the walls, with all that they enclose. With separators, also what those close off. */
-export function footprint({ walls, separators }: Outlines): Pt[][] {
-  if (!walls.length) return [];
-  const tree = unite({ walls, separators });
+export function footprint(design: Outlines): Pt[][] {
+  if (!design.walls.length) return [];
+  const tree = unite(design);
   return Array.from({ length: tree.count }, (_, i) => fromSteps(tree.child(i).poly!));
 }
 
@@ -97,17 +90,11 @@ export function areaShapes(design: Outlines, scale: number): AreaShape[] {
   return out.sort((a, b) => row(a) - row(b) || a.at.x - b.at.x);
 }
 
-const edges = (rings: Pt[][]) => rings.flatMap((ring) => ring.map((a, i) => [a, ring[(i + 1) % ring.length]] as const));
-/** Where the horizontal line at y crosses the edges, from left to right. */
-const crossings = (rings: Pt[][], y: number) =>
-  edges(rings).filter(([a, b]) => a.y > y !== b.y > y).map(([a, b]) => a.x + ((y - a.y) / (b.y - a.y)) * (b.x - a.x)).sort((a, b) => a - b);
-export const isInside = (rings: Pt[][], p: Pt) => crossings(rings, p.y).filter((x) => x > p.x).length % 2 === 1;
-
 const ROWS = 16;
 /** The center of the outline where that is well inside, else about the spot farthest from any wall. */
 function middle(outline: Pt[], holes: Pt[][]): Pt {
   const rings = [outline, ...holes];
-  const clearance = (p: Pt) => Math.min(...edges(rings).map(([a, b]) => projectOnSegment(p, a, b).d));
+  const clearance = (p: Pt) => Math.min(...edgesOf(rings).map(([a, b]) => projectOnSegment(p, a, b).d));
   const xs = outline.map((p) => p.x);
   const ys = outline.map((p) => p.y);
   const top = Math.min(...ys);
@@ -165,8 +152,8 @@ export function withShaft(shafts: Shaft[], areas: Area[], area: Area, on: boolea
 }
 
 /** The areas next to a separator. It divides something when it has different ones, or none, on its two sides. */
-export function separatorSides(areas: Area[], { points }: Separator): { divides: boolean; areas: Area[] } {
-  const found = new Set<Area>();
+export function separatorSides<T extends AreaShape>(areas: T[], { points }: Separator): { divides: boolean; areas: T[] } {
+  const found = new Set<T>();
   let divides = false;
   points.slice(1).forEach((b, i) => {
     const a = points[i];

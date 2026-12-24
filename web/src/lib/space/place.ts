@@ -11,11 +11,12 @@ import { effectiveScale } from '../wiring';
 /** An outline that goes straight up from one height to another. */
 export interface Prism {
   outline: Pt[];
+  holes?: Pt[][];
   from: number;
   to: number;
 }
 /** What switches a part on and off: a layer of the 2D plan. */
-export type SpaceLayer = 'walls' | 'openings' | 'wires' | 'sockets' | 'lights' | 'fans' | 'motors' | 'switches' | 'boxes';
+export type SpaceLayer = 'walls' | 'structure' | 'openings' | 'wires' | 'sockets' | 'lights' | 'fans' | 'motors' | 'switches' | 'boxes';
 /** A box, or a cylinder that fills it. */
 export interface Solid {
   layer: SpaceLayer;

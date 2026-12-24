@@ -55,12 +55,14 @@ export function withFinish(finishes: Finish[], faces: Face[], on: Face[], look: 
   return [...finishes.filter((f) => kept.has(f)), ...added];
 }
 
-/** The finishes after their walls changed. Those whose segment was removed are gone. */
+/** The finishes after their walls changed. Those whose segment was removed are gone; those on columns stay. */
 export function carryFinishes(finishes: Finish[], before: Wall[], after: Wall[], follow?: FollowSegment): Finish[] {
   if (!finishes.length) return finishes;
   const find = placeFollower(before, after, follow);
   const was = segmentLookup(before);
+  const walls = new Set(before.map((w) => w.id));
   return finishes.flatMap((f) => {
+    if (!walls.has(f.wall)) return [f];
     const at = was(f.wall, f.seg) && find(f.wall, f.seg, f.pos);
     if (!at) return [];
     return [{ ...f, wall: at.seg.wall.id, seg: at.seg.index, pos: clamp(at.pos, 0, lengthOf(at.seg)), side: (at.flipped ? -f.side : f.side) as Side }];

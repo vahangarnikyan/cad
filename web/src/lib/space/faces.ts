@@ -9,8 +9,12 @@ export interface Panel {
   top: number;
 }
 
-/** The face without its doors and windows. */
-export function facePanels(face: Face, scale: number, height: number): Panel[] {
+/** Where it is highest, in meters. */
+export const heightOf = ({ tops }: Pick<Face, 'tops'>) => Math.max(...tops.map((t) => t.top));
+
+/** The face without its doors and windows, up to what it ends at. */
+export function facePanels(face: Pick<Face, 'a' | 'b' | 'openings' | 'tops'>, scale: number): Panel[] {
+  const height = heightOf(face);
   const length = Math.hypot(face.b.x - face.a.x, face.b.y - face.a.y) * scale;
   const out: Panel[] = [];
   const add = (from: number, to: number, bottom: number, top: number) => {
@@ -27,7 +31,13 @@ export function facePanels(face: Face, scale: number, height: number): Panel[] {
     at = to;
   }
   add(at, length, 0, height);
-  return out;
+  if (face.tops.length === 1) return out;
+  return out.flatMap((p) =>
+    face.tops.flatMap((t) => {
+      const part = { from: Math.max(p.from, t.from * scale), to: Math.min(p.to, t.to * scale), bottom: p.bottom, top: Math.min(p.top, t.top) };
+      return part.to - part.from > 1e-4 && part.top - part.bottom > 1e-4 ? [part] : [];
+    }),
+  );
 }
 
 /** How far along a line of sight it meets the face from the front, in steps of `way`; null when it does not. In meters, as seen from the floor. */

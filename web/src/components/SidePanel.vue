@@ -49,6 +49,7 @@ import {
 import { MAX_SOCKETS, canBeWireOut, isFree, isWireOut, socketCount } from '../lib/elements';
 import { dist } from '../lib/geometry';
 import { doorFrame, openingHeight, openingSill, placeOpenings } from '../lib/walls/openings';
+import { structureAt } from '../lib/structure';
 import { elementsOn, faceSize } from '../lib/walls/faces';
 import { wallSegments } from '../lib/walls/model';
 import { useEditor } from '../stores/editor';
@@ -75,7 +76,7 @@ const TABS: Record<typeof ed.mode, [Tab, string][]> = {
 };
 const side = ref<HTMLElement>();
 const TOOLS_WITH_OPTIONS = ['socket', 'light', 'fan', 'local_box'];
-const hasToolOptions = computed(() => ed.mode === 'wiring' && TOOLS_WITH_OPTIONS.includes(ed.tool));
+const hasToolOptions = computed(() => ed.tool === 'column' || ed.tool === 'beam' || (ed.mode === 'wiring' && TOOLS_WITH_OPTIONS.includes(ed.tool)));
 /** What the Item tab is about; null for nothing. */
 const itemKey = computed(() => (ed.selection ? `${ed.selection.type} ${ed.selection.id}` : hasToolOptions.value ? ed.tool : null));
 const onItem = ref(!!itemKey.value);
@@ -146,7 +147,7 @@ function setSlab(v: number | null) {
 const clearArmed = ref(false);
 let clearTimer = 0;
 const hasWiring = computed(() => design.value.elements.some((e) => e.kind !== 'riser' && e.kind !== 'roller_motor') || design.value.wires.length > 0);
-const hasDrawing = computed(() => hasWiring.value || design.value.walls.length + design.value.openings.length + design.value.rooms.length + (design.value.separators?.length ?? 0) + (design.value.dimensions?.length ?? 0) > 0);
+const hasDrawing = computed(() => hasWiring.value || design.value.walls.length + design.value.openings.length + design.value.rooms.length + (design.value.separators?.length ?? 0) + (design.value.columns?.length ?? 0) + (design.value.beams?.length ?? 0) + (design.value.dimensions?.length ?? 0) > 0);
 function clearClick(scope: 'all' | 'wiring') {
   clearTimeout(clearTimer);
   if (!clearArmed.value) {
@@ -216,6 +217,20 @@ const areaContents = computed(() => {
 const selSeparator = computed(() => (ed.selection?.type === 'separator' ? design.value.separators?.find((s) => s.id === ed.selection!.id) : undefined));
 const separated = computed(() => (selSeparator.value ? separatorSides(ed.areas, selSeparator.value) : null));
 const separatorLength = computed(() => (selSeparator.value?.points ?? []).reduce((sum, p, i, all) => (i ? sum + dist(all[i - 1], p) : 0), 0) * scale.value);
+// ---- columns and beams
+const COLUMN_SHAPES = [{ value: 'rect' as const, label: 'Rectangular' }, { value: 'round' as const, label: 'Round' }];
+const selColumn = computed(() => (ed.selection?.type === 'column' ? design.value.columns?.find((c) => c.id === ed.selection!.id) : undefined));
+const selBeam = computed(() => (ed.selection?.type === 'beam' ? design.value.beams?.find((b) => b.id === ed.selection!.id) : undefined));
+const inRange = (m: number | null, from: number, to: number): m is number => m !== null && m >= from && m <= to;
+/** Room to stand up straight is left under every beam. */
+const deepest = computed(() => floor.value.ceiling_height - 1);
+function setColumn(patch: { width?: number | null; depth?: number | null }) {
+  for (const [key, m] of Object.entries(patch)) if (inRange(m, 0.05, 5)) ed.changeColumn(selColumn.value!.id, { [key]: m / scale.value });
+}
+const blocked = computed(() => design.value.openings.length && (selColumn.value || selBeam.value) ? placeOpenings(design.value.openings, design.value.walls).filter((o) => {
+  const own = structureAt(o, { columns: selColumn.value && [selColumn.value], beams: selBeam.value && [selBeam.value] });
+  return own.column || openingSill(o.opening) + openingHeight(o.opening) > floor.value.ceiling_height - own.beam + 1e-6;
+}).map((o) => OPENING_LABEL[o.opening.type].toLowerCase()) : []);
 const selDimension = computed(() => {
   const d = ed.selection?.type === 'dimension' && design.value.dimensions?.find((x) => x.id === ed.selection!.id);
   return d ? layoutDimension(d) : null;
@@ -233,6 +248,8 @@ const openingGaps = computed(() => {
   const at = openingAt.value;
   return at ? [at.from, dist(at.seg.a, at.seg.b) - at.to].map((d) => len(d * scale.value)).join(' / ') : '';
 });
+/** What is in the way of the selected door or window. */
+const openingMeets = computed(() => (openingAt.value ? structureAt(openingAt.value, design.value) : { column: false, beam: 0 }));
 const OPENING_LABEL: Record<Opening['type'], string> = { door: 'Door', window: 'Window', roller: 'Roller door' };
 const OPENING_TYPES = (['door', 'window', 'roller'] as const).map((value) => ({ value, label: value === 'roller' ? 'Roller' : OPENING_LABEL[value] }));
 const typesOf = (kind: 'socket' | 'light') => [{ value: false, label: kind === 'socket' ? 'Socket' : 'Ceiling light' }, { value: true, label: 'Wire-out' }];
@@ -342,6 +359,7 @@ const COLORS: [WireKind, string][] = [
 ];
 const LAYERS: [keyof typeof ed.view, string][] = [
   ['walls', 'Walls'],
+  ['structure', 'Columns & beams'],
   ['openings', 'Doors & windows'],
   ['rooms', 'Room names'],
   ['areas', 'Areas'],
@@ -364,7 +382,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
     <div :key="ed.mode + tab" class="scroll" role="tabpanel">
     <template v-if="tab === 'item'">
     <section v-if="selFace && faceInfo" class="panel">
-      <h3>Wall face</h3>
+      <h3>{{ faceInfo.thickness ? 'Wall face' : 'Side of a column' }}</h3>
       <!-- The finish comes first: the rest is only information. -->
       <template v-if="selFace.area?.shaft">
         <ChoiceGroup caption label="This side is in a" :options="AREA_KINDS" :model-value="true" :disabled="ed.readOnly" @update:model-value="ed.setShaft(selFace.area, $event)" />
@@ -377,7 +395,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         <div><dt>Floor</dt><dd>{{ floor.name }}</dd></div>
         <div><dt>Length</dt><dd>{{ len(faceInfo.length, !!floor.scale) }}</dd></div>
         <div><dt>Height</dt><dd>{{ len(faceInfo.height) }}</dd></div>
-        <div><dt>Wall thickness</dt><dd>{{ len(faceInfo.thickness[0], !!floor.scale) }}<template v-if="faceInfo.thickness[1] - faceInfo.thickness[0] > 0.001"> to {{ len(faceInfo.thickness[1], !!floor.scale) }}</template></dd></div>
+        <div v-if="faceInfo.thickness"><dt>Wall thickness</dt><dd>{{ len(faceInfo.thickness[0], !!floor.scale) }}<template v-if="faceInfo.thickness[1] - faceInfo.thickness[0] > 0.001"> to {{ len(faceInfo.thickness[1], !!floor.scale) }}</template></dd></div>
         <div><dt>Surface</dt><dd>{{ sizeText(faceInfo.gross, floor) }}</dd></div>
         <div v-if="selFace.openings.length"><dt>Without openings</dt><dd>{{ sizeText(faceInfo.net, floor) }}</dd></div>
       </dl>
@@ -394,7 +412,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         </dl>
         <p v-else class="hint">No sockets, switches or boxes on this side.</p>
       </template>
-      <div class="buttons"><button type="button" class="btn small" @click="ed.showFaceOnPlan()">Show wall in 2D</button></div>
+      <div class="buttons"><button type="button" class="btn small" @click="ed.showFaceOnPlan()">Show {{ faceInfo.thickness ? 'wall' : 'column' }} in 2D</button></div>
     </section>
     <fieldset v-else class="edits" :disabled="ed.readOnly">
     <!-- selection -->
@@ -502,6 +520,34 @@ const LAYERS: [keyof typeof ed.view, string][] = [
       <div class="buttons"><button type="button" class="btn small quiet danger" @click="ed.removeSelection()">Delete</button></div>
     </section>
 
+    <section v-else-if="selColumn" class="panel">
+      <h3>Column</h3>
+      <AppAlert v-if="blocked.length" tone="danger">In the way of a {{ blocked.join(' and a ') }}.</AppAlert>
+      <ChoiceGroup label="Shape" :options="COLUMN_SHAPES" :model-value="selColumn.shape" @update:model-value="ed.changeColumn(selColumn.id, { shape: $event })" />
+      <div class="two">
+        <LengthInput :label="selColumn.shape === 'round' ? 'Diameter' : 'Width'" :value="selColumn.width * scale" :min="0.05" :max="5" :step="0.05" @change="(m) => setColumn({ width: m })" />
+        <LengthInput v-if="selColumn.shape === 'rect'" label="Depth" :value="selColumn.depth * scale" :min="0.05" :max="5" :step="0.05" @change="(m) => setColumn({ depth: m })" />
+      </div>
+      <TextField v-if="selColumn.shape === 'rect'" label="Turned" type="number" unit="°" min="-180" max="180" step="5" :value="+selColumn.rot.toFixed(1)" @change="(e: Event) => ed.changeColumn(selColumn!.id, { rot: num(e) || 0 })" />
+      <p class="hint how">From the floor to the slab. It takes the place of the walls it is in. Drag it to move it; hold Alt to place it freely.</p>
+      <div class="buttons"><button type="button" class="btn small quiet danger" @click="ed.removeSelection()">Delete</button></div>
+    </section>
+
+    <section v-else-if="selBeam" class="panel">
+      <h3>Beam</h3>
+      <AppAlert v-if="blocked.length" tone="danger">Lower than the top of a {{ blocked.join(' and a ') }}.</AppAlert>
+      <div class="two">
+        <LengthInput label="Width" :value="selBeam.width * scale" :min="0.05" :max="3" :step="0.05" @change="(m) => { if (inRange(m, 0.05, 3)) ed.changeBeam(selBeam!.id, { width: m / scale }); }" />
+        <LengthInput label="Depth" title="Down from the slab" :value="selBeam.depth" :min="0.05" :max="deepest" :step="0.05" @change="(m) => { if (inRange(m, 0.05, deepest)) ed.changeBeam(selBeam!.id, { depth: m }); }" />
+      </div>
+      <dl class="values">
+        <div><dt>Length</dt><dd>{{ len(dist(selBeam.a, selBeam.b) * scale, !!floor.scale) }}</dd></div>
+        <div><dt>Height under it</dt><dd>{{ len(floor.ceiling_height - selBeam.depth) }}</dd></div>
+      </dl>
+      <p class="hint how">Hangs from the slab. Walls under it end at its underside. Drag it, or one of its ends.</p>
+      <div class="buttons"><button type="button" class="btn small quiet danger" @click="ed.removeSelection()">Delete</button></div>
+    </section>
+
     <section v-else-if="selDimension" class="panel">
       <h3>Dimension</h3>
       <dl class="values"><div><dt>{{ DIRECTION_LABEL[selDimension.dir] }}</dt><dd>{{ len(selDimension.length * scale, !!floor.scale) }}</dd></div></dl>
@@ -540,6 +586,8 @@ const LAYERS: [keyof typeof ed.view, string][] = [
       <LengthInput v-if="selOpening.type === 'door'" label="Frame on each side" :value="doorFrame(selOpening, scale) * scale" :min="0" :step="0.01" @change="(m) => editOpening({ frame: m !== null && m >= 0 ? m : null })" />
       <LengthInput v-if="selOpening.type === 'window'" label="Sill height" :value="openingSill(selOpening)" :min="0" :step="0.05" @change="(m) => editOpening({ sill: m !== null && m >= 0 ? m : null })" />
       <AppAlert v-if="openingSill(selOpening) + openingHeight(selOpening) > floor.ceiling_height" tone="danger">Higher than the ceiling ({{ len(floor.ceiling_height) }}).</AppAlert>
+      <AppAlert v-else-if="openingMeets.beam && openingSill(selOpening) + openingHeight(selOpening) > floor.ceiling_height - openingMeets.beam + 1e-6" tone="danger">Higher than the underside of the beam above it ({{ len(floor.ceiling_height - openingMeets.beam) }}).</AppAlert>
+      <AppAlert v-if="openingMeets.column" tone="danger">There is a column in it.</AppAlert>
       <label v-if="selOpening.type === 'roller'" class="check" title="Has a motor, which gets its own cable from the main box.">
         <input type="checkbox" :checked="!selOpening.manual" @change="(e) => editOpening({ manual: !(e.target as HTMLInputElement).checked || undefined })" /><span>Automatic<small>Needs power.</small></span>
       </label>
@@ -556,8 +604,19 @@ const LAYERS: [keyof typeof ed.view, string][] = [
     </section>
 
     <section v-if="hasToolOptions" class="panel">
-      <h3>{{ KIND_LABEL[ed.tool as ElKind] }} tool</h3>
-      <ChoiceGroup v-if="ed.tool === 'local_box'" v-model="ed.toolOpts.boxType" label="Box type" :options="[{ value: 'sockets' as BoxType, label: 'For sockets' }, { value: 'lighting' as BoxType, label: 'For lighting' }]" />
+      <h3>{{ ed.tool === 'column' ? 'Column' : ed.tool === 'beam' ? 'Beam' : KIND_LABEL[ed.tool as ElKind] }} tool</h3>
+      <template v-if="ed.tool === 'column'">
+        <ChoiceGroup v-model="ed.toolOpts.column.shape" label="Shape" :options="COLUMN_SHAPES" />
+        <div class="two">
+          <LengthInput :label="ed.toolOpts.column.shape === 'round' ? 'Diameter' : 'Width'" :value="ed.toolOpts.column.width" :min="0.05" :max="5" :step="0.05" @change="(m) => { if (inRange(m, 0.05, 5)) ed.toolOpts.column.width = m; }" />
+          <LengthInput v-if="ed.toolOpts.column.shape === 'rect'" label="Depth" :value="ed.toolOpts.column.depth" :min="0.05" :max="5" :step="0.05" @change="(m) => { if (inRange(m, 0.05, 5)) ed.toolOpts.column.depth = m; }" />
+        </div>
+      </template>
+      <div v-else-if="ed.tool === 'beam'" class="two">
+        <LengthInput label="Width" :value="ed.toolOpts.beam.width" :min="0.05" :max="3" :step="0.05" @change="(m) => { if (inRange(m, 0.05, 3)) ed.toolOpts.beam.width = m; }" />
+        <LengthInput label="Depth" title="Down from the slab" :value="ed.toolOpts.beam.depth" :min="0.05" :max="deepest" :step="0.05" @change="(m) => { if (inRange(m, 0.05, deepest)) ed.toolOpts.beam.depth = m; }" />
+      </div>
+      <ChoiceGroup v-else-if="ed.tool === 'local_box'" v-model="ed.toolOpts.boxType" label="Box type" :options="[{ value: 'sockets' as BoxType, label: 'For sockets' }, { value: 'lighting' as BoxType, label: 'For lighting' }]" />
       <template v-else>
         <template v-if="ed.tool === 'socket' || ed.tool === 'light'">
           <ChoiceGroup v-model="ed.toolOpts.wireOut[ed.tool]" caption label="Type" :options="typesOf(ed.tool)" />
@@ -570,7 +629,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
     </section>
     <section v-if="!itemKey" class="panel">
       <h3>Nothing selected</h3>
-      <p class="muted">{{ ed.mode === 'plan' ? 'Click a wall, separator, dimension, door, window, area or room name on the plan to see and change it here.' : 'Click a socket, light, switch, box or cable on the plan to see and change it here.' }}</p>
+      <p class="muted">{{ ed.mode === 'plan' ? 'Click a wall, separator, column, beam, dimension, door, window, area or room name on the plan to see and change it here.' : 'Click a socket, light, switch, box or cable on the plan to see and change it here.' }}</p>
     </section>
     </fieldset>
     <!-- Ways to other places stay when nothing can be changed. -->
@@ -584,12 +643,12 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         <h3>Floor</h3>
         <TextField label="Name" :value="floor.name" maxlength="60" @change="(e: Event) => { const v = textOf(e); if (v) ed.patchFloor({ name: v }); }" />
         <div class="two">
-          <LengthInput label="Ceiling height" :value="floor.ceiling_height" :min="1.5" :max="20" :step="0.05" @change="(m) => { if (m !== null && m >= 1.5 && m <= 20) ed.patchFloor({ ceiling_height: m }); }" />
+          <LengthInput label="Height to the slab" title="From the finished floor to the slab above. Beams and lowered ceilings are measured down from there." :value="floor.ceiling_height" :min="1.5" :max="20" :step="0.05" @change="(m) => { if (m !== null && m >= 1.5 && m <= 20) ed.patchFloor({ ceiling_height: m }); }" />
           <LengthInput label="Slab thickness" :value="ed.project?.settings.slabThickness ?? DEFAULT_SLAB" :min="0" :max="2" :step="0.05" @change="setSlab" />
         </div>
         <dl class="values"><div><dt>Floor level</dt><dd>{{ elevation < 0 ? '−' : '+' }}{{ len(Math.abs(elevation)) }}</dd></div></dl>
         <div class="buttons">
-          <button type="button" class="btn small danger" :class="{ quiet: !clearArmed }" :disabled="!hasDrawing" title="Removes walls, openings, separators, dimensions, room labels and wiring. The plan image and scale stay." @click="clearClick('all')">{{ clearArmed ? 'Click again to clear' : 'Clear floor' }}</button>
+          <button type="button" class="btn small danger" :class="{ quiet: !clearArmed }" :disabled="!hasDrawing" title="Removes walls, columns, beams, openings, separators, dimensions, room labels and wiring. The plan image and scale stay." @click="clearClick('all')">{{ clearArmed ? 'Click again to clear' : 'Clear floor' }}</button>
           <button type="button" class="btn small quiet danger" :disabled="(ed.project?.floors.length ?? 0) < 2" :title="(ed.project?.floors.length ?? 0) < 2 ? 'The last floor of a project cannot be deleted.' : 'Removes the whole floor from the project.'" @click="deletingFloor = true">Delete floor…</button>
         </div>
         <DeleteFloorDialog v-if="deletingFloor" :floor="floor" @close="deletingFloor = false" />

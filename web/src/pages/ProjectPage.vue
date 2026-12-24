@@ -49,6 +49,10 @@ const TOOLS: Record<'plan' | 'wiring', { id: Tool; label: string; key: string; i
       { id: 'separator', label: 'Separator', key: 'S', icon: 'separator' },
     ],
     [
+      { id: 'column', label: 'Column', key: 'K', icon: 'column' },
+      { id: 'beam', label: 'Beam', key: 'B', icon: 'beam' },
+    ],
+    [
       { id: 'door', label: 'Door', key: 'D', icon: 'door' },
       { id: 'window', label: 'Window', key: 'N', icon: 'window' },
       { id: 'roller', label: 'Roller door', key: 'O', icon: 'roller' },

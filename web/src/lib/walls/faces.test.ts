@@ -78,7 +78,7 @@ describe('wall faces', () => {
       const { gross, net } = faceSize(x, f);
       expect(gross).toBeCloseTo(3.8 * 3);
       expect(net).toBeCloseTo(3.8 * 3 - 2);
-      expect(facePanels(x, SCALE, 3).reduce((s, p) => s + (p.to - p.from) * (p.top - p.bottom), 0)).toBeCloseTo(net);
+      expect(facePanels(x, SCALE).reduce((s, p) => s + (p.to - p.from) * (p.top - p.bottom), 0)).toBeCloseTo(net);
     }
     expect(facesOf(f).filter((x) => x.openings.length)).toHaveLength(2);
   });
@@ -95,7 +95,7 @@ describe('wall faces', () => {
   it('are hit from the front only, and not through a door', () => {
     const f = two({ openings: [door()] });
     const b = facesOf(f).find((x) => x.segs[0].wall.id === 'm' && x.area?.name === 'B')!;
-    const hit = (x: number, y: number, z: number, way: number) => hitFace(b, facePanels(b, SCALE, 3), SCALE, { x, y, z }, { x: way, y: 0, z: 0 });
+    const hit = (x: number, y: number, z: number, way: number) => hitFace(b, facePanels(b, SCALE), SCALE, { x, y, z }, { x: way, y: 0, z: 0 });
     expect(hit(6, 1, 1, -1)).toBeCloseTo(2.9);
     expect(hit(1, 1, 1, 1)).toBeNull();
     expect(hit(6, 2, 1, -1)).toBeNull();

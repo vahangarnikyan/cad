@@ -20,6 +20,7 @@ import { attachOpenings, carryOpenings, findRoom, isLoose, placeOpenings } from 
 import { carryFlooring, carryShafts, flooringOn, groundsOf, withFlooring, type Ground } from '../lib/flooring';
 import { carryFinishes, finishesOn, withFinish } from '../lib/walls/finishes';
 import { carryDimensions } from '../lib/dimensions';
+import { BEAM_DEFAULT, COLUMN_DEFAULT } from '../lib/structure';
 import { UNITS, type Unit } from '../lib/units';
 import { addPiece, carrySeparators, tidySeparators } from '../lib/walls/separators';
 import { snapToFace } from '../lib/walls/snapping';
@@ -41,14 +42,14 @@ import { effectiveScale,
   supplyWire,
   wireLength,
 } from '../lib/wiring';
-import type { BoxType, CircuitSetup, DetectionResult, Dimension, El, ElKind, Floor, FloorDesign, LoadedProject, Look, Opening, PanelSetup, Pt, Texture, TileSetup, WiringSettings } from '../types';
+import type { BoxType, CircuitSetup, DetectionResult, Beam, Column, Dimension, El, ElKind, Floor, FloorDesign, LoadedProject, Look, Opening, PanelSetup, Pt, Texture, TileSetup, WiringSettings } from '../types';
 
 /** How far a light may be from the wall that it moves to, in meters. */
 const WALL_REACH = 1;
 
-export type Tool = 'select' | 'wall' | Opening['type'] | 'calibrate' | 'ruler' | 'anchor' | 'room' | 'separator' | 'dimension' | 'connect' | ElKind;
+export type Tool = 'select' | 'wall' | Opening['type'] | 'calibrate' | 'ruler' | 'anchor' | 'room' | 'separator' | 'column' | 'beam' | 'dimension' | 'connect' | ElKind;
 /** For a wall: seg is the segment that was clicked, point a selected point of the polyline. For an area or a face (one side of a wall, in 3D): id is its key. */
-export type Selection = { type: 'face' | 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator' | 'dimension'; id: string; seg?: number; point?: number } | null;
+export type Selection = { type: 'face' | 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator' | 'column' | 'beam' | 'dimension'; id: string; seg?: number; point?: number } | null;
 
 /** A panel in the sidebar that can be closed. id: the element it is about. */
 export interface SidePanelTab {
@@ -62,6 +63,7 @@ const defaultView = {
   plan: true,
   planOpacity: 0.45,
   walls: true,
+  structure: true,
   openings: true,
   rooms: true,
   areas: true,
@@ -119,7 +121,7 @@ function normalize(d: Partial<FloorDesign> | null | undefined): FloorDesign {
   const walls = wallEdit.applyEdit(normalizeWalls(d?.walls), isLegacyWalls(d?.walls) ? wallEdit.mergeWalls() : wallEdit.tidy);
   // Openings saved as two points on the plan go into the wall they lie on.
   const openings = (d?.openings ?? []).flatMap((o) => (isLoose(o) ? attachOpenings([o], walls) : [o]));
-  return { walls, openings, rooms: d?.rooms ?? [], separators: d?.separators ?? [], dimensions: d?.dimensions ?? [], finishes: d?.finishes ?? [], flooring: d?.flooring ?? [], shafts: d?.shafts ?? [], elements: reseatElements(d?.elements ?? [], walls), wires: d?.wires ?? [], ...(d?.anchor && { anchor: d.anchor }) };
+  return { walls, openings, rooms: d?.rooms ?? [], separators: d?.separators ?? [], columns: d?.columns ?? [], beams: d?.beams ?? [], dimensions: d?.dimensions ?? [], finishes: d?.finishes ?? [], flooring: d?.flooring ?? [], shafts: d?.shafts ?? [], elements: reseatElements(d?.elements ?? [], walls), wires: d?.wires ?? [], ...(d?.anchor && { anchor: d.anchor }) };
 }
 
 export const useEditor = defineStore('editor', () => {
@@ -137,7 +139,7 @@ export const useEditor = defineStore('editor', () => {
   const spaceFloorId = ref<string | null>(null);
   const mode = ref<'plan' | 'wiring'>('plan');
   const tool = ref<Tool>('select');
-  const toolOpts = reactive({ boxType: 'sockets' as BoxType, direct: false, height: null as number | null, count: 1, wireOut: { socket: false, light: false } });
+  const toolOpts = reactive({ boxType: 'sockets' as BoxType, direct: false, height: null as number | null, count: 1, wireOut: { socket: false, light: false }, column: { ...COLUMN_DEFAULT, rot: 0 }, beam: { ...BEAM_DEFAULT } });
   const selection = ref<Selection>(null);
   const linkingSwitchId = ref<string | null>(null);
   const connectFromId = ref<string | null>(null);
@@ -204,7 +206,7 @@ export const useEditor = defineStore('editor', () => {
   const knownAreas = new Map<string, { key: string; areas: Area[] }>();
   function areasOf(f: Floor): Area[] {
     if (f.id === activeFloorId.value) return areas.value;
-    const key = JSON.stringify([f.design.walls, f.design.separators, f.design.rooms, f.design.shafts, effectiveScale(f)]);
+    const key = JSON.stringify([f.design.walls, f.design.columns, f.design.separators, f.design.rooms, f.design.shafts, effectiveScale(f)]);
     let known = knownAreas.get(f.id);
     if (known?.key !== key) knownAreas.set(f.id, (known = { key, areas: findAreas(f.design, effectiveScale(f)) }));
     return known!.areas;
@@ -212,7 +214,7 @@ export const useEditor = defineStore('editor', () => {
   /** The wall faces of a floor. They are only needed in 3D, and kept until its walls, openings or areas change. */
   const knownFaces = new Map<string, { key: string; faces: Face[] }>();
   function facesOf(f: Floor): Face[] {
-    const key = JSON.stringify([f.design.walls, f.design.openings, f.design.separators, f.design.rooms, f.design.shafts, effectiveScale(f), f.ceiling_height]);
+    const key = JSON.stringify([f.design.walls, f.design.columns, f.design.beams, f.design.openings, f.design.separators, f.design.rooms, f.design.shafts, effectiveScale(f), f.ceiling_height]);
     let known = knownFaces.get(f.id);
     if (known?.key !== key) knownFaces.set(f.id, (known = { key, faces: wallFaces(f, areasOf(f)) }));
     return known!.faces;
@@ -220,7 +222,7 @@ export const useEditor = defineStore('editor', () => {
   /** The floors of its areas, with their doorways: kept in the same way. */
   const knownGrounds = new Map<string, { key: string; grounds: Ground[] }>();
   function groundsIn(f: Floor): Ground[] {
-    const key = JSON.stringify([f.design.walls, f.design.openings, f.design.separators, f.design.rooms, f.design.shafts, effectiveScale(f)]);
+    const key = JSON.stringify([f.design.walls, f.design.columns, f.design.openings, f.design.separators, f.design.rooms, f.design.shafts, effectiveScale(f)]);
     let known = knownGrounds.get(f.id);
     if (known?.key !== key) knownGrounds.set(f.id, (known = { key, grounds: groundsOf(f, areasOf(f)) }));
     return known!.grounds;
@@ -642,13 +644,13 @@ export const useEditor = defineStore('editor', () => {
     pickInBox(null);
     selection.value = { type: at.type, id: at.key };
   }
-  /** Opens the wall of the selected face on the plan, where it can be changed. */
+  /** Opens the wall or column of the selected face on the plan, where it can be changed. */
   function showFaceOnPlan() {
     const seg = selectedFace.value?.segs[0];
     if (!seg) return;
     setSpace(false);
     setMode('plan');
-    selection.value = { type: 'wall', id: seg.wall.id, seg: seg.index };
+    selection.value = design.value!.columns?.some((c) => c.id === seg.wall.id) ? { type: 'column', id: seg.wall.id } : { type: 'wall', id: seg.wall.id, seg: seg.index };
   }
   function setMode(m: 'plan' | 'wiring') {
     mode.value = m;
@@ -821,6 +823,10 @@ export const useEditor = defineStore('editor', () => {
       else if (sel.type === 'opening') d.openings = d.openings.filter((o) => o.id !== sel.id);
       else if (sel.type === 'room') d.rooms = d.rooms.filter((r) => r.id !== sel.id);
       else if (sel.type === 'separator') d.separators = d.separators?.filter((s) => s.id !== sel.id);
+      else if (sel.type === 'column') {
+        d.columns = d.columns?.filter((c) => c.id !== sel.id);
+        d.finishes = d.finishes?.filter((f) => f.wall !== sel.id);
+      } else if (sel.type === 'beam') d.beams = d.beams?.filter((b) => b.id !== sel.id);
       else if (sel.type === 'dimension') d.dimensions = d.dimensions?.filter((x) => x.id !== sel.id);
       else if (sel.type === 'wire') d.wires = d.wires.filter((w) => w.id !== sel.id);
     });
@@ -899,6 +905,25 @@ export const useEditor = defineStore('editor', () => {
     if (selection.value?.type === 'separator' && !d.separators.some((s) => s.id === selection.value!.id)) selection.value = null;
   }
 
+  // ---- columns and beams
+  /** Where a column goes; its shape and size are those chosen for the tool, in meters there. */
+  function addColumn(at: Pick<Column, 'x' | 'y' | 'rot'>) {
+    if (!floor.value) return;
+    const { shape, width, depth } = toolOpts.column;
+    const scale = effectiveScale(floor.value);
+    mutate((d) => (d.columns = [...(d.columns ?? []), { id: uid(), x: at.x, y: at.y, rot: at.rot, shape, width: width / scale, depth: depth / scale }]));
+    view.structure = true;
+  }
+  function addBeam(a: Pt, b: Pt) {
+    if (!floor.value) return;
+    const { width, depth } = toolOpts.beam;
+    const scale = effectiveScale(floor.value);
+    mutate((d) => (d.beams = [...(d.beams ?? []), { id: uid(), a: { x: a.x, y: a.y }, b: { x: b.x, y: b.y }, width: width / scale, depth }]));
+    view.structure = true;
+  }
+  const changeColumn = (id: string, patch: Partial<Column>) => mutate((d) => (d.columns = d.columns?.map((c) => (c.id === id ? { ...c, ...patch } : c))));
+  const changeBeam = (id: string, patch: Partial<Beam>) => mutate((d) => (d.beams = d.beams?.map((b) => (b.id === id ? { ...b, ...patch } : b))));
+
   // ---- dimensions
   function addDimension(dimension: Omit<Dimension, 'id'>) {
     mutate((d) => (d.dimensions = [...(d.dimensions ?? []), { id: uid(), ...dimension }]));
@@ -956,6 +981,8 @@ export const useEditor = defineStore('editor', () => {
         d.walls = [];
         d.openings = [];
         d.separators = [];
+        d.columns = [];
+        d.beams = [];
         d.dimensions = [];
         d.finishes = [];
         d.flooring = [];
@@ -991,7 +1018,7 @@ export const useEditor = defineStore('editor', () => {
     return track(api.patchFloor(floor.value.id, patch));
   }
 
-  /** index: position from the bottom. copyFrom: the floor whose walls, doors, windows and shafts to start with. */
+  /** index: position from the bottom. copyFrom: the floor whose walls, doors, windows, columns, beams and shafts to start with. */
   async function addFloor(o: { name: string; ceilingHeight: number; index: number; copyFrom: string | null }) {
     const p = project.value;
     if (!p || readOnly.value) return;
@@ -1076,7 +1103,7 @@ export const useEditor = defineStore('editor', () => {
     project, readOnly, activeFloorId, showPlot, space, spaceFloorId, mode, tool, toolOpts, selection, linkingSwitchId, connectFromId, twinOfId, openPanels, frontPanel, frontBox, circuitId, groupId, notice, saveState, canUndo, canRedo, view, prefs,
     floor, design, areas, areasOf, facesOf, groundsIn, selectedArea, selectedFace, below, wired, wiring, routes, routesOf, floorSummaries, throughRiser, selectedElement,
     showPanel, openPanel, closePanel, pickInBox, flash, load, flush, setFloor, setTool, setMode, setSpace, selectSurface, showFaceOnPlan, library, loadLibrary, textures, uploadTexture, changeTexture, removeTexture, finishesOf, setFinish, flooringOf, setFlooring, setShaft, setTiles, undo, redo, mutate, beginGesture, endGesture,
-    placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setWireOut, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addSeparatorPiece, finishSeparatorDrag, addDimension, facingIn, setOpeningType, addOpening, updateOpening, setOpeningWidth, addRoom, clearFloor, updateWiring,
+    placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setWireOut, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addSeparatorPiece, finishSeparatorDrag, addColumn, addBeam, changeColumn, changeBeam, addDimension, facingIn, setOpeningType, addOpening, updateOpening, setOpeningWidth, addRoom, clearFloor, updateWiring,
     setAnchor, addFloor, deleteFloor, patchFloor, uploadPlan, uploadPlot, applyDetection, supplyWire,
   };
 });

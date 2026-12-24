@@ -107,7 +107,7 @@ describe('tiles on a floor', () => {
     const [ground] = grounds(f);
     // 0.2 is left over on the wall as on the floor of a room of 6.2.
     const wide = floorOf([wall('o', -10, -10, 630, -10, 630, 30 + 10, -10, 40, -10, -10)]);
-    const face = { key: 'w', area: null, a: { x: 0, y: 0 }, b: { x: 80, y: 0 }, normal: { x: 0, y: 1 }, segs: [], openings: [] };
+    const face = { key: 'w', area: null, a: { x: 0, y: 0 }, b: { x: 80, y: 0 }, normal: { x: 0, y: 1 }, segs: [], openings: [], tops: [{ from: 0, to: 80, top: 0.3 }] };
     const finish = { texture: { ...placed } };
     const setups = { x: { ...TILE_DEFAULTS, reserve: 0 } };
     const [line, ...more] = materialsOf([{ floor: { ...wide, ceiling_height: 0.3 } as Floor, face, finish }, { floor: wide, ground: grounds(wide)[0], finish }], setups, () => 0.5);

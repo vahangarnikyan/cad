@@ -2,7 +2,7 @@ import type { Floor, Look, Project, TileSetup } from '../types';
 import { cutter, reachOf, type Ground } from './flooring';
 import { canCount, tileGrid, type Piece, type Rect } from './patterns';
 import { overlap, panelRect } from './space/coats';
-import { facePanels, type Panel } from './space/faces';
+import { facePanels, heightOf, type Panel } from './space/faces';
 import type { Face } from './walls/faces';
 import { effectiveScale } from './wiring';
 
@@ -169,9 +169,9 @@ export function materialsOf(list: FinishedSurface[], setups: Project['settings']
       continue;
     }
     const scale = effectiveScale(floor);
-    const height = floor.ceiling_height;
+    const height = heightOf(face);
     const length = Math.hypot(face.b.x - face.a.x, face.b.y - face.a.y) * scale;
-    const panels = facePanels(face, scale, height);
+    const panels = facePanels(face, scale);
     line.walls += panels.reduce((sum, p) => sum + (p.to - p.from) * (p.top - p.bottom), 0);
     if (counted) line.layouts.push(layTiles(face, panels, t, tile, length, height, setup?.joint));
   }

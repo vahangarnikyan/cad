@@ -54,7 +54,7 @@ async function add() {
     <SelectField v-model="form.index" label="Position" :options="places" />
     <TextField v-model.trim="form.name" label="Name" required maxlength="60" v-focus />
     <LengthInput label="Ceiling height" :value="form.ceilingHeight" :min="1.5" :max="20" required @change="(m) => (form.ceilingHeight = m ?? form.ceilingHeight)" />
-    <SelectField v-if="drawn.length" v-model="form.copyFrom" label="Start with" :options="[{ value: '', label: 'An empty floor' }, ...drawn.map((f) => ({ value: f.id, label: `Walls, doors, windows and shafts of ${f.name}` }))]" :hint="form.copyFrom ? 'The scale is copied too. Wiring, room names and the plan image are not.' : undefined" />
+    <SelectField v-if="drawn.length" v-model="form.copyFrom" label="Start with" :options="[{ value: '', label: 'An empty floor' }, ...drawn.map((f) => ({ value: f.id, label: `Walls, doors, windows, columns, beams and shafts of ${f.name}` }))]" :hint="form.copyFrom ? 'The scale is copied too. Wiring, room names and the plan image are not.' : undefined" />
     <AppAlert v-if="error" tone="danger">{{ error }}</AppAlert>
     <template #action><button class="btn primary" :disabled="busy">Add floor</button></template>
   </AppDialog>

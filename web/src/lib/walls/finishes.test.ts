@@ -116,6 +116,6 @@ describe('a texture on a wall', () => {
   });
   it('leaves room for the line around a selected face', () => {
     const area = (list: { from: number; to: number; bottom: number; top: number }[]) => list.reduce((s, p) => s + (p.to - p.from) * (p.top - p.bottom), 0);
-    expect(area(rimPanels([{ from: 0, to: 4, bottom: 0, top: 3 }], 4, 3, 0.1))).toBeCloseTo(12 - 3.8 * 2.8);
+    expect(area(rimPanels([{ from: 0, to: 4, bottom: 0, top: 3 }], 4, [{ from: 0, to: 4, top: 3 }], 0.1))).toBeCloseTo(12 - 3.8 * 2.8);
   });
 });

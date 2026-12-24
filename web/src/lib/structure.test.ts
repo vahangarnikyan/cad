@@ -1,0 +1,124 @@
+import { describe, expect, it } from 'vitest';
+import type { Beam, Column, Finish, Floor, FloorDesign, Opening, Wall } from '../types';
+import { areaShapes, findAreas } from './areas';
+import { copyOutline } from './floors';
+import { sizeOf, stretchesInside } from './regions';
+import { facePanels } from './space/faces';
+import { beamPrisms, columnPrisms, wallPrisms } from './space/walls';
+import type { Prism } from './space/place';
+import { snapColumn, structureAt } from './structure';
+import { faceSize, wallFaces } from './walls/faces';
+import { carryFinishes, finishesOn, withFinish } from './walls/finishes';
+import { placeOpenings } from './walls/openings';
+
+/** 1 plan unit is 1 cm. The room inside is 4 by 3 m. */
+const box: Wall = { id: 'o', points: [[-10, -10], [410, -10], [410, 310], [-10, 310], [-10, -10]].map(([x, y]) => ({ x, y })), thickness: [20, 20, 20, 20] };
+const column = (x: number, y: number, more: Partial<Column> = {}): Column => ({ id: 'c', x, y, shape: 'rect', width: 40, depth: 40, rot: 0, ...more });
+const beam = (x1: number, y1: number, x2: number, y2: number, more: Partial<Beam> = {}): Beam => ({ id: 'b', a: { x: x1, y: y1 }, b: { x: x2, y: y2 }, width: 20, depth: 0.4, ...more });
+const floor = (design: Partial<FloorDesign>) => ({ id: 'f', idx: 0, name: 'f', ceiling_height: 3, scale: 0.01, design: { walls: [box], openings: [], rooms: [], elements: [], wires: [], ...design } }) as unknown as Floor;
+const facesOf = (f: Floor) => wallFaces(f, findAreas(f.design, 0.01));
+const inside = (f: Floor) => facesOf(f).filter((x) => x.area);
+const volume = (list: Prism[]) => list.reduce((s, p) => s + sizeOf([{ outline: p.outline, holes: p.holes ?? [] }]) * (p.to - p.from), 0);
+const WALLS = (4.4 * 3.4 - 4 * 3) * 3;
+
+describe('lines through shapes', () => {
+  it('are inside between the edges they cross', () => {
+    const ring = [{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 10, y: 10 }, { x: 0, y: 10 }];
+    const hole = [{ x: 4, y: 4 }, { x: 6, y: 4 }, { x: 6, y: 6 }, { x: 4, y: 6 }];
+    expect(stretchesInside([ring, hole], { x: -5, y: 5 }, { x: 15, y: 5 })).toEqual([[5, 9], [11, 15]]);
+    expect(stretchesInside([ring], { x: 2, y: 5 }, { x: 8, y: 5 })).toEqual([[0, 6]]);
+    expect(stretchesInside([ring], { x: 2, y: 15 }, { x: 8, y: 15 })).toEqual([]);
+  });
+});
+
+describe('columns', () => {
+  it('take their place in a room', () => {
+    const size = (...columns: Column[]) => areaShapes({ walls: [box], columns }, 0.01)[0].size;
+    expect(size()).toBeCloseTo(12, 1);
+    expect(size(column(200, 150))).toBeCloseTo(12 - 0.16, 1);
+    // Half of it is in the wall.
+    expect(size(column(200, 0))).toBeCloseTo(12 - 0.08, 1);
+    expect(size(column(200, 150, { shape: 'round' }))).toBeCloseTo(12 - Math.PI * 0.04, 1);
+  });
+  it('are cut out of the walls', () => {
+    const f = floor({ columns: [column(200, -10, { width: 40, depth: 20 })] });
+    expect(volume(wallPrisms(f))).toBeCloseTo(WALLS - 0.4 * 0.2 * 3, 2);
+    expect(volume(columnPrisms(f))).toBeCloseTo(0.4 * 0.2 * 3);
+    // A thin one inside the wall leaves a hole.
+    expect(volume(wallPrisms(floor({ columns: [column(200, -10, { width: 10, depth: 10 })] })))).toBeCloseTo(WALLS - 0.03, 2);
+  });
+  it('have sides that take finishes, and keep them when they or the walls move', () => {
+    const f = floor({ columns: [column(200, 150)] });
+    expect(inside(f)).toHaveLength(8);
+    const side = inside(f).find((x) => x.segs[0].wall.id === 'c' && x.normal.x > 0.9)!;
+    expect(faceSize(side, f)).toMatchObject({ thickness: null, height: 3 });
+    const finishes = withFinish([], facesOf(f), [side], { color: '#fff' });
+    const moved = floor({ columns: [column(100, 80, { rot: 90 })] });
+    const now = inside(moved).find((x) => finishesOn(facesOf(moved), finishes).has(x.key))!;
+    expect(now.normal.y).toBeCloseTo(1);
+    expect(carryFinishes(finishes, [box], [{ ...box, thickness: [30, 30, 30, 30] }])).toEqual(finishes);
+  });
+  it('share a face with the wall where they are in line', () => {
+    const f = floor({ columns: [column(200, -10, { depth: 20 })] });
+    expect(inside(f)).toHaveLength(4);
+  });
+  it('divide a wall, and round ones have no face', () => {
+    const f = floor({ columns: [column(200, 0, { shape: 'round' })] });
+    expect(inside(f)).toHaveLength(5);
+    expect(inside(floor({ columns: [column(200, 0)] }))).toHaveLength(8);
+  });
+  it('snap to the middle and the faces of a wall, and into a corner', () => {
+    const size = { shape: 'rect' as const, width: 40, depth: 40, rot: 0 };
+    expect(snapColumn({ x: 200, y: -7 }, size, [box], 8, true)).toMatchObject({ x: 200, y: -10 });
+    expect(snapColumn({ x: 200, y: 22 }, size, [box], 8, true)).toMatchObject({ x: 200, y: 20 });
+    expect(snapColumn({ x: 23, y: 17 }, size, [box], 8, true)).toMatchObject({ x: 20, y: 20 });
+    expect(snapColumn({ x: 200, y: 150 }, size, [box], 8, true)).toMatchObject({ x: 200, y: 150 });
+    expect(snapColumn({ x: 200, y: 22 }, size, [box], 0, true)).toMatchObject({ x: 200, y: 22 });
+    const slanted: Wall = { id: 's', points: [{ x: 0, y: 0 }, { x: 300, y: 300 }], thickness: [20] };
+    const on = snapColumn({ x: 151, y: 149 }, size, [slanted], 8, true);
+    expect([on.x, on.y, Math.abs(on.rot)].map((v) => +v.toFixed(3))).toEqual([150, 150, 45]);
+  });
+});
+
+describe('beams', () => {
+  it('end the walls under them', () => {
+    const f = floor({ beams: [beam(0, -10, 400, -10)] });
+    expect(volume(wallPrisms(f))).toBeCloseTo(WALLS - 4 * 0.2 * 0.4, 2);
+    expect(volume(beamPrisms(f))).toBeCloseTo(4 * 0.2 * 0.4);
+  });
+  it('are drawn once where they cross, and not in columns', () => {
+    const f = floor({ beams: [beam(0, 150, 400, 150), beam(200, 0, 200, 300, { id: 'd', depth: 0.6 })], columns: [column(50, 150)] });
+    expect(volume(beamPrisms(f))).toBeCloseTo(4 * 0.2 * 0.4 - 0.2 * 0.2 * 0.4 + 3 * 0.2 * 0.6 - 0.4 * 0.2 * 0.4, 2);
+  });
+  it('lower the wall face behind them, whether in the wall or beside it', () => {
+    for (const y of [-10, 10]) {
+      const f = floor({ beams: [beam(0, y, 400, y)] });
+      const face = inside(f).find((x) => x.normal.y > 0.9)!;
+      expect(face.tops).toHaveLength(1);
+      expect(faceSize(face, f)).toMatchObject({ height: 2.6, gross: expect.closeTo(4 * 2.6, 1) });
+    }
+  });
+  it('take a notch out of the walls they end at', () => {
+    const f = floor({ beams: [beam(200, -10, 200, 310)] });
+    const face = inside(f).find((x) => x.normal.y > 0.9)!;
+    expect(face.tops.map((t) => +t.top.toFixed(2))).toEqual([3, 2.6, 3]);
+    const { gross, net } = faceSize(face, f);
+    expect(gross).toBeCloseTo(12 - 0.2 * 0.4, 1);
+    expect(net).toBeCloseTo(gross);
+    expect(facePanels(face, 0.01)).toHaveLength(3);
+  });
+  it('and columns are found over doors and windows', () => {
+    const door: Opening = { id: 'd', type: 'door', wall: 'o', seg: 0, pos: 200, width: 90 };
+    const [at] = placeOpenings([door], [box]);
+    expect(structureAt(at, { beams: [beam(0, -10, 400, -10)], columns: [column(300, -10)] })).toEqual({ column: false, beam: 0.4 });
+    expect(structureAt(at, { columns: [column(220, -10)] })).toEqual({ column: true, beam: 0 });
+  });
+});
+
+it('a new floor starts with copies of columns and beams', () => {
+  const { design } = floor({ columns: [column(200, 150)], beams: [beam(0, 0, 9, 9)], finishes: [{ id: 'x', wall: 'c', seg: 0, side: 1, pos: 5, color: '#fff' }] as Finish[] });
+  const copy = copyOutline(design, 0.01);
+  expect(copy.columns).toMatchObject([{ x: 200, width: 40 }]);
+  expect(copy.beams).toMatchObject([{ depth: 0.4 }]);
+  expect([copy.columns![0].id, copy.beams![0].id]).not.toEqual(['c', 'b']);
+});

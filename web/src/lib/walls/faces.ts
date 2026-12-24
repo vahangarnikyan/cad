@@ -1,8 +1,11 @@
 import type { El, Floor, Pt, Wall, WallSeg } from '../../types';
 import { footprint, type Area } from '../areas';
+import { stretchesInside } from '../regions';
+import { beamShapes, columnSides } from '../structure';
 import { effectiveScale } from '../wiring';
 import { buildJoints, wallOutlines } from './joints';
-import { SAME } from './model';
+import { facePanels, heightOf } from '../space/faces';
+import { SAME, wallSegments } from './model';
 import { findMount } from './mounts';
 import { openingHeight, openingSill, placeOpenings, type PlacedOpening } from './openings';
 
@@ -22,6 +25,14 @@ export interface Face {
   /** The segments it is on, the one with the most of it first. */
   segs: WallSeg[];
   openings: FaceOpening[];
+  /** Where it ends at the top, from its start to its end: under a beam, lower than elsewhere. */
+  tops: FaceTop[];
+}
+/** Along the face from a, in plan units; top: up from the floor, in meters. */
+export interface FaceTop {
+  from: number;
+  to: number;
+  top: number;
 }
 export interface FaceOpening {
   at: PlacedOpening;
@@ -40,16 +51,17 @@ const SHORTEST = 0.01;
 const dot = (p: Pt, q: Pt) => p.x * q.x + p.y * q.y;
 const sub = (p: Pt, q: Pt): Pt => ({ x: p.x - q.x, y: p.y - q.y });
 
-/** All faces of a floor's walls. areas: those of the floor. */
+/** All faces of a floor's walls and rectangular columns. areas: those of the floor. */
 export function wallFaces(floor: Floor, areas: Area[]): Face[] {
-  const { walls, openings, separators } = floor.design;
-  const edges = edgesOf(walls);
+  const { walls, openings, separators, columns = [] } = floor.design;
+  const edges = [...edgesOf(walls), ...columns.filter((c) => c.shape === 'rect').flatMap((c) => sidesOf(columnSides(c)))];
   if (!edges.length) return [];
   const scale = effectiveScale(floor);
   const placed = placeOpenings(openings, walls);
+  const covers: Cover[] = beamShapes(floor.design.beams).map(({ beam, region }) => ({ rings: [region.outline], top: Math.max(0, floor.ceiling_height - beam.depth) }));
   const rings = [
     ...areas.flatMap((area) => [area.outline, ...area.holes].map((ring) => ({ area, ring }))),
-    ...footprint({ walls, separators }).map((ring) => ({ area: null, ring })),
+    ...footprint({ walls, separators, columns }).map((ring) => ({ area: null, ring })),
   ];
   return rings.flatMap(({ area, ring }) =>
     joinPieces(ring.flatMap((a, i) => piecesOf(a, ring[(i + 1) % ring.length], edges))).flatMap(({ a, b, normal }): Face[] => {
@@ -67,9 +79,36 @@ export function wallFaces(floor: Floor, areas: Area[]): Face[] {
         return to - from > SAME && top > bottom ? [{ at, from, to, bottom, top }] : [];
       });
       const key = [a, b].map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
-      return [{ key, area, a, b, normal, segs: on, openings: holes.sort((x, y) => x.from - y.from) }];
+      return [{ key, area, a, b, normal, segs: on, openings: holes.sort((x, y) => x.from - y.from), tops: topsOf(a, b, normal, covers, floor.ceiling_height) }];
     }),
   );
+}
+
+/** Something overhead that a face ends at. */
+interface Cover {
+  rings: Pt[][];
+  top: number;
+}
+/** How far in front of a face, and behind it, to look for what is overhead, in plan units. */
+const BESIDE = 2;
+function topsOf(a: Pt, b: Pt, normal: Pt, covers: Cover[], height: number): FaceTop[] {
+  const length = Math.hypot(b.x - a.x, b.y - a.y);
+  // A beam in the wall cuts the wall itself; one along it covers the face.
+  const lines = [1, -1].map((side) => [a, b].map((p) => ({ x: p.x + normal.x * BESIDE * side, y: p.y + normal.y * BESIDE * side })));
+  const found = covers.flatMap(({ rings, top }) => lines.flatMap(([p, q]) => stretchesInside(rings, p, q).map(([from, to]) => ({ from, to, top }))));
+  const cuts = [...new Set([0, length, ...found.flatMap((x) => [x.from, x.to])])].sort((x, y) => x - y);
+  const out: FaceTop[] = [];
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    const [from, to] = [cuts[i], cuts[i + 1]];
+    const mid = (from + to) / 2;
+    const top = Math.min(height, ...found.filter((x) => x.from < mid && x.to > mid).map((x) => x.top));
+    const last = out[out.length - 1];
+    // At its ends, the line runs into the walls beside it: slivers go with their neighbour.
+    if (last && (Math.abs(last.top - top) < 1e-6 || to - from < 2 * BESIDE)) last.to = to;
+    else if (last && last.to - last.from < 2 * BESIDE) Object.assign(last, { to, top });
+    else out.push({ from, to, top });
+  }
+  return out;
 }
 
 type Piece = Pick<Face, 'a' | 'b' | 'normal'>;
@@ -97,6 +136,11 @@ function edgesOf(walls: Wall[]): Edge[] {
     ];
   });
 }
+const sidesOf = (column: Wall): Edge[] =>
+  wallSegments([column]).map((seg) => {
+    const long = Math.hypot(seg.b.x - seg.a.x, seg.b.y - seg.a.y) || 1;
+    return { seg, p: seg.a, q: seg.b, normal: { x: -(seg.b.y - seg.a.y) / long, y: (seg.b.x - seg.a.x) / long } };
+  });
 /** The edges that lie along a..b, with the part of it that each takes up. */
 function edgesAlong(a: Pt, b: Pt, edges: Edge[]) {
   const length = Math.hypot(b.x - a.x, b.y - a.y);
@@ -150,9 +194,10 @@ function joinPieces(pieces: Piece[]): Piece[] {
 export interface FaceSize {
   /** In meters. */
   length: number;
+  /** Where it is highest. */
   height: number;
-  /** From the thinnest to the thickest wall it is on. */
-  thickness: [number, number];
+  /** From the thinnest to the thickest wall it is on; null on a column. */
+  thickness: [number, number] | null;
   /** In m², with and without doors and windows. */
   gross: number;
   net: number;
@@ -160,11 +205,11 @@ export interface FaceSize {
 export function faceSize(face: Face, floor: Floor): FaceSize {
   const scale = effectiveScale(floor);
   const length = Math.hypot(face.b.x - face.a.x, face.b.y - face.a.y) * scale;
-  const height = floor.ceiling_height;
-  const thick = face.segs.map((s) => s.thickness * scale);
-  const gross = length * height;
-  const holes = face.openings.reduce((sum, o) => sum + (o.to - o.from) * scale * (o.top - o.bottom), 0);
-  return { length, height, thickness: [Math.min(...thick), Math.max(...thick)], gross, net: Math.max(0, gross - holes) };
+  // The sides of columns have none.
+  const thick = face.segs.filter((s) => s.thickness > 0).map((s) => s.thickness * scale);
+  const gross = face.tops.reduce((sum, t) => sum + (t.to - t.from) * scale * t.top, 0);
+  const net = facePanels(face, scale).reduce((sum, p) => sum + (p.to - p.from) * (p.top - p.bottom), 0);
+  return { length, height: heightOf(face), thickness: thick.length ? [Math.min(...thick), Math.max(...thick)] : null, gross, net };
 }
 
 /** What is mounted on a face, from its start to its end. */

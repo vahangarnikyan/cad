@@ -4,6 +4,7 @@ import { useDimensionDrag } from '../composables/useDimensionDrag';
 import { useDimensionTool } from '../composables/useDimensionTool';
 import { useOpeningDrag } from '../composables/useOpeningDrag';
 import { useOpeningTool } from '../composables/useOpeningTool';
+import { useBeamDrag } from '../composables/useBeamDrag';
 import { useSeparatorDrag } from '../composables/useSeparatorDrag';
 import { useWallDrag } from '../composables/useWallDrag';
 import { snapToWalls, useWallTool } from '../composables/useWallTool';
@@ -14,6 +15,7 @@ import { spreadCables } from '../lib/lanes';
 import { placement } from '../lib/risers';
 import { lengthText, parseLength, toUnit } from '../lib/units';
 import { surroundings } from '../lib/routing';
+import { beamShapes, beamsAsWalls, columnOutline, columnsAsWalls, snapColumn } from '../lib/structure';
 import { attachEnds } from '../lib/ports';
 import { groupOf, switchRole } from '../lib/switches';
 import { buildJoints, wallOutlines } from '../lib/walls/joints';
@@ -52,7 +54,7 @@ function wholeFloor() {
   if (!f || !size.w) return null;
   let b = { x: 0, y: 0, w: 2000, h: 1400 };
   // Everything drawn, and the plan image while it is shown.
-  const pts: Pt[] = [...f.design.elements, ...f.design.rooms, ...(f.design.separators ?? []).flatMap((s) => s.points)];
+  const pts: Pt[] = [...f.design.elements, ...f.design.rooms, ...(f.design.separators ?? []).flatMap((s) => s.points), ...(f.design.columns ?? []).flatMap(columnOutline), ...beamShapes(f.design.beams).flatMap((b) => b.region.outline)];
   for (const d of ed.view.dimensions ? f.design.dimensions ?? [] : []) {
     const { from, to } = layoutDimension(d);
     pts.push(d.a, d.b, from, to);
@@ -154,6 +156,9 @@ const joints = computed(() => buildJoints(design.value.walls));
 const wallShapes = computed(() =>
   wallOutlines(joints.value).map((o) => ({ seg: o.seg, key: o.seg.wall.id + ':' + o.seg.index, points: o.points.map((p) => p.x + ',' + p.y).join(' ') })),
 );
+const pathOf = (points: Pt[]) => points.map((p) => p.x + ',' + p.y).join(' ');
+const columns = computed(() => (design.value.columns ?? []).map((c) => ({ id: c.id, points: pathOf(columnOutline(c)) })));
+const beams = computed(() => beamShapes(design.value.beams).map(({ beam, region }) => ({ id: beam.id, points: pathOf(region.outline) })));
 const openings = computed(() => placeOpenings(design.value.openings, design.value.walls));
 const selectedOpening = computed(() => (ed.selection?.type === 'opening' ? openings.value.find((o) => o.opening.id === ed.selection!.id) : undefined));
 
@@ -285,6 +290,8 @@ type Drag =
   | { type: 'wall' }
   | { type: 'opening' }
   | { type: 'separator' }
+  | { type: 'beam' }
+  | { type: 'column'; id: string; sx: number; sy: number; dx: number; dy: number; started: boolean }
   | { type: 'dimension' }
   | { type: 'waypoint'; id: string; idx: number; started: boolean };
 let drag: Drag | null = null;
@@ -302,6 +309,27 @@ function toggleAlign() {
 
 const wallTool = useWallTool({ tool: 'wall', snapTo: (p, from, reach) => snapToWalls(p, from, design.value.walls, reach), add: (a, b) => ed.addWallSegment(a, b, wallThickness.value), hover, shiftDown, upp, reach: snapR });
 const { start: draftStart, preview: draftEnd, target: wallTarget } = wallTool;
+/** Beams go from wall to wall, or to a column or another beam. */
+const bearers = (except?: string) => [...design.value.walls, ...columnsAsWalls(design.value.columns), ...beamsAsWalls(design.value.beams).filter((b) => b.id !== except)];
+const columnMiddles = () => (design.value.columns ?? []).map(({ x, y }) => ({ x, y }));
+const snapBeam = (p: Pt, from: Pt | null, reach: number, except?: string) => {
+  const middle = columnMiddles().filter((q) => dist(p, q) < reach).sort((a, b) => dist(p, a) - dist(p, b))[0];
+  return middle ? { pt: middle, landed: true } : snapToWalls(p, from, bearers(except), reach);
+};
+const beamTool = useWallTool({ tool: 'beam', snapTo: (p, from, reach) => snapBeam(p, from, reach), add: ed.addBeam, hover, shiftDown, upp, reach: snapR });
+const { start: beamStart, preview: beamEnd, target: beamTarget } = beamTool;
+const beamDrag = useBeamDrag({ snapTo: snapBeam, reach: snapR });
+const { selected: selectedBeam } = beamDrag;
+/** What the Column tool places, at p. */
+const columnAt = (p: Pt, column: Parameters<typeof snapColumn>[1], turn: boolean) => snapColumn(p, column, design.value.walls, altDown.value ? 0 : snapR.value, turn);
+const toolColumn = computed(() => {
+  const { shape, width, depth, rot } = ed.toolOpts.column;
+  return { shape, width: width / scale.value, depth: depth / scale.value, rot };
+});
+const columnGhost = computed(() => {
+  if (ed.tool !== 'column' || !hover.value) return null;
+  return pathOf(columnOutline({ ...toolColumn.value, ...columnAt(hover.value, toolColumn.value, true) }));
+});
 const separatorTool = useWallTool({ tool: 'separator', snapTo: (p, from, reach) => snapSeparator(p, design.value.walls, design.value.separators ?? [], from ? [from] : [], reach), add: ed.addSeparatorPiece, hover, shiftDown, upp, reach: snapR });
 const { start: separatorStart, preview: separatorEnd, target: separatorTarget } = separatorTool;
 const separatorDrag = useSeparatorDrag({ reach: snapR });
@@ -309,8 +337,9 @@ const { handles: separatorHandles } = separatorDrag;
 const separators = computed(() =>
   (design.value.separators ?? []).map((s) => ({ id: s.id, points: s.points.map((p) => p.x + ',' + p.y).join(' '), idle: !separatorSides(ed.areas, s).divides })),
 );
+const columnCorners = computed(() => (design.value.columns ?? []).flatMap((c) => (c.shape === 'rect' ? columnOutline(c) : [{ x: c.x, y: c.y }])));
 /** Dimensions are measured from walls and separators like the ends of separators, and from the edges of doors and windows. */
-const dimensionSnap = (p: Pt, from: Pt | null) => snapSeparator(p, design.value.walls, design.value.separators ?? [], from ? [from] : [], snapR.value, openingPoints(openings.value));
+const dimensionSnap = (p: Pt, from: Pt | null) => snapSeparator(p, design.value.walls, design.value.separators ?? [], from ? [from] : [], snapR.value, [...openingPoints(openings.value), ...columnCorners.value]);
 const dimensionMargin = computed(() => 12 * upp.value);
 const dimensionTool = useDimensionTool({ snapTo: dimensionSnap, hover, shiftDown, altDown, upp, reach: snapR, margin: dimensionMargin });
 const { start: dimensionStart, second: dimensionSecond, end: dimensionEnd, target: dimensionToolTarget, preview: dimensionPreview } = dimensionTool;
@@ -417,6 +446,8 @@ function onDown(e: PointerEvent) {
     return;
   }
   if (ed.tool === 'wall') return wallTool.click(p);
+  if (ed.tool === 'beam') return beamTool.click(p);
+  if (ed.tool === 'column') return ed.addColumn(columnAt(p, toolColumn.value, true));
   if (ed.tool === 'separator') return separatorTool.click(p);
   if (ed.tool === 'dimension') return dimensionTool.click(p);
   if (openingTool.type.value) return openingTool.click(p);
@@ -446,7 +477,7 @@ function onDown(e: PointerEvent) {
   startPan(e);
 }
 
-function onItemDown(e: PointerEvent, type: 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator' | 'dimension', id: string, seg?: number) {
+function onItemDown(e: PointerEvent, type: 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator' | 'column' | 'beam' | 'dimension', id: string, seg?: number) {
   if (e.button !== 0 || spaceDown.value) return;
   if (type === 'element') {
     const el = byId(design.value, id)!;
@@ -473,7 +504,12 @@ function onItemDown(e: PointerEvent, type: 'element' | 'wall' | 'wire' | 'openin
   if (type === 'element') drag = { type: 'el', id, sx: e.clientX, sy: e.clientY, started: false };
   else if (type === 'room') drag = { type: 'room', id, started: false };
   else if (type === 'opening' && openingDrag.start(id, toWorld(e), e)) drag = { type: 'opening' };
-  else if (type === 'dimension' && dimensionDrag.start(id, toWorld(e), e)) drag = { type: 'dimension' };
+  else if (type === 'beam' && beamDrag.start(toWorld(e), e)) drag = { type: 'beam' };
+  else if (type === 'column') {
+    const c = design.value.columns!.find((x) => x.id === id)!;
+    const p = toWorld(e);
+    drag = { type: 'column', id, sx: e.clientX, sy: e.clientY, dx: c.x - p.x, dy: c.y - p.y, started: false };
+  } else if (type === 'dimension' && dimensionDrag.start(id, toWorld(e), e)) drag = { type: 'dimension' };
 }
 
 function onHandleDown(e: PointerEvent, d: Drag) {
@@ -489,6 +525,10 @@ function onWallHandleDown(e: PointerEvent) {
 
 function onSeparatorHandleDown(e: PointerEvent, idx: number) {
   if (e.button === 0 && separatorDrag.start(idx, e)) onHandleDown(e, { type: 'separator' });
+}
+
+function onBeamHandleDown(e: PointerEvent, end: 'a' | 'b') {
+  if (e.button === 0 && beamDrag.start(toWorld(e), e, end)) onHandleDown(e, { type: 'beam' });
 }
 
 function onDimensionPointDown(e: PointerEvent, id: string, end: 'a' | 'b') {
@@ -538,6 +578,14 @@ function onMove(e: PointerEvent) {
     wallDrag.move(p, e);
   } else if (drag.type === 'opening') {
     openingDrag.move(p, e);
+  } else if (drag.type === 'beam') {
+    beamDrag.move(p, e);
+  } else if (drag.type === 'column') {
+    if (!drag.started && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return;
+    begin(drag);
+    const { id, dx, dy } = drag;
+    // With its own direction: it was turned that way for a reason.
+    design.value.columns = design.value.columns?.map((c) => (c.id === id ? { ...c, ...columnAt({ x: p.x + dx, y: p.y + dy }, c, false) } : c));
   } else if (drag.type === 'separator') {
     separatorDrag.move(p, e);
   } else if (drag.type === 'dimension') {
@@ -556,6 +604,7 @@ function onUp(e?: PointerEvent) {
   if (drag?.type === 'wall') wallDrag.end();
   else if (drag?.type === 'opening') openingDrag.end();
   else if (drag?.type === 'separator') separatorDrag.end();
+  else if (drag?.type === 'beam') beamDrag.end();
   else if (drag?.type === 'dimension') dimensionDrag.end();
   drag = null;
   panning.value = false;
@@ -610,6 +659,7 @@ watch(
   () => ed.tool,
   () => {
     wallTool.cancel();
+    beamTool.cancel();
     separatorTool.cancel();
     dimensionTool.cancel();
     resetCalib();
@@ -620,7 +670,7 @@ watch(
 
 // ---- keyboard
 const SHORTCUTS: Record<'plan' | 'wiring', Record<string, Tool>> = {
-  plan: { v: 'select', w: 'wall', s: 'separator', d: 'door', n: 'window', o: 'roller', t: 'room', c: 'calibrate', r: 'ruler', l: 'dimension', m: 'anchor' },
+  plan: { v: 'select', w: 'wall', s: 'separator', k: 'column', b: 'beam', d: 'door', n: 'window', o: 'roller', t: 'room', c: 'calibrate', r: 'ruler', l: 'dimension', m: 'anchor' },
   wiring: { v: 'select', e: 'power_entry', m: 'main_box', b: 'local_box', s: 'socket', l: 'light', a: 'fan', k: 'switch', c: 'connect', r: 'ruler', u: 'riser' },
 };
 function onKeyDown(e: KeyboardEvent) {
@@ -656,6 +706,7 @@ function onKeyDown(e: KeyboardEvent) {
     if (calib.a) resetCalib();
     else if (ruler.a) ruler.a = ruler.b = null;
     else if (wallTool.start.value) wallTool.cancel();
+    else if (beamTool.start.value) beamTool.cancel();
     else if (separatorTool.start.value) separatorTool.cancel();
     else if (dimensionTool.start.value) dimensionTool.cancel();
     else if (ed.linkingSwitchId) ed.linkingSwitchId = null;
@@ -699,6 +750,8 @@ const hint = computed(() => {
   if (ed.linkingSwitchId) return 'Click lights and fans to link or unlink them · Esc when done';
   if (ed.tool === 'connect') return ed.connectFromId ? 'Now click what should feed it' : 'Click the element to re-feed';
   if (ed.tool === 'wall') return wallTool.start.value ? 'Click to add a point · click an existing point or wall to finish · Esc to stop · Shift for free angle' : 'Click to start a wall';
+  if (ed.tool === 'column') return 'Click to place a column · snaps to walls and corners · hold Alt to place freely · Esc when done';
+  if (ed.tool === 'beam') return beamTool.start.value ? 'Click to add a point · click a wall, column or beam to finish · Esc to stop · Shift for free angle' : 'Click the wall or column where the beam starts';
   if (ed.tool === 'separator') return separatorTool.start.value ? 'Click to add a bend · click a wall or another separator to finish · Esc to stop · Shift for free angle' : 'Click a wall where one area ends and the next begins';
   if (ed.tool === 'dimension') {
     if (!dimensionStart.value) return 'Click the first point to measure from · Esc when done';
@@ -724,6 +777,7 @@ const scaleBar = computed(() => {
   const nice = [1, 2, 5, 10].map((n) => n * pow).filter((n) => n <= target).pop() ?? pow;
   return { px: nice / metersPerPx, label: `${toUnit(nice, ed.prefs.units)} ${ed.prefs.units}` };
 });
+const canEditBeams = computed(() => ed.mode !== 'wiring');
 const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : ed.tool === 'select' ? 'default' : 'crosshair'));
 </script>
 
@@ -741,7 +795,7 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
       @pointerup="onUp"
       @pointercancel="onUp"
       @pointerleave="hover = null"
-      @contextmenu.prevent="wallTool.cancel(), separatorTool.cancel(), dimensionTool.cancel()"
+      @contextmenu.prevent="wallTool.cancel(), beamTool.cancel(), separatorTool.cancel(), dimensionTool.cancel()"
       @dblclick="onDblClick"
     >
       <defs>
@@ -784,6 +838,18 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
           :points="l.points"
           @pointerdown="ed.mode === 'plan' && onItemDown($event, 'wall', l.seg.wall.id, l.seg.index)"
         />
+      </g>
+
+      <g v-if="ed.view.structure">
+        <!-- Only its edges can be grabbed: what is under it can be selected as well. -->
+        <g v-for="b in beams" :key="b.id" class="beam" :class="{ selected: isSel('beam', b.id), editable: canEditBeams && ed.tool === 'select' }" @pointerdown="canEditBeams && onItemDown($event, 'beam', b.id)">
+          <polygon class="hit" :points="b.points" />
+          <polygon class="line" :points="b.points" />
+        </g>
+      </g>
+
+      <g v-if="ed.view.structure">
+        <polygon v-for="c in columns" :key="c.id" class="column" :class="{ selected: isSel('column', c.id), editable: ed.mode === 'plan' && ed.tool === 'select' }" :points="c.points" @pointerdown="ed.mode === 'plan' && onItemDown($event, 'column', c.id)" />
       </g>
 
       <g v-if="ed.view.openings">
@@ -890,6 +956,12 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
           <circle class="handle" :cx="p.x" :cy="p.y" :r="5 * upp" />
         </g>
       </g>
+      <g v-if="selectedBeam && canEditBeams && ed.view.structure && !ed.readOnly">
+        <g v-for="end in (['a', 'b'] as const)" :key="end" @pointerdown="onBeamHandleDown($event, end)">
+          <circle class="handle-hit" :cx="selectedBeam[end].x" :cy="selectedBeam[end].y" :r="8 * upp" />
+          <circle class="handle" :cx="selectedBeam[end].x" :cy="selectedBeam[end].y" :r="5 * upp" />
+        </g>
+      </g>
       <g v-if="selectedDimension && ed.mode === 'plan' && ed.view.dimensions && !ed.readOnly">
         <g v-for="end in (['a', 'b'] as const)" :key="end" @pointerdown="onDimensionPointDown($event, selectedDimension.id, end)">
           <circle class="handle-hit" :cx="selectedDimension[end].x" :cy="selectedDimension[end].y" :r="8 * upp" />
@@ -926,6 +998,14 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
       <g v-if="draftStart" class="draft">
         <line v-if="draftEnd" :x1="draftStart.x" :y1="draftStart.y" :x2="draftEnd.x" :y2="draftEnd.y" :stroke-width="wallThickness" />
         <circle :cx="draftStart.x" :cy="draftStart.y" :r="4 * upp" />
+      </g>
+      <polygon v-if="columnGhost" class="column ghost" :points="columnGhost" />
+      <g v-if="beamStart" class="draft">
+        <line v-if="beamEnd" :x1="beamStart.x" :y1="beamStart.y" :x2="beamEnd.x" :y2="beamEnd.y" :stroke-width="ed.toolOpts.beam.width / scale" />
+        <circle :cx="beamStart.x" :cy="beamStart.y" :r="4 * upp" />
+      </g>
+      <g v-if="beamTarget" class="snap-marks">
+        <circle class="hit" :cx="beamTarget.x" :cy="beamTarget.y" :r="6 * upp" />
       </g>
       <g v-if="wallTarget" class="snap-marks">
         <circle class="hit" :cx="wallTarget.x" :cy="wallTarget.y" :r="6 * upp" />

@@ -125,7 +125,7 @@ describe('cut pieces', () => {
 describe('the summary', () => {
   const setup: TileSetup = { across: 2, down: 2, perBox: null, reserve: 0, turning: false };
   const floor = { ceiling_height: 0.3, scale: 0.01, design: { walls: [] } } as unknown as Floor;
-  const wall = (length: number): Face => ({ ...face, key: String(length), area: null, b: { x: length * 100, y: 0 }, segs: [], openings: [] });
+  const wall = (length: number): Face => ({ ...face, key: String(length), area: null, b: { x: length * 100, y: 0 }, segs: [], openings: [], tops: [{ from: 0, to: length * 100, top: 0.3 }] });
   /** A picture of 1.2 by 0.6 with four tiles. */
   const tiled = (length: number, width = 1.2) => ({ floor, face: wall(length), finish: { texture: { ...placed, width } } as Finish });
 

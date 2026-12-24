@@ -68,12 +68,13 @@ export function rowPanels(face: Face, panels: Panel[], t: NonNullable<Finish['te
   });
 }
 
-/** A line of this width along the edges of a face, without its doors and windows. */
-export function rimPanels(panels: Panel[], length: number, height: number, width: number): Panel[] {
+/** A line of this width along the edges of a face, without its doors and windows. tops: where it ends at the top, in meters. */
+export function rimPanels(panels: Panel[], length: number, tops: { from: number; to: number; top: number }[], width: number): Panel[] {
+  const height = Math.max(...tops.map((t) => t.top));
   const w = Math.min(width, length / 2, height / 2);
   const strips: Panel[] = [
     { from: 0, to: length, bottom: 0, top: w },
-    { from: 0, to: length, bottom: height - w, top: height },
+    ...tops.map(({ from, to, top }) => ({ from, to, bottom: top - w, top })),
     { from: 0, to: w, bottom: w, top: height - w },
     { from: length - w, to: length, bottom: w, top: height - w },
   ];
