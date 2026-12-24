@@ -2,9 +2,14 @@
 import { computed, ref } from 'vue';
 import { materialsOf, type FinishedSurface, type Material } from '../lib/tiles';
 import { lengthText } from '../lib/units';
+import { openingHeight } from '../lib/walls/openings';
+import { effectiveScale } from '../lib/wiring';
+import { MATERIALS, PLAIN, archOf, glassSize, typeOf } from '../lib/windows';
 import { useEditor } from '../stores/editor';
+import type { WindowType } from '../types';
 import AppAlert from './ui/AppAlert.vue';
 import ChoiceGroup from './ui/ChoiceGroup.vue';
+import WindowPicture from './WindowPicture.vue';
 
 /** What the finishes of all walls, floors and ceilings take: tiles to buy, and surfaces. */
 const ed = useEditor();
@@ -33,6 +38,24 @@ const doors = computed(() => {
   }
   return [...count.values()];
 });
+/** Windows by type; those without one by size. */
+const windows = computed(() => {
+  const found = new Map<string, { key: string; type?: WindowType; look: Pick<WindowType, 'layout' | 'profile' | 'inside' | 'outside' | 'panes'>; width: number; height: number; n: number; rough: boolean }>();
+  for (const f of floors.value) for (const o of f.design.openings) {
+    if (o.type !== 'window') continue;
+    const type = typeOf(o, ed.windowTypes);
+    const [width, height] = type ? [type.width, type.height] : [o.width * effectiveScale(f), openingHeight(o)];
+    const key = type?.id ?? `${width.toFixed(2)} ${height.toFixed(2)} ${!f.scale}`;
+    const known = found.get(key);
+    if (known) known.n++;
+    else found.set(key, { key, type, look: type ?? PLAIN, width, height, n: 1, rough: !type && !f.scale });
+  }
+  const names = new Intl.Collator(undefined, { numeric: true });
+  return [...found.values()]
+    .map((x) => ({ ...x, glass: glassSize({ ...x.look, width: x.width, height: x.height, arch: x.type?.arch }) }))
+    .sort((a, b) => Number(!!b.type) - Number(!!a.type) || names.compare(a.type?.name ?? '', b.type?.name ?? '') || b.n - a.n);
+});
+const allGlass = computed(() => windows.value.reduce((sum, x) => sum + x.glass * x.n, 0));
 /** Walls, floors and ceilings apart, those that there are. */
 const sizesOf = (m: Material) => [{ label: 'Walls', size: m.walls }, { label: 'Floors', size: m.floors }, { label: 'Ceilings', size: m.ceilings }].filter((x) => x.size > 0);
 const lines = computed(() => {
@@ -84,6 +107,18 @@ const len = (m: number) => lengthText(m, ed.prefs.units);
   <section v-if="doors.length" class="panel">
     <h3>Access doors in ceilings</h3>
     <dl class="values"><div v-for="{ size, color, n } in doors" :key="`${size} ${color}`"><dt>{{ size }}<template v-if="color"> <i class="swatch" :style="{ '--c': color }"></i>{{ color }}</template></dt><dd>{{ n }}</dd></div></dl>
+  </section>
+  <section v-if="windows.length" class="panel">
+    <h3>Windows</h3>
+    <div v-for="x in windows" :key="x.key" class="window-row">
+      <span class="thumb"><WindowPicture :look="x.look" :width="x.width" :height="x.height" :arch="x.type && archOf(x.type)" :room="[50, 50]" /></span>
+      <span>
+        <strong>{{ x.type?.name ?? 'No type yet' }}</strong> · {{ x.n }} {{ x.n === 1 ? 'piece' : 'pieces' }}<br />
+        {{ x.rough ? '≈ ' : '' }}{{ len(x.width) }} × {{ len(x.height) }}<br />
+        <span class="hint"><template v-if="x.type">{{ MATERIALS[x.type.material].label }}, {{ x.type.panes === 3 ? 'triple' : 'double' }} glass, </template>{{ x.glass.toFixed(2) }} m² glass each</span>
+      </span>
+    </div>
+    <dl class="values"><div><dt>All glass</dt><dd>{{ allGlass.toFixed(1) }} m²</dd></div></dl>
   </section>
   <section v-if="tiles.length" class="panel">
     <p class="hint">Pieces are cut from leftovers where they fit, with 3 mm for the saw. Floors go on to the middle of a doorway. Sides of window and door openings are not included.</p>

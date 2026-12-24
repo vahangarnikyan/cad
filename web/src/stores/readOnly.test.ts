@@ -51,6 +51,12 @@ describe('a read-only project', () => {
     ed.addWallSegment({ x: 0, y: 0 }, { x: 0, y: 300 }, 10);
     ed.placeElement('socket', { x: 5, y: 5 }, 0);
     ed.addOpening({ type: 'door', wall: 'w', seg: 0, pos: 100, width: 80 });
+    ed.addOpening({ type: 'window', wall: 'w', seg: 0, pos: 100, width: 80 });
+    ed.project!.floors[0].design.openings.push({ id: 'n', type: 'window', wall: 'w', seg: 0, pos: 100, width: 80 });
+    ed.changeWindow('n', { inside: '#ff0000' });
+    ed.separateWindow('n');
+    ed.removeUnusedWindowTypes();
+    ed.project!.floors[0].design.openings.pop();
     ed.addDimension({ a: { x: 0, y: 0 }, b: { x: 9, y: 9 }, dir: 'x', off: 0 });
     ed.addSeparatorPiece({ x: 0, y: 0 }, { x: 9, y: 9 });
     ed.addColumn({ x: 50, y: 50, rot: 0 });

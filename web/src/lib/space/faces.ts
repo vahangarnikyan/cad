@@ -1,4 +1,5 @@
 import type { Pt3 } from '../../types';
+import { archAt, archSteps } from '../arch';
 import type { Face } from '../walls/faces';
 
 /** A piece of a wall face: along it from its start, and up, in meters. */
@@ -7,6 +8,30 @@ export interface Panel {
   to: number;
   bottom: number;
   top: number;
+  /** Next to an arch: where its lower edge is at both ends. bottom is the lower one of them. */
+  slant?: [number, number];
+}
+/** The heights of its lower edge at from and to. */
+export const footOf = (p: Panel): [number, number] => p.slant ?? [p.bottom, p.bottom];
+export const panelSize = (p: Panel) => (p.to - p.from) * (p.top - (footOf(p)[0] + footOf(p)[1]) / 2);
+/** The part of a panel within a rectangle. One with a slanted edge may fall apart in several. */
+export function cutPanel(p: Panel, by: Panel): Panel[] {
+  const [from, to, bottom, top] = [Math.max(p.from, by.from), Math.min(p.to, by.to), Math.max(p.bottom, by.bottom), Math.min(p.top, by.top)];
+  if (to - from <= 1e-6 || top - bottom <= 1e-6) return [];
+  if (!p.slant) return [{ from, to, bottom, top }];
+  const [a, b] = p.slant;
+  const at = (x: number) => a + ((b - a) * (x - p.from)) / (p.to - p.from);
+  // Where the edge enters and leaves the rectangle.
+  const turns = [bottom, top].map((y) => p.from + ((y - a) * (p.to - p.from)) / (b - a)).filter((x) => x > from + 1e-9 && x < to - 1e-9);
+  const xs = [from, ...turns.sort((x, y) => x - y), to];
+  return xs.slice(1).flatMap((x2, i): Panel[] => {
+    const x1 = xs[i];
+    const [y1, y2, mid] = [at(x1), at(x2), at((x1 + x2) / 2)];
+    if (x2 - x1 <= 1e-6 || mid >= top - 1e-9) return [];
+    if (mid <= bottom + 1e-9) return [{ from: x1, to: x2, bottom, top }];
+    const foot: [number, number] = [Math.min(top, Math.max(bottom, y1)), Math.min(top, Math.max(bottom, y2))];
+    return [{ from: x1, to: x2, bottom: Math.min(...foot), top, slant: foot }];
+  });
 }
 
 /** Where it is highest, in meters. */
@@ -28,15 +53,21 @@ export function facePanels(face: Pick<Face, 'a' | 'b' | 'openings' | 'tops'>, sc
     add(at, from, 0, height);
     add(from, to, 0, o.bottom);
     add(from, to, o.top, height);
+    if (o.arch) {
+      const arch = { width: o.arch.width * scale, height: o.top - o.bottom, rise: o.arch.rise };
+      const start = o.arch.from * scale;
+      const steps = archSteps(arch.width, arch.rise);
+      for (let i = 0; i + 1 < steps.length; i++) {
+        const slant: [number, number] = [o.bottom + archAt(arch, steps[i]), o.bottom + archAt(arch, steps[i + 1])];
+        out.push(...cutPanel({ from: start + steps[i], to: start + steps[i + 1], bottom: Math.min(...slant), top: o.top, slant }, { from, to, bottom: 0, top: o.top }));
+      }
+    }
     at = to;
   }
   add(at, length, 0, height);
   if (face.tops.length === 1) return out;
   return out.flatMap((p) =>
-    face.tops.flatMap((t) => {
-      const part = { from: Math.max(p.from, t.from * scale), to: Math.min(p.to, t.to * scale), bottom: p.bottom, top: Math.min(p.top, t.top) };
-      return part.to - part.from > 1e-4 && part.top - part.bottom > 1e-4 ? [part] : [];
-    }),
+    face.tops.flatMap((t) => cutPanel(p, { from: t.from * scale, to: t.to * scale, bottom: 0, top: t.top }).filter((part) => part.to - part.from > 1e-4 && part.top - part.bottom > 1e-4)),
   );
 }
 
@@ -50,5 +81,6 @@ export function hitFace(face: Pick<Face, 'a' | 'b' | 'normal'>, panels: Panel[],
   const length = Math.hypot(face.b.x - face.a.x, face.b.y - face.a.y);
   const along = ((eye.x + way.x * t - a.x) * (face.b.x - face.a.x) + (eye.y + way.y * t - a.y) * (face.b.y - face.a.y)) / length;
   const z = eye.z + way.z * t;
-  return panels.some((p) => along >= p.from && along <= p.to && z >= p.bottom && z <= p.top) ? t : null;
+  const over = (p: Panel) => !p.slant || z >= p.slant[0] + ((p.slant[1] - p.slant[0]) * (along - p.from)) / (p.to - p.from);
+  return panels.some((p) => along >= p.from && along <= p.to && z >= p.bottom && z <= p.top && over(p)) ? t : null;
 }

@@ -42,11 +42,55 @@ export interface Opening {
   sill?: number | null;
   /** Doors: width of the frame at each side, inside the opening, in meters; null/undefined uses the default. */
   frame?: number | null;
-  /** Doors: opens to the other side of the wall / is hinged at the other edge. Roller doors: the same for where the motor is. */
+  /** Windows: id of a WindowType in the project's settings; its width, height and arch are kept here as well. Without it, a plain window. */
+  windowType?: string;
+  /** Windows: how much higher the middle of the top is than its ends, in meters. */
+  arch?: number;
+  /** Doors: opens to the other side of the wall / is hinged at the other edge. Roller doors: the same for where the motor is. Windows: the inside is on the other side. */
   flipSide?: boolean;
   flipHinge?: boolean;
   /** Roller doors: moved by hand, so there is no motor to connect. */
   manual?: boolean;
+}
+/**
+ * How a section of a window opens. left, right: hinged there, as seen from inside. turnLeft, turnRight: the same, and it tilts.
+ * tilt: hinged at the bottom. top: hinged at the top. slideLeft, slideRight: where it moves to.
+ */
+export type WindowOpens = 'fixed' | 'left' | 'right' | 'turnLeft' | 'turnRight' | 'tilt' | 'top' | 'slideLeft' | 'slideRight';
+/** panel: no glass, but a board in the color of the frame. */
+export type WindowGlass = 'clear' | 'frosted' | 'tinted' | 'panel';
+export interface WindowSection {
+  opens: WindowOpens;
+  outward?: boolean;
+  glass: WindowGlass;
+  noHandle?: boolean;
+}
+/** Parts next to each other (x, from the left as seen from inside) or above each other (y, from the top). sizes: the share that each takes, 1 together. */
+export interface WindowSplit {
+  dir: 'x' | 'y';
+  sizes: number[];
+  parts: WindowPart[];
+}
+export type WindowPart = WindowSection | WindowSplit;
+export type WindowMaterial = 'pvc' | 'aluminium' | 'wood';
+/** What windows that are the same have in common; a change to it changes them all. Lengths in meters. */
+export interface WindowType {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  /** How much higher the middle of the top is than its ends; without it, the top is straight. */
+  arch?: number;
+  layout: WindowPart;
+  material: WindowMaterial;
+  inside: string;
+  outside: string;
+  /** Width of the frame and of the bars, as seen from the front. */
+  profile: number;
+  panes: 2 | 3;
+  /** A board on the sill inside, and a ledge outside. */
+  board?: boolean;
+  ledge?: boolean;
 }
 /** A line that divides an open space into areas. It is no part of the building: only areas know about it. */
 export interface Separator {
@@ -376,7 +420,7 @@ export interface Project {
   id: string;
   name: string;
   type: ProjectType;
-  settings: { wiring?: Partial<WiringSettings>; slabThickness?: number; /** The floor at level 0; without it, the lowest one. */ groundFloor?: string; /** Textures that are tiles, by the id of the texture. */ tiles?: Record<string, TileSetup> };
+  settings: { wiring?: Partial<WiringSettings>; slabThickness?: number; /** The floor at level 0; without it, the lowest one. */ groundFloor?: string; /** Textures that are tiles, by the id of the texture. */ tiles?: Record<string, TileSetup>; windows?: WindowType[] };
   plot_file: string | null;
   plot_width: number | null;
   plot_height: number | null;

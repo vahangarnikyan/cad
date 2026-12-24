@@ -1,10 +1,12 @@
-import type { Floor, Pt } from '../../types';
+import type { Floor, Pt, WindowType } from '../../types';
+import { archSteps, archAt } from '../arch';
 import { region, sizeOf, without, type Region } from '../regions';
 import { beamShapes, columnRegions, underBeams } from '../structure';
 import { buildJoints, wallOutlines } from '../walls/joints';
-import { doorFrame, openingHeight, openingSill, placeOpenings, type PlacedOpening } from '../walls/openings';
+import { doorFrame, openingArch, openingHeight, openingSill, placeOpenings, type PlacedOpening } from '../walls/openings';
 import { effectiveScale } from '../wiring';
-import { toMeters, type Prism, type Solid } from './place';
+import { GLASS_COLOR, shapeOf, typeOf } from '../windows';
+import { toMeters, type Plate, type Prism, type Solid } from './place';
 
 /** Smaller leftovers are not worth drawing, in meters or m². */
 const THIN = 1e-4;
@@ -20,7 +22,7 @@ function clip(outline: Pt[], dir: Pt, d: number): Pt[] {
   });
 }
 
-/** Every wall, in pieces around its doors and windows: beside them, under the sill, and above. Columns are cut out, and under a beam it ends at that. */
+/** Every wall, in pieces around its doors and windows: beside them, under the sill, and above. What is between an arch and the top of its window is in wallArches. Columns are cut out, and under a beam it ends at that. */
 export function wallPrisms(floor: Floor): Prism[] {
   const { walls, openings } = floor.design;
   const scale = effectiveScale(floor);
@@ -83,6 +85,83 @@ export function beamPrisms(floor: Floor): Prism[] {
   return out;
 }
 
+/** Where a window is, in meters: its origin is its lower left corner as seen from inside. */
+interface WindowSpot {
+  width: number;
+  height: number;
+  /** Of the wall. */
+  depth: number;
+  at: Pick<Plate, 'x' | 'y' | 'z' | 'angle'>;
+}
+function windowSpot({ opening, seg, mid, width: drawn }: PlacedOpening, scale: number, ceiling: number): WindowSpot | null {
+  const width = drawn * scale;
+  const z = Math.max(0, openingSill(opening));
+  const height = Math.min(openingHeight(opening), ceiling - z);
+  if (height <= THIN || width <= THIN) return null;
+  // Without flipSide, the inside is where depth goes to, and there the wall runs from left to right.
+  const angle = Math.atan2(seg.b.y - seg.a.y, seg.b.x - seg.a.x) + (opening.flipSide ? Math.PI : 0);
+  const center = toMeters(mid, scale);
+  return { width, height, depth: seg.thickness * scale, at: { x: center.x - (Math.cos(angle) * width) / 2, y: center.y - (Math.sin(angle) * width) / 2, z, angle } };
+}
+const placedWindows = (floor: Floor) => placeOpenings(floor.design.openings.filter((o) => o.type === 'window'), floor.design.walls);
+
+/** The parts of walls in the upper corners of windows with an arch. */
+export function wallArches(floor: Floor): Omit<Plate, 'color'>[] {
+  const scale = effectiveScale(floor);
+  return placedWindows(floor).flatMap((o) => {
+    const spot = windowSpot(o, scale, floor.ceiling_height);
+    if (!spot) return [];
+    const { width, height, depth, at } = spot;
+    const arch = { width, height, rise: openingArch(o.opening, width, height) };
+    if (arch.rise <= THIN) return [];
+    const curve = archSteps(width, arch.rise).map((x) => ({ x, y: archAt(arch, x) }));
+    const half = (curve.length - 1) / 2;
+    return [
+      { ...at, outline: [...curve.slice(0, half + 1), { x: 0, y: height }], from: -depth / 2, to: depth / 2 },
+      { ...at, outline: [...curve.slice(half), { x: width, y: height }], from: -depth / 2, to: depth / 2 },
+    ];
+  });
+}
+
+/** How far parts of a window are from the middle of the wall, in meters: inside is more than 0. */
+const FRAME = 0.035;
+const SASH = { back: -0.022, front: 0.048 };
+const PANE = { 2: 0.012, 3: 0.02 };
+const GRIP = '#8f989c';
+/** Windows, closed: frames, sashes, glass, handles, sill boards and ledges. */
+export function windowPlates(floor: Floor, types: WindowType[] | undefined): Plate[] {
+  const scale = effectiveScale(floor);
+  return placedWindows(floor).flatMap((o): Plate[] => {
+    const type = typeOf(o.opening, types);
+    const spot = type && windowSpot(o, scale, floor.ceiling_height);
+    if (!spot) return [];
+    const { width, height, depth, at } = spot;
+    const { outline, sections } = shapeOf(o.opening, types, width, height);
+    const plate = (color: string, outline: Pt[], from: number, to: number, holes?: Pt[][], opacity?: number): Plate => ({ ...at, color, outline, from, to, ...(holes && { holes }), ...(opacity && { opacity }) });
+    /** Its two halves, each in its own color. */
+    const both = (outline: Pt[], from: number, to: number, holes?: Pt[][]) => [plate(type.outside, outline, from, 0, holes), plate(type.inside, outline, 0, to, holes)];
+    const box = (x1: number, x2: number, y1: number, y2: number): Pt[] => [{ x: x1, y: y1 }, { x: x2, y: y1 }, { x: x2, y: y2 }, { x: x1, y: y2 }];
+    // In a thin wall it does not stick out.
+    const thick = Math.min(FRAME, Math.max(0.01, depth / 2));
+    const out = both(outline, -thick, thick, sections.map((s) => s.outline));
+    for (const s of sections) {
+      const { opens, outward, glass, } = s.section;
+      const pane = PANE[type.panes];
+      if (opens !== 'fixed') out.push(...both(s.outline, outward ? -SASH.front : SASH.back, outward ? -SASH.back : SASH.front, [s.glass]));
+      if (glass === 'panel') out.push(...both(s.glass, -pane, pane));
+      else out.push(plate(GLASS_COLOR[glass].color, s.glass, -pane, pane, undefined, GLASS_COLOR[glass].opacity));
+      const face = outward ? -SASH.back : SASH.front;
+      if (s.handle) out.push(plate(GRIP, box(s.handle.x1, s.handle.x2, s.handle.y1, s.handle.y2), face, face + 0.035));
+    }
+    // On the floor there is no sill.
+    if (at.z > THIN) {
+      if (type.board) out.push(plate(type.inside, box(0, width, 0, 0.025), thick, Math.max(depth / 2, thick) + 0.04));
+      if (type.ledge) out.push(plate(type.outside, box(0, width, 0, 0.012), -Math.max(depth / 2, thick) - 0.03, -thick));
+    }
+    return out;
+  });
+}
+
 const COLOR = { door: '#e0a06a', window: '#6cb8ee', roller: '#e38bb5' };
 const LEAF = 0.04;
 const GLASS = 0.02;
@@ -90,10 +169,10 @@ const GLASS = 0.02;
 const WINDOW_FRAME = 0.05;
 const ROLL = 0.3;
 
-/** Doors, windows and roller doors, closed. */
+/** Doors, windows without a type and roller doors, closed. */
 export function openingSolids(floor: Floor): Solid[] {
   const scale = effectiveScale(floor);
-  return placeOpenings(floor.design.openings, floor.design.walls).flatMap((o) => fill(o, scale, floor.ceiling_height));
+  return placeOpenings(floor.design.openings.filter((o) => !o.windowType), floor.design.walls).flatMap((o) => fill(o, scale, floor.ceiling_height));
 }
 function fill({ opening, seg, mid, width: drawn }: PlacedOpening, scale: number, ceiling: number): Solid[] {
   const width = drawn * scale;

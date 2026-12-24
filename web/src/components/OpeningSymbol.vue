@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { doorFrame, type PlacedOpening } from '../lib/walls/openings';
+import { planOf } from '../lib/windows';
+import type { WindowType } from '../types';
 
-/** scale: meters per plan unit. grab: smallest depth of the clickable area, in plan units. */
-const props = defineProps<{ at: PlacedOpening; scale: number; grab: number }>();
+/** scale: meters per plan unit. grab: smallest depth of the clickable area, in plan units. type: of a window that has one. */
+const props = defineProps<{ at: PlacedOpening; scale: number; grab: number; type?: WindowType }>();
 
 const w = computed(() => props.at.width);
 const t = computed(() => props.at.seg.thickness);
@@ -25,6 +27,35 @@ const leaves = computed(() => {
   return [leaf(o.flipHinge ? 1 : -1, clear)];
 });
 
+/** Windows: the bars between sections, and how those open: a sash that swings, or an arrow. */
+const sashes = computed(() => {
+  if (props.at.opening.type !== 'window' || !props.type) return null;
+  const side = props.at.opening.flipSide ? -1 : 1;
+  // From inside, left is where the wall starts, or where it ends when the inside is on the other side.
+  const x = (share: number) => side * (share - 0.5) * w.value;
+  const parts = planOf(props.type.layout);
+  const thick = Math.min(props.type.profile / props.scale, w.value / 8);
+  const marks = parts.flatMap(({ from, to, section: { opens, outward } }) => {
+    const out = outward ? -side : side;
+    const size = (to - from) * w.value;
+    if (opens === 'left' || opens === 'turnLeft' || opens === 'right' || opens === 'turnRight') {
+      const left = opens === 'left' || opens === 'turnLeft';
+      const hinge = x(left ? from : to);
+      const way = (left ? 1 : -1) * side;
+      const face = (out * t.value) / 2;
+      return [`M ${hinge} ${face} v ${out * size} A ${size} ${size} 0 0 ${way === -out ? 1 : 0} ${hinge + way * size} ${face}`];
+    }
+    if (opens === 'slideLeft' || opens === 'slideRight') {
+      const way = (opens === 'slideLeft' ? -1 : 1) * side;
+      const [mid, y, head] = [x((from + to) / 2), side * (t.value / 2 + 0.07 / props.scale), Math.min(size / 6, 0.07 / props.scale)];
+      const end = mid + (way * size) / 4;
+      return [`M ${mid - (way * size) / 4} ${y} H ${end} M ${end - way * head} ${y - head} L ${end} ${y} L ${end - way * head} ${y + head}`];
+    }
+    return [];
+  });
+  return { bars: parts.slice(1).map((p) => x(p.from) - thick / 2), thick, marks };
+});
+
 /** Roller doors: the box with the rolled-up curtain, on the side of the motor, and the end that the motor is at. */
 const roll = computed(() => {
   const o = props.at.opening;
@@ -42,6 +73,10 @@ const roll = computed(() => {
     <line :x1="w / 2" :y1="-t / 2" :x2="w / 2" :y2="t / 2" />
     <template v-if="at.opening.type === 'window'">
       <line v-for="k in [-0.5, -0.12, 0.12, 0.5]" :key="k" :x1="-w / 2" :y1="k * t" :x2="w / 2" :y2="k * t" />
+      <template v-if="sashes">
+        <rect v-for="(x, i) in sashes.bars" :key="`b${i}`" class="bar" :x="x" :y="-t * 0.3" :width="sashes.thick" :height="t * 0.6" />
+        <path v-for="(d, i) in sashes.marks" :key="`m${i}`" class="sash" :d="d" />
+      </template>
     </template>
     <template v-if="frame">
       <rect class="frame" :x="-w / 2" :y="-t / 2" :width="frame" :height="t" />

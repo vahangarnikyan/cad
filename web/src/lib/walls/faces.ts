@@ -5,10 +5,10 @@ import { ringsOf, stretchesInside } from '../regions';
 import { beamShapes, columnSides } from '../structure';
 import { effectiveScale } from '../wiring';
 import { buildJoints, wallOutlines } from './joints';
-import { facePanels, heightOf } from '../space/faces';
+import { facePanels, heightOf, panelSize } from '../space/faces';
 import { SAME, wallSegments } from './model';
 import { findMount } from './mounts';
-import { openingHeight, openingSill, placeOpenings, type PlacedOpening } from './openings';
+import { openingArch, openingHeight, openingSill, placeOpenings, type PlacedOpening } from './openings';
 
 /**
  * One side of a wall as seen from one area, or from outside, from corner to corner. Never saved: faces follow from
@@ -42,6 +42,8 @@ export interface FaceOpening {
   to: number;
   bottom: number;
   top: number;
+  /** For a top that is higher in the middle: where all of the opening starts and how wide it is, in plan units, and by how much, in meters. */
+  arch?: { from: number; width: number; rise: number };
 }
 
 /** Outlines are grown and shrunk again, so they are a little off, in plan units. */
@@ -80,7 +82,8 @@ export function wallFaces(floor: Floor, areas: Area[]): Face[] {
         const to = Math.min(length, Math.max(...ends));
         const bottom = Math.max(0, openingSill(at.opening));
         const top = Math.min(bottom + openingHeight(at.opening), floor.ceiling_height);
-        return to - from > SAME && top > bottom ? [{ at, from, to, bottom, top }] : [];
+        const rise = openingArch(at.opening, at.width * scale, top - bottom);
+        return to - from > SAME && top > bottom ? [{ at, from, to, bottom, top, ...(rise && { arch: { from: Math.min(...ends), width: at.width, rise } }) }] : [];
       });
       const key = [a, b].map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
       return [{ key, area, a, b, normal, segs: on, openings: holes.sort((x, y) => x.from - y.from), tops: topsOf(a, b, normal, covers, floor.ceiling_height, on.every((s) => !s.thickness)) }];
@@ -212,7 +215,7 @@ export function faceSize(face: Face, floor: Floor): FaceSize {
   // The sides of columns have none.
   const thick = face.segs.filter((s) => s.thickness > 0).map((s) => s.thickness * scale);
   const gross = face.tops.reduce((sum, t) => sum + (t.to - t.from) * scale * t.top, 0);
-  const net = facePanels(face, scale).reduce((sum, p) => sum + (p.to - p.from) * (p.top - p.bottom), 0);
+  const net = facePanels(face, scale).reduce((sum, p) => sum + panelSize(p), 0);
   return { length, height: heightOf(face), thickness: thick.length ? [Math.min(...thick), Math.max(...thick)] : null, gross, net };
 }
 

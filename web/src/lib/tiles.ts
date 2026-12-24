@@ -2,8 +2,8 @@ import type { Floor, Look, Project, TileSetup } from '../types';
 import { ceilingSize, stepPanel, stepSize, type CeilingSheet, type CeilingStep } from './ceilings';
 import { cutter, reachOf, type Ground, type Laid } from './flooring';
 import { canCount, tileGrid, type Piece, type Rect } from './patterns';
-import { overlap, panelRect, type Side } from './space/coats';
-import { facePanels, heightOf, type Panel } from './space/faces';
+import { panelRect, rectPanel, type Side } from './space/coats';
+import { cutPanel, facePanels, heightOf, panelSize, type Panel } from './space/faces';
 import type { Face } from './walls/faces';
 import { effectiveScale } from './wiring';
 
@@ -29,8 +29,8 @@ type Placed = NonNullable<Look['texture']>;
 export const tileSize = (width: number, ratio: number, { across, down }: Pick<TileSetup, 'across' | 'down'>): Piece => ({ w: width / across, h: (width * ratio) / down });
 
 /** Parts that hang together, each as the rectangle around it: that is what has to come out of one tile. */
-function joined(parts: Rect[]): (Rect & { size: number })[] {
-  const groups: Rect[][] = [];
+function joined(parts: (Rect & { size: number })[]): (Rect & { size: number })[] {
+  const groups: (typeof parts)[] = [];
   const touch = (a: Rect, b: Rect) => {
     const x = Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1);
     const y = Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1);
@@ -41,17 +41,15 @@ function joined(parts: Rect[]): (Rect & { size: number })[] {
     for (const g of near) groups.splice(groups.indexOf(g), 1);
     groups.push([part, ...near.flat()]);
   }
-  return groups.map((g) => ({ x1: Math.min(...g.map((r) => r.x1)), x2: Math.max(...g.map((r) => r.x2)), y1: Math.min(...g.map((r) => r.y1)), y2: Math.max(...g.map((r) => r.y2)), size: g.reduce((sum, r) => sum + (r.x2 - r.x1) * (r.y2 - r.y1), 0) }));
+  return groups.map((g) => ({ x1: Math.min(...g.map((r) => r.x1)), x2: Math.max(...g.map((r) => r.x2)), y1: Math.min(...g.map((r) => r.y1)), y2: Math.max(...g.map((r) => r.y2)), size: g.reduce((sum, r) => sum + r.size, 0) }));
 }
 
 /** The tiles on one wall face. panels: the face without its doors and windows. joint: between two tiles; the first one lies against its corner. */
 export function layTiles(face: Side, panels: Panel[], t: Placed, tile: Piece, length: number, height: number, joint = 0): Layout {
-  const free = panels.map((p) => panelRect(face, p, length));
-  const cut = (c: Rect) =>
-    joined(free.flatMap((r) => {
-      const part = overlap(r, c);
-      return part ? [part] : [];
-    }));
+  const cut = (c: Rect) => {
+    const cell = rectPanel(face, c, length);
+    return joined(panels.flatMap((p) => cutPanel(p, cell).map((part) => ({ ...panelRect(face, part, length), size: panelSize(part) }))));
+  };
   return lay(tileGrid(t, tile, length, height, joint), { x1: 0, x2: length, y1: 0, y2: height }, cut);
 }
 /** The tiles on the floor of an area or on a flat ceiling, cut to its shape. Of a slanted piece, the rectangle around it has to come out of one tile. */
@@ -197,7 +195,7 @@ export function materialsOf(list: FinishedSurface[], setups: Project['settings']
     const height = heightOf(face);
     const length = Math.hypot(face.b.x - face.a.x, face.b.y - face.a.y) * scale;
     const panels = facePanels(face, scale);
-    line.walls += panels.reduce((sum, p) => sum + (p.to - p.from) * (p.top - p.bottom), 0);
+    line.walls += panels.reduce((sum, p) => sum + panelSize(p), 0);
     if (counted) line.layouts.push(layTiles(face, panels, t, tile, length, height, setup?.joint));
   }
   return [...out.values()]

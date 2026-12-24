@@ -12,6 +12,8 @@ export const OPENING_DEFAULTS = {
 };
 export const openingHeight = (o: Opening) => o.height ?? OPENING_DEFAULTS[o.type].height;
 export const openingSill = (o: Opening) => (o.type !== 'window' ? 0 : o.sill ?? OPENING_DEFAULTS.window.sill);
+/** How much higher the middle of its top is than the ends, in meters. width, height: as drawn, if that differs. */
+export const openingArch = (o: Opening, width: number, height = openingHeight(o)) => (o.type === 'window' && o.arch ? Math.max(0, Math.min(o.arch, width / 2, height - 0.05)) : 0);
 /**
  * Width of the frame at each side of a door, in plan units; at most a quarter of the opening, so that a leaf is left.
  * scale: meters per plan unit. width: the opening as drawn, if that differs.
@@ -96,8 +98,8 @@ export function carryOpenings(openings: Opening[], before: Wall[], after: Wall[]
     const len = lengthOf(at.seg);
     const pos = o.width >= len ? len / 2 : clamp(at.pos, o.width / 2, len - o.width / 2);
     const next: Opening = { ...o, wall: at.seg.wall.id, seg: at.seg.index, pos };
-    // Seen along a reversed wall, both sides have swapped: flip the door so that it looks the same.
-    if (at.flipped && o.type !== 'window') Object.assign(next, { flipSide: !o.flipSide, flipHinge: !o.flipHinge });
+    // Seen along a reversed wall, both sides have swapped: flip it so that it looks the same.
+    if (at.flipped) Object.assign(next, { flipSide: !o.flipSide, ...(o.type !== 'window' && { flipHinge: !o.flipHinge }) });
     return [next];
   });
 }

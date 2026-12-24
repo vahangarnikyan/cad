@@ -10,11 +10,11 @@ import { hitCeiling, stepPanel, type CeilingSheet, type CeilingStep } from '../l
 import { groundFloor, linedUp, wiredDesign } from '../lib/risers';
 import { spaceCables, type SpaceCable } from '../lib/space/cables';
 import { elementSolids } from '../lib/space/elements';
-import { floorOffset, toMeters, type Prism, type Solid, type SpaceLayer } from '../lib/space/place';
+import { floorOffset, toMeters, type Plate, type Prism, type Solid, type SpaceLayer } from '../lib/space/place';
 import { panelPoints, rimPanels, rowPanels, startsLeft, texturePoint, withJoints, type Side } from '../lib/space/coats';
-import { facePanels, heightOf, hitFace, type Panel } from '../lib/space/faces';
+import { facePanels, footOf, heightOf, hitFace, type Panel } from '../lib/space/faces';
 import { slabPrisms } from '../lib/space/slabs';
-import { beamPrisms, columnPrisms, openingSolids, wallPrisms } from '../lib/space/walls';
+import { beamPrisms, columnPrisms, openingSolids, wallArches, wallPrisms, windowPlates } from '../lib/space/walls';
 import { canCount, tileGrid } from '../lib/patterns';
 import { JOINT_COLOR, tileSize } from '../lib/tiles';
 import { effectiveScale } from '../lib/wiring';
@@ -66,6 +66,8 @@ interface Part {
   prisms: { kind: PrismKind; list: Prism[] }[];
   ceilings: { scale: number; list: (Pick<CeilingSheet, 'level' | 'thickness' | 'regions'> & { steps: Upright[] })[]; doors: Pick<Hatch, 'leaf' | 'level' | 'thickness'>[] };
   solids: Solid[];
+  arches: Omit<Plate, 'color'>[];
+  windows: Plate[];
   cables: SpaceCable[];
 }
 const buildings = computed<Part[]>(() =>
@@ -80,6 +82,8 @@ const buildings = computed<Part[]>(() =>
     ],
     ceilings: { scale: effectiveScale(f), list: ed.ceilingsOf(f).filter((c) => !c.shaft).map(({ level, thickness, laid, steps }) => ({ level: thickness ? level : level - UNDER, thickness, regions: laid.regions, steps: steps.map(({ a, b, normal, bottom, top }) => ({ a, b, normal, bottom, top })) })), doors: ed.hatchesOf(f).map(({ leaf, level, thickness }) => ({ leaf, level, thickness })) },
     solids: openingSolids(f),
+    arches: wallArches(f),
+    windows: windowPlates(f, ed.windowTypes),
     cables: [],
   })),
 );
@@ -92,6 +96,8 @@ const wirings = computed<Part[]>(() => {
       floor: f.id,
       prisms: [],
       ceilings: { scale: 1, list: [], doors: [] },
+      arches: [],
+      windows: [],
       solids: elementSolids(f, design, ed.wiring, ed.view.symbolScale, ed.project!.settings.slabThickness),
       cables: spaceCables(f, design, ed.wiring, ed.routesOf(f, design)),
     };
@@ -122,6 +128,9 @@ const materials = {
   clearLowered: new THREE.MeshLambertMaterial({ color: '#d3dadc', transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide }),
   solid: new THREE.MeshLambertMaterial(),
   glass: new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.35, depthWrite: false }),
+  /** Windows have all their parts in one shape, with the colors in its points. */
+  window: new THREE.MeshLambertMaterial({ vertexColors: true }),
+  pane: new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, depthWrite: false }),
 };
 /** Of size 1, for everything that only differs in size and place. */
 const shapes = {
@@ -186,6 +195,28 @@ function ceilingMesh({ scale, list, doors }: Part['ceilings']) {
   for (const { leaf, level, thickness } of doors) board(leaf, level, thickness);
   group.userData = { kind: 'ceiling', layer: 'ceilings' };
   return group;
+}
+
+function plateGeometry({ x, y, z, angle, outline, holes = [], from, to }: Omit<Plate, 'color'>) {
+  const pathOf = (ring: Pt[]) => ring.map((p) => new THREE.Vector2(p.x, p.y));
+  const shape = new THREE.Shape(pathOf(outline));
+  shape.holes.push(...holes.map((h) => new THREE.Path(pathOf(h))));
+  return new THREE.ExtrudeGeometry(shape, { depth: to - from, bevelEnabled: false }).translate(0, 0, from).rotateY(-angle).translate(x, z, y);
+}
+function windowMeshes(list: Plate[]) {
+  return [list.filter((p) => !p.opacity), list.filter((p) => p.opacity)].flatMap((plates, i) => {
+    if (!plates.length) return [];
+    const parts = plates.map((p) => {
+      const geometry = plateGeometry(p);
+      const { r, g, b } = new THREE.Color(p.color);
+      const color = p.opacity ? [r, g, b, p.opacity] : [r, g, b];
+      return geometry.setAttribute('color', new THREE.Float32BufferAttribute(Array.from({ length: geometry.getAttribute('position').count }, () => color).flat(), color.length));
+    });
+    const mesh = new THREE.Mesh(mergeGeometries(parts), i ? materials.pane : materials.window);
+    for (const g of parts) g.dispose();
+    mesh.userData = { layer: 'openings', own: true };
+    return [mesh];
+  });
 }
 
 /** Many copies of one shape, each with its own place and color. */
@@ -258,7 +289,7 @@ function sheet(on: { scale: number; at: { x: number; y: number; z: number } }, {
   const grown = (along: number, up: number) => [along < 1e-6 ? along - grow.from : along > end - 1e-6 ? along + grow.to : along, up < 1e-6 ? up - grow.bottom : up];
   const dir = { x: (b.x - a.x) / length, y: (b.y - a.y) / length };
   const corner = (along: number, up: number) => [on.at.x + a.x * on.scale + dir.x * along + normal.x * lift, on.at.z + up, on.at.y + a.y * on.scale + dir.y * along + normal.y * lift];
-  const points = panels.flatMap((p) => [[p.from, p.bottom], [p.to, p.bottom], [p.to, p.top], [p.from, p.top]].map(([along, up]) => corner(...(grown(along, up) as [number, number]))));
+  const points = panels.flatMap((p) => [[p.from, footOf(p)[0]], [p.to, footOf(p)[1]], [p.to, p.top], [p.from, p.top]].map(([along, up]) => corner(...(grown(along, up) as [number, number]))));
   const order = startsLeft({ a, b, normal }) ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
   return new THREE.BufferGeometry()
     .setAttribute('position', new THREE.Float32BufferAttribute(points.flat(), 3))
@@ -654,7 +685,7 @@ function update() {
     drawn.delete(key);
   }
   for (const part of parts) {
-    const made = JSON.stringify([part.prisms, part.ceilings, part.solids, part.cables]);
+    const made = JSON.stringify([part.prisms, part.ceilings, part.solids, part.arches, part.windows, part.cables]);
     let known = drawn.get(part.key);
     if (known?.made !== made) {
       if (known) {
@@ -662,7 +693,13 @@ function update() {
         dispose(known.group);
       }
       const group = new THREE.Group();
-      group.add(...part.prisms.map((p) => prismMesh(p.kind, p.list)), ...solidMeshes(part.solids));
+      const walls = part.prisms.map((p) => prismMesh(p.kind, p.list));
+      for (const arch of part.arches) {
+        const mesh = new THREE.Mesh(plateGeometry(arch), materials.wall);
+        mesh.userData.own = true;
+        walls.find((g) => g.userData.kind === 'wall')!.add(mesh);
+      }
+      group.add(...walls, ...solidMeshes(part.solids), ...windowMeshes(part.windows));
       if (part.ceilings.list.length) group.add(ceilingMesh(part.ceilings));
       if (part.cables.length) group.add(...cableMeshes(part.cables));
       building.add(group);

@@ -34,6 +34,25 @@ export interface Solid {
   glass?: boolean;
 }
 
+/**
+ * A flat piece standing upright, such as a frame with its holes: an outline as seen from in front of it, x along and y up,
+ * that is as deep as from..to. x, y and z say where its origin is, and angle where its x points on the plan; depth goes
+ * to the side of (-sin, cos).
+ */
+export interface Plate {
+  x: number;
+  y: number;
+  z: number;
+  angle: number;
+  outline: Pt[];
+  holes?: Pt[][];
+  from: number;
+  to: number;
+  color: string;
+  /** For glass: how much of what is behind it is hidden, up to 1. */
+  opacity?: number;
+}
+
 export const toMeters = (p: Pt, scale: number): Pt => ({ x: p.x * scale, y: p.y * scale });
 
 /** Where the origin of a floor's plan lies, seen from the ground floor's. */

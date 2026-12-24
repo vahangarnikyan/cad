@@ -1,7 +1,7 @@
 import type { Finish, TileSetup } from '../../types';
 import type { Face } from '../walls/faces';
 import { tileGrid, type Piece, type Rect } from '../patterns';
-import type { Panel } from './faces';
+import { cutPanel, footOf, type Panel } from './faces';
 
 /** What is needed of a face, or of the step between two ceilings, to cover it. */
 export type Side = Pick<Face, 'a' | 'b' | 'normal'>;
@@ -47,26 +47,20 @@ export function withJoints(t: NonNullable<Finish['texture']>, ratio: number, set
 /** The texture points of the four corners of a panel: start and end at the bottom, then end and start at the top. */
 export function panelPoints(face: Side, panel: Panel, t: NonNullable<Finish['texture']>, ratio: number, length: number, height: number): [number, number][] {
   const right = (along: number) => (startsLeft(face) ? along : length - along);
-  return ([[panel.from, panel.bottom], [panel.to, panel.bottom], [panel.to, panel.top], [panel.from, panel.top]] as const).map(([along, up]) => texturePoint(t, ratio, length, height, right(along), up));
+  const [start, end] = footOf(panel);
+  return ([[panel.from, start], [panel.to, end], [panel.to, panel.top], [panel.from, panel.top]] as const).map(([along, up]) => texturePoint(t, ratio, length, height, right(along), up));
 }
 
 /** A panel as seen from in front of the face, from its lower left corner; and the other way round. */
 export const panelRect = (face: Side, p: Panel, length: number): Rect => (startsLeft(face) ? { x1: p.from, x2: p.to, y1: p.bottom, y2: p.top } : { x1: length - p.to, x2: length - p.from, y1: p.bottom, y2: p.top });
-const rectPanel = (face: Side, r: Rect, length: number): Panel => (startsLeft(face) ? { from: r.x1, to: r.x2, bottom: r.y1, top: r.y2 } : { from: length - r.x2, to: length - r.x1, bottom: r.y1, top: r.y2 });
-/** What two rectangles have in common, or null. */
-export function overlap(a: Rect, b: Rect): Rect | null {
-  const r = { x1: Math.max(a.x1, b.x1), x2: Math.min(a.x2, b.x2), y1: Math.max(a.y1, b.y1), y2: Math.min(a.y2, b.y2) };
-  return r.x2 - r.x1 > 1e-6 && r.y2 - r.y1 > 1e-6 ? r : null;
-}
+export const rectPanel = (face: Side, r: Rect, length: number): Panel => (startsLeft(face) ? { from: r.x1, to: r.x2, bottom: r.y1, top: r.y2 } : { from: length - r.x2, to: length - r.x1, bottom: r.y1, top: r.y2 });
+
 /** The panels of a face cut into the rows of a tile pattern, each with the texture moved as that row is. laid: the texture with its joints. */
 export function rowPanels(face: Side, panels: Panel[], t: NonNullable<Finish['texture']>, laid: NonNullable<Finish['texture']>, tile: Piece, setup: TileSetup, length: number, height: number): { panel: Panel; texture: NonNullable<Finish['texture']> }[] {
-  const rects = panels.map((p) => panelRect(face, p, length));
   return [...tileGrid(t, tile, length, height, setup.joint).bands({ x1: 0, x2: length, y1: 0, y2: height }, setup)].flatMap((band) => {
     const texture = { ...laid, x: laid.x + band.dx, y: laid.y + band.dy };
-    return rects.flatMap((r) => {
-      const part = overlap(r, band);
-      return part ? [{ panel: rectPanel(face, part, length), texture }] : [];
-    });
+    const within = rectPanel(face, band, length);
+    return panels.flatMap((p) => cutPanel(p, within).map((panel) => ({ panel, texture })));
   });
 }
 
@@ -81,9 +75,6 @@ export function rimPanels(panels: Panel[], length: number, tops: { from: number;
     { from: length - w, to: length, bottom: w, top: height - w },
   ];
   return strips.flatMap((s) =>
-    panels.flatMap((p) => {
-      const part = { from: Math.max(s.from, p.from), to: Math.min(s.to, p.to), bottom: Math.max(s.bottom, p.bottom), top: Math.min(s.top, p.top) };
-      return part.to - part.from > 1e-4 && part.top - part.bottom > 1e-4 ? [part] : [];
-    }),
+    panels.flatMap((p) => cutPanel(p, s).filter((part) => part.to - part.from > 1e-4 && part.top - part.bottom > 1e-4)),
   );
 }
