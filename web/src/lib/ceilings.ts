@@ -65,10 +65,19 @@ export function ceilingParts(floor: Floor): CeilingPart[] {
 /** Only the parts that are lowered: most floors have none, and then there is nothing to work out. */
 export const loweredParts = (floor: Floor) => (floor.design?.ceilings?.some((c) => c.drop > 0) ? ceilingParts(floor).filter((p) => p.drop > 0) : []);
 
-/** Tells how high the ceiling is above a place on the plan. */
-export function levelsOf(floor: Floor): (p: Pt) => number {
-  const parts = loweredParts(floor).map((p) => ({ rings: ringsOf(p.regions), level: p.level }));
-  return (p) => parts.find((x) => isInside(x.rings, p))?.level ?? floor.ceiling_height;
+/** How high the ceiling of a floor is. Worked out once for all that is asked at the same time. */
+export interface Levels {
+  /** Above a place on the plan. */
+  at: (p: Pt) => number;
+  /** How far the least lowered of the lowered parts is; null when none are. */
+  least: number | null;
+}
+export function levelsOf(floor: Floor): Levels {
+  const parts = loweredParts(floor).map((p) => ({ rings: ringsOf(p.regions), level: p.level, drop: p.drop }));
+  return {
+    at: (p) => parts.find((x) => isInside(x.rings, p))?.level ?? floor.ceiling_height,
+    least: parts.length ? Math.min(...parts.map((p) => p.drop)) : null,
+  };
 }
 /** In front of a wall, to be in the room and not in the wall, in plan units. */
 const BESIDE = 3;
@@ -99,7 +108,7 @@ export interface CeilingStep {
 export interface CeilingSheet extends CeilingPart {
   /** After the room it is over; numbered when that has several parts. */
   name: string;
-  /** What is seen of it, as from below: without the beams that come out of it. */
+  /** What is seen of it, as from below: without the beams that come out of it, and access doors. */
   laid: Laid;
   steps: CeilingStep[];
   /** The depth of the deepest beam over it that comes out below it, or 0. */
@@ -145,8 +154,8 @@ function stepsOf(part: CeilingPart, parts: CeilingPart[], solid: Region[], heigh
   });
 }
 
-/** All parts as they are built. areas: those of the floor. */
-export function ceilingSheets(floor: Floor, areas: Area[]): CeilingSheet[] {
+/** All parts as they are built. areas: those of the floor. doors: the access doors in it, see lib/hatches. */
+export function ceilingSheets(floor: Floor, areas: Area[], doors: Region[] = []): CeilingSheet[] {
   const scale = effectiveScale(floor);
   const parts = ceilingParts(floor);
   const solid = parts.some((p) => p.drop) ? [...wallOutlines(buildJoints(floor.design.walls)).map((w) => region(w.points)), ...columnRegions(floor.design.columns)] : [];
@@ -154,7 +163,7 @@ export function ceilingSheets(floor: Floor, areas: Area[]): CeilingSheet[] {
   const over = parts.map((p) => areaAt(areas, p.at)?.name ?? 'Ceiling');
   return parts.map((part, i) => {
     const out = beams.filter((b) => b.beam.depth > part.drop + 1e-6 && sizeOf(common(part.regions, [b.region])) * scale ** 2 > LEFTOVER / 10);
-    const regions = without(part.regions, out.map((b) => b.region));
+    const regions = without(part.regions, [...out.map((b) => b.region), ...doors]);
     const same = over.filter((name) => name === over[i]).length > 1;
     return {
       ...part,

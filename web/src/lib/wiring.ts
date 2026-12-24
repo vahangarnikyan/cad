@@ -1,4 +1,5 @@
 import type { CableType, El, ElKind, Floor, FloorDesign, Project, Pt, Pt3, Wire, WireKind, WiringSettings } from '../types';
+import { levelsOf, spotOf, type Levels } from './ceilings';
 import { isWireOut, socketCount } from './elements';
 import { dist, uid } from './geometry';
 import { clippedLength, planRoutes, type Routes } from './routing';
@@ -353,7 +354,10 @@ export function removeElement(design: FloorDesign, settings: WiringSettings, id:
   rebuildSwitchWires(design, settings);
 }
 
-export function elementHeight(el: El, settings: WiringSettings, floor: Floor) {
+/** Half the height of a junction box, which stays below the slab and above a lowered ceiling. */
+const HALF_BOX = 0.03;
+/** levels: when many are asked for, those of the floor. */
+export function elementHeight(el: El, settings: WiringSettings, floor: Floor, levels?: Levels) {
   if (el.height != null) return el.height;
   switch (el.kind) {
     case 'socket':
@@ -363,14 +367,17 @@ export function elementHeight(el: El, settings: WiringSettings, floor: Floor) {
     case 'main_box':
     case 'power_entry':
       return settings.mainBoxHeight;
-    case 'local_box':
-      return Math.max(floor.ceiling_height - settings.boxCeilingOffset, 0);
+    case 'local_box': {
+      const usual = Math.max(floor.ceiling_height - settings.boxCeilingOffset, 0);
+      const level = (levels ?? levelsOf(floor)).at(spotOf(el));
+      return level < floor.ceiling_height ? Math.min(floor.ceiling_height - HALF_BOX, Math.max(usual, level + HALF_BOX)) : usual;
+    }
     case 'light':
-      return isWireOut(el) ? WALL_LIGHT_HEIGHT : floor.ceiling_height;
+      return isWireOut(el) ? WALL_LIGHT_HEIGHT : (levels ?? levelsOf(floor)).at(el);
     case 'fan':
-      return Math.max(floor.ceiling_height - FAN_BELOW_CEILING, 0);
+      return Math.max((levels ?? levelsOf(floor)).at(spotOf(el)) - FAN_BELOW_CEILING, 0);
     case 'riser':
-      return routeHeight(settings, floor);
+      return routeHeight(settings, floor, levels);
     case 'roller_motor': {
       // At the top of its door.
       const door = floor.design.openings.find((o) => o.id === el.opening);
@@ -386,30 +393,33 @@ export function effectiveScale(floor: Pick<Floor, 'scale' | 'plan_width' | 'plan
   return long ? 15 / long : 0.01;
 }
 
-/** Height at which horizontal cable runs travel. */
-export const routeHeight = (settings: WiringSettings, floor: Floor) =>
-  settings.routing === 'ceiling' ? Math.max(floor.ceiling_height - settings.routeCeilingOffset, 0) : 0;
+/** Height at which horizontal cable runs travel: below the slab, and above every lowered ceiling. */
+export function routeHeight(settings: WiringSettings, floor: Floor, levels: Levels = levelsOf(floor)) {
+  if (settings.routing !== 'ceiling') return 0;
+  const below = levels.least === null ? settings.routeCeilingOffset : Math.min(settings.routeCeilingOffset, levels.least / 2);
+  return Math.max(floor.ceiling_height - below, 0);
+}
 
 /**
  * The cable's route in space: up (or down) from the fed element to the routing level,
  * along the plan route, then to the source. The plan view and any 3D view draw this same path.
  */
-export function wirePath3D(design: FloorDesign, wire: Wire, settings: WiringSettings, floor: Floor, routes?: Routes): Pt3[] {
+export function wirePath3D(design: FloorDesign, wire: Wire, settings: WiringSettings, floor: Floor, routes?: Routes, levels: Levels = levelsOf(floor)): Pt3[] {
   const a = byId(design, wire.from);
   const b = byId(design, wire.to);
   const flat = (routes ?? planRoutes(design, settings, effectiveScale(floor))).get(wire.id) ?? [];
   if (!a || !b || flat.length < 2) return [];
-  const z = routeHeight(settings, floor);
+  const z = routeHeight(settings, floor, levels);
   return [
-    { ...flat[0], z: elementHeight(a, settings, floor) },
+    { ...flat[0], z: elementHeight(a, settings, floor, levels) },
     ...flat.map((p) => ({ ...p, z })),
-    { ...flat[flat.length - 1], z: wire.through?.z ?? elementHeight(b, settings, floor) },
+    { ...flat[flat.length - 1], z: wire.through?.z ?? elementHeight(b, settings, floor, levels) },
   ];
 }
 
 /** Cable length in meters along the 3D route, plus slack. */
-export function wireLength(design: FloorDesign, wire: Wire, settings: WiringSettings, floor: Floor, routes?: Routes) {
-  const pts = wirePath3D(design, wire, settings, floor, routes);
+export function wireLength(design: FloorDesign, wire: Wire, settings: WiringSettings, floor: Floor, routes?: Routes, levels?: Levels) {
+  const pts = wirePath3D(design, wire, settings, floor, routes, levels);
   const scale = effectiveScale(floor);
   let total = 0;
   for (let i = 1; i < pts.length; i++) {
@@ -449,8 +459,9 @@ export function summarize(design: FloorDesign, settings: WiringSettings, floor: 
   }
   const lengths: Record<CableType, number> = { entry: 0, socket_feeder: 0, light_feeder: 0, socket: 0, motor: 0, light: 0, fan: 0, switch: 0 };
   const sizes = new Sizes();
+  const levels = levelsOf(floor);
   for (const w of design.wires) {
-    const length = wireLength(design, w, settings, floor, routes);
+    const length = wireLength(design, w, settings, floor, routes, levels);
     lengths[cableType(design, w)] += length;
     sizes.add({ cut: cableCut(design, w, settings), cores: cableCores(design, w, settings), length });
   }

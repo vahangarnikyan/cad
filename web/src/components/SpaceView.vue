@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { hitGround, inFrame, reachOf, rimOf, withinRect, type Ground, type Laid } from '../lib/flooring';
-import type { Region } from '../lib/regions';
+import { without, type Region } from '../lib/regions';
 import { hitCeiling, stepPanel, type CeilingSheet } from '../lib/ceilings';
 import { groundFloor, linedUp, wiredDesign } from '../lib/risers';
 import { spaceCables, type SpaceCable } from '../lib/space/cables';
@@ -62,7 +62,7 @@ interface Part {
   key: string;
   floor: string;
   prisms: { kind: PrismKind; list: Prism[] }[];
-  ceilings: { scale: number; list: Pick<CeilingSheet, 'level' | 'regions' | 'steps'>[] };
+  ceilings: { scale: number; list: Pick<CeilingSheet, 'level' | 'regions' | 'steps'>[]; doors: { region: Region; level: number }[] };
   solids: Solid[];
   cables: SpaceCable[];
 }
@@ -76,7 +76,7 @@ const buildings = computed<Part[]>(() =>
       { kind: 'column', list: columnPrisms(f) },
       { kind: 'beam', list: beamPrisms(f) },
     ],
-    ceilings: { scale: effectiveScale(f), list: ed.ceilingsOf(f).filter((c) => !c.shaft).map(({ level, drop, laid, steps }) => ({ level: drop ? level : level - UNDER, regions: laid.regions, steps })) },
+    ceilings: { scale: effectiveScale(f), list: ed.ceilingsOf(f).filter((c) => !c.shaft).map(({ level, drop, laid, steps }) => ({ level: drop ? level : level - UNDER, regions: laid.regions, steps })), doors: ed.hatchesOf(f).map(({ region, level }) => ({ region, level })) },
     solids: openingSolids(f),
     cables: [],
   })),
@@ -89,7 +89,7 @@ const wirings = computed<Part[]>(() => {
       key: f.id + ':wiring',
       floor: f.id,
       prisms: [],
-      ceilings: { scale: 1, list: [] },
+      ceilings: { scale: 1, list: [], doors: [] },
       solids: elementSolids(f, design, ed.wiring, ed.view.symbolScale, ed.project!.settings.slabThickness),
       cables: spaceCables(f, design, ed.wiring, ed.routesOf(f, design)),
     };
@@ -159,7 +159,9 @@ function turned(geometry: THREE.BufferGeometry) {
 const UNDER = 0.002;
 /** A place for the shapes of a group that is moved as a whole. */
 const HERE = { x: 0, y: 0, z: 0 };
-function ceilingMesh({ scale, list }: Part['ceilings']) {
+/** Around an access door, in meters. */
+const SLIT = 0.006;
+function ceilingMesh({ scale, list, doors }: Part['ceilings']) {
   const group = new THREE.Group();
   const on = { scale, at: HERE };
   const add = (geometry: THREE.BufferGeometry) => {
@@ -171,6 +173,8 @@ function ceilingMesh({ scale, list }: Part['ceilings']) {
     if (regions.length) add(turned(groundSheet(on, regions, level)));
     for (const s of steps) add(sheet(on, s, [stepAt(s, scale)], 0));
   }
+  // The slit around a door shows what it is.
+  for (const { region, level } of doors) add(turned(groundSheet(on, without([region], rimOf([region], SLIT / scale)), level)));
   group.userData = { kind: 'ceiling', layer: 'ceilings' };
   return group;
 }

@@ -169,6 +169,8 @@ export interface El {
   controls?: string[];
   /** Roller door motor only: id of its door. */
   opening?: string;
+  /** Local box only: size of the access door in the ceiling below it, in meters, see lib/hatches. */
+  hatch?: { width: number; depth: number };
   /** Main box only. */
   panel?: PanelSetup;
 }

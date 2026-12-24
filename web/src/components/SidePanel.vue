@@ -6,6 +6,7 @@ const lastTab = reactive<Record<Mode, Tab>>({ plan: 'floor', ceiling: 'ceilings'
 <script setup lang="ts">
 import { areaOfElement, areaReport, separatorSides, sizeText, type Area } from '../lib/areas';
 import { levelOver, mostDrop } from '../lib/ceilings';
+import { HATCH_DEFAULT, HATCH_SIZE, isBoxTight } from '../lib/hatches';
 import { layoutDimension } from '../lib/dimensions';
 import { lengthText } from '../lib/units';
 import { DEFAULT_SLAB, floorElevation } from '../lib/floors';
@@ -65,7 +66,7 @@ const textOf = (e: Event) => (e.target as HTMLInputElement).value.trim();
 const set = (patch: Partial<WiringSettings>) => ed.updateWiring(patch);
 const len = (meters: number, exact = true) => lengthText(meters, ed.prefs.units, exact);
 type HeightSetting = 'socketHeight' | 'switchHeight' | 'mainBoxHeight' | 'boxCeilingOffset';
-const HEIGHTS: [HeightSetting, string][] = [['socketHeight', 'Socket height'], ['switchHeight', 'Switch height'], ['mainBoxHeight', 'Main box height'], ['boxCeilingOffset', 'Box below ceiling']];
+const HEIGHTS: [HeightSetting, string][] = [['socketHeight', 'Socket height'], ['switchHeight', 'Switch height'], ['mainBoxHeight', 'Main box height'], ['boxCeilingOffset', 'Box below the slab']];
 function setDefaultHeight(key: HeightSetting, meters: number | null) {
   if (meters !== null && meters >= 0) set({ [key]: meters });
 }
@@ -301,6 +302,18 @@ function editEl(fn: (e: NonNullable<typeof el.value>) => void) {
 function setHeight(meters: number | null) {
   editEl((x) => (x.height = meters !== null && meters >= 0 ? meters : null));
 }
+/** The access door below the selected box, when it is above a lowered ceiling. */
+const elHatch = computed(() => (el.value?.kind === 'local_box' ? ed.hatchesOf(floor.value).find((h) => h.boxes.includes(el.value!.id)) : undefined));
+/** The box whose door it is, when that is not the selected one. */
+const hatchOwner = computed(() => (elHatch.value && elHatch.value.boxes[0] !== el.value!.id ? byId(design.value, elHatch.value.boxes[0]) : undefined));
+const boxTight = computed(() => el.value?.kind === 'local_box' && isBoxTight(el.value, w.value, floor.value));
+function setHatch(patch: Partial<NonNullable<El['hatch']>>) {
+  editEl((x) => {
+    const size = { ...(x.hatch ?? HATCH_DEFAULT), ...patch };
+    if (size.width === HATCH_DEFAULT.width && size.depth === HATCH_DEFAULT.depth) delete x.hatch;
+    else x.hatch = size;
+  });
+}
 /** While typing, a number can be out of range: that waits until the field is left. */
 const isSocketCount = (n: number) => Number.isInteger(n) && n >= 1 && n <= MAX_SOCKETS;
 function setSockets(n: number) {
@@ -437,6 +450,19 @@ const LAYERS: [keyof typeof ed.view, string][] = [
       <LengthInput v-if="!isFree(el)" :key="el.id" label="Height above floor" :value="el.height" :fallback="elementHeight({ ...el, height: null }, w, floor)" @change="setHeight" />
       <CountField v-if="el.kind === 'socket' && !isWireOut(el)" :key="`${el.id} count`" label="Sockets in group" :model-value="socketCount(el)" :min="1" :max="MAX_SOCKETS" @update:model-value="setSockets" />
       <ChoiceGroup v-if="el.kind === 'local_box'" caption label="Box type" :options="BOX_TYPES" :model-value="el.boxType ?? 'sockets'" @update:model-value="ed.setBoxType(el.id, $event)" />
+      <AppAlert v-if="boxTight" tone="warning">Too little room for the box: it is 6 cm high, and has to fit between the lowered ceiling and the slab.</AppAlert>
+      <template v-if="elHatch">
+        <h3>Access door</h3>
+        <p v-if="hatchOwner" class="hint">Reached through the door of {{ elementName(design, hatchOwner) }}.</p>
+        <template v-else>
+          <div class="row">
+            <LengthInput :key="`${el.id} door width`" label="Width" title="Along the wall" :value="elHatch.width" :min="HATCH_SIZE.least" :max="HATCH_SIZE.most" :step="0.05" @change="(m) => m && setHatch({ width: m })" />
+            <LengthInput :key="`${el.id} door depth`" label="Depth" title="Out from the wall" :value="elHatch.depth" :min="HATCH_SIZE.least" :max="HATCH_SIZE.most" :step="0.05" @change="(m) => m && setHatch({ depth: m })" />
+          </div>
+          <AppAlert v-if="!elHatch.fits" tone="warning">There is no room for this door here. Make it smaller, or move the box.</AppAlert>
+          <p v-else class="hint">In the lowered ceiling below the box. It moves with the box.</p>
+        </template>
+      </template>
       <label v-if="el.kind === 'fan'" class="check" title="The fan keeps running for a few minutes after it is switched off. It then needs a constant phase as well: 4 wires instead of 3, unless the switch has its own cable to the fan.">
         <input type="checkbox" :checked="el.timer" @change="(e) => editEl((x) => (x.timer = (e.target as HTMLInputElement).checked || undefined))" /><span>Run-on timer<small>Needs a constant live wire.</small></span>
       </label>

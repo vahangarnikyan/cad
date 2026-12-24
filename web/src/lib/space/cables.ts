@@ -1,4 +1,5 @@
 import type { El, Floor, FloorDesign, Pt, Pt3, WiringSettings } from '../../types';
+import { levelsOf } from '../ceilings';
 import { isFree } from '../elements';
 import { spreadCables } from '../lanes';
 import { attachEnds } from '../ports';
@@ -46,11 +47,12 @@ function onBody(q: Pt, el: El, scale: number): Pt {
 export function spaceCables(floor: Floor, design: FloorDesign, settings: WiringSettings, routes: Routes): SpaceCable[] {
   const scale = effectiveScale(floor);
   const upp = PIXEL / scale;
-  const level = routeHeight(settings, floor);
+  const levels = levelsOf(floor);
+  const level = routeHeight(settings, floor, levels);
   const cables = design.wires.flatMap((wire) => {
     const from = byId(design, wire.from);
     const to = byId(design, wire.to);
-    const path = wirePath3D(design, wire, settings, floor, routes);
+    const path = wirePath3D(design, wire, settings, floor, routes, levels);
     if (!from || !to || !path.length) return [];
     const radius = radiusOf(cableWidth(cableCut(design, wire, settings)));
     return [{ id: wire.id, wire, from, to, path, radius, width: (2 * radius) / PIXEL, pts: path.map(({ x, y }) => ({ x, y })) }];

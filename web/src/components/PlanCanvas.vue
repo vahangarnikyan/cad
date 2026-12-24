@@ -26,6 +26,7 @@ import { snapToFace } from '../lib/walls/snapping';
 import { canBeWireOut, isFree, isWallMounted, type Sort } from '../lib/elements';
 import { DIRECT_SOCKET_COLOR, byId, cableColor, cableCut, cableType, cableWidth, connectedTo, effectiveScale, elementColor, elementHeight, isDirectCable, isSupplied, isSwitched, needsSupply, wirePath3D } from '../lib/wiring';
 import { shapeOf, textPlace } from '../lib/symbols';
+import { levelsOf } from '../lib/ceilings';
 import { useEditor, type Mode, type SeparatorKind, type Tool } from '../stores/editor';
 import type { Dimension, El, ElKind, Pt, Wire } from '../types';
 import ElementSymbol from './ElementSymbol.vue';
@@ -192,6 +193,9 @@ const KIND_LAYER: Record<ElKind, 'sockets' | 'lights' | 'fans' | 'switches' | 'm
   roller_motor: 'motors',
 };
 const showWiring = computed(() => ed.mode === 'wiring');
+const levels = computed(() => levelsOf(floor.value));
+/** The access doors in lowered ceilings. */
+const hatches = computed(() => (ed.mode !== 'plan' && ed.view.ceilings ? ed.hatchesOf(floor.value).map((h) => ({ id: h.boxes[0], points: pathOf(h.region.outline), fits: h.fits })) : []));
 const elements = computed(() => (showWiring.value ? design.value.elements.filter((e) => ed.view[KIND_LAYER[e.kind]]) : []));
 /** Cables as drawn: those on a shared route lie side by side. */
 const wires = computed(() => {
@@ -202,7 +206,7 @@ const wires = computed(() => {
     const from = byId(d, wire.from);
     const to = byId(d, wire.to);
     if (!from || !to) return [];
-    const pts = wirePath3D(d, wire, ed.wiring, floor.value, ed.routes).map(projectTopDown);
+    const pts = wirePath3D(d, wire, ed.wiring, floor.value, ed.routes, levels.value).map(projectTopDown);
     return [{ id: wire.id, wire, from, to, pts, width: cableWidth(cableCut(d, wire, ed.wiring)) }];
   });
   const drawn = spreadCables(attachEnds(cables, sym.value, upp.value, gap), upp.value, gap, surroundings(d, ed.wiring, scale.value), ed.wiring.straightenBelow);
@@ -251,7 +255,7 @@ const isSel = (type: string, id: string) => ed.selection?.type === type && ed.se
 const elColor = (el: El) => elementColor(el, ed.wired!, ed.wiring);
 /** What stands next to an element: the label it was given, never an automatic name, and its height if those are shown. */
 function elText(el: El) {
-  const height = ed.view.heights && !isFree(el) ? `h ${lengthText(elementHeight(el, ed.wiring, floor.value), ed.prefs.units)}` : '';
+  const height = ed.view.heights && !isFree(el) ? `h ${lengthText(elementHeight(el, ed.wiring, floor.value, levels.value), ed.prefs.units)}` : '';
   return [ed.view.names ? el.label : '', height].filter(Boolean).join(' · ');
 }
 const elTexts = computed(() =>
@@ -912,6 +916,7 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
         <OpeningSymbol v-if="openingPreview" :at="openingPreview" :scale="scale" :grab="0" class="ghost" />
       </g>
 
+      <polygon v-for="h in hatches" :key="h.id" class="hatch" :class="{ bad: !h.fits }" :points="h.points" />
       <g v-for="c in ceilingShapes" :key="c.part.key">
         <text class="room" :class="{ selected: isSel('ceiling', c.part.key) }" :x="c.part.at.x" :y="c.part.at.y" :font-size="13 * upp" text-anchor="middle" pointer-events="none">{{ c.part.name }}</text>
         <text class="room area-size" :x="c.part.at.x" :y="c.part.at.y + 15 * upp" :font-size="11.5 * upp" text-anchor="middle">{{ c.text }}</text>

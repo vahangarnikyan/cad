@@ -83,7 +83,7 @@ export function wallFaces(floor: Floor, areas: Area[]): Face[] {
         return to - from > SAME && top > bottom ? [{ at, from, to, bottom, top }] : [];
       });
       const key = [a, b].map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
-      return [{ key, area, a, b, normal, segs: on, openings: holes.sort((x, y) => x.from - y.from), tops: topsOf(a, b, normal, covers, floor.ceiling_height) }];
+      return [{ key, area, a, b, normal, segs: on, openings: holes.sort((x, y) => x.from - y.from), tops: topsOf(a, b, normal, covers, floor.ceiling_height, on.every((s) => !s.thickness)) }];
     }),
   );
 }
@@ -95,10 +95,10 @@ interface Cover {
 }
 /** How far in front of a face, and behind it, to look for what is overhead, in plan units. */
 const BESIDE = 2;
-function topsOf(a: Pt, b: Pt, normal: Pt, covers: Cover[], height: number): FaceTop[] {
+function topsOf(a: Pt, b: Pt, normal: Pt, covers: Cover[], height: number, column: boolean): FaceTop[] {
   const length = Math.hypot(b.x - a.x, b.y - a.y);
-  // A beam in the wall cuts the wall itself; one along it covers the face, and so does a ceiling.
-  const lines = [1, -1].map((side) => [a, b].map((p) => ({ x: p.x + normal.x * BESIDE * side, y: p.y + normal.y * BESIDE * side })));
+  // A beam in the wall cuts the wall itself; one along it covers the face, and so does a ceiling. Columns go through beams.
+  const lines = (column ? [1] : [1, -1]).map((side) => [a, b].map((p) => ({ x: p.x + normal.x * BESIDE * side, y: p.y + normal.y * BESIDE * side })));
   const found = covers.flatMap(({ rings, top }) => lines.flatMap(([p, q]) => stretchesInside(rings, p, q).map(([from, to]) => ({ from, to, top }))));
   const cuts = [...new Set([0, length, ...found.flatMap((x) => [x.from, x.to])])].sort((x, y) => x - y);
   const out: FaceTop[] = [];

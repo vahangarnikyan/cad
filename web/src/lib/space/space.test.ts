@@ -129,9 +129,9 @@ describe('cables in space', () => {
       expect(c.path[0].z).toBeCloseTo(settings.socketHeight);
       expect(Math.hypot(c.path[0].x - socket.x / 100, c.path[0].y)).toBeLessThan(0.1);
       const end = c.path[c.path.length - 1];
-      // On the box, which is 6 cm deep and 15 cm wide.
+      // On the box, which is 15 cm deep and wide.
       expect(end.x).toBeGreaterThan(-0.001);
-      expect(end.x).toBeLessThan(0.061);
+      expect(end.x).toBeLessThan(0.151);
       expect(Math.abs(end.y)).toBeLessThan(0.076);
     }
   });

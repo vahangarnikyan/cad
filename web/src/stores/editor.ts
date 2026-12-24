@@ -7,6 +7,7 @@ import { wallFaces, type Face } from '../lib/walls/faces';
 import { areaOfElement, areaShapes, findAreas, nameAreas, withShaft, type Area, type AreaShape } from '../lib/areas';
 import { copyOutline, floorBelow } from '../lib/floors';
 import { carryCeilings, ceilingShapes, ceilingSheets, withCeiling, type CeilingSheet } from '../lib/ceilings';
+import { hatchesOf as hatchesIn, type Hatch } from '../lib/hatches';
 import { groundFloor, linedUp, mapRisers, putRisers, risersOf, sourceThrough, viaRiser, wiredDesign } from '../lib/risers';
 import { canBeWireOut, isWallMounted } from '../lib/elements';
 import { uid } from '../lib/geometry';
@@ -233,14 +234,19 @@ export const useEditor = defineStore('editor', () => {
     if (known?.key !== key) knownGrounds.set(f.id, (known = { key, grounds: groundsOf(f, areasOf(f)) }));
     return known!.grounds;
   }
-  /** The parts of its ceiling, as they are built. */
-  const knownCeilings = new Map<string, { key: string; ceilings: CeilingSheet[] }>();
-  function ceilingsOf(f: Floor): CeilingSheet[] {
-    const key = JSON.stringify([f.design.walls, f.design.columns, f.design.beams, f.design.ceilings, f.design.ceilingSeparators, f.design.separators, f.design.rooms, f.design.shafts, effectiveScale(f), f.ceiling_height]);
+  /** The parts of its ceiling, as they are built, and the access doors in it. */
+  const knownCeilings = new Map<string, { key: string; ceilings: CeilingSheet[]; hatches: Hatch[] }>();
+  function overheadOf(f: Floor) {
+    const key = JSON.stringify([wiring.value.boxCeilingOffset, f.design.elements.filter((e) => e.kind === 'local_box').map((e) => [e.id, e.x, e.y, e.rot, e.height, e.hatch]), f.design.walls, f.design.columns, f.design.beams, f.design.ceilings, f.design.ceilingSeparators, f.design.separators, f.design.rooms, f.design.shafts, effectiveScale(f), f.ceiling_height]);
     let known = knownCeilings.get(f.id);
-    if (known?.key !== key) knownCeilings.set(f.id, (known = { key, ceilings: ceilingSheets(f, areasOf(f)) }));
-    return known!.ceilings;
+    if (known?.key !== key) {
+      const hatches = hatchesIn(f, wiring.value);
+      knownCeilings.set(f.id, (known = { key, hatches, ceilings: ceilingSheets(f, areasOf(f), hatches.map((h) => h.region)) }));
+    }
+    return known!;
   }
+  const ceilingsOf = (f: Floor) => overheadOf(f).ceilings;
+  const hatchesOf = (f: Floor) => overheadOf(f).hatches;
   const ceilings = computed(() => (floor.value ? ceilingsOf(floor.value) : []));
   const selectedCeiling = computed(() => (selection.value?.type === 'ceiling' ? ceilings.value.find((c) => c.key === selection.value!.id && !c.shaft) ?? null : null));
   watch(selectedCeiling, (part) => {
@@ -1150,7 +1156,7 @@ export const useEditor = defineStore('editor', () => {
 
   return {
     project, readOnly, activeFloorId, showPlot, space, spaceFloorId, mode, tool, toolOpts, selection, linkingSwitchId, connectFromId, twinOfId, openPanels, frontPanel, frontBox, circuitId, groupId, notice, saveState, canUndo, canRedo, view, prefs,
-    floor, design, areas, areasOf, facesOf, groundsIn, ceilings, ceilingsOf, selectedArea, selectedFace, selectedCeiling, setCeilingDrop, below, wired, wiring, routes, routesOf, floorSummaries, throughRiser, selectedElement,
+    floor, design, areas, areasOf, facesOf, groundsIn, ceilings, ceilingsOf, hatchesOf, selectedArea, selectedFace, selectedCeiling, setCeilingDrop, below, wired, wiring, routes, routesOf, floorSummaries, throughRiser, selectedElement,
     showPanel, openPanel, closePanel, pickInBox, flash, load, flush, setFloor, setTool, setMode, setSpace, selectSurface, showFaceOnPlan, library, loadLibrary, textures, uploadTexture, changeTexture, removeTexture, finishesOf, setFinish, flooringOf, setFlooring, ceilingLooksOf, setCeilingLook, setShaft, setTiles, undo, redo, mutate, beginGesture, endGesture,
     placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setWireOut, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addSeparatorPiece, finishSeparatorDrag, addColumn, addBeam, changeColumn, changeBeam, addDimension, facingIn, setOpeningType, addOpening, updateOpening, setOpeningWidth, addRoom, clearFloor, updateWiring,
     setAnchor, addFloor, deleteFloor, patchFloor, uploadPlan, uploadPlot, applyDetection, supplyWire,

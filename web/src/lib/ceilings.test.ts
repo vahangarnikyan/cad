@@ -39,9 +39,11 @@ describe('parts of a ceiling', () => {
     expect(sheet.laid.size).toBeCloseTo(6, 1);
   });
   it('say how high it is anywhere', () => {
-    const level = levelsOf(two());
+    const { at: level, least } = levelsOf(two());
     expect([level({ x: 100, y: 100 }), level({ x: 300, y: 100 }), level({ x: 900, y: 0 })]).toEqual([2.8, 2.5, 3]);
-    expect(levelsOf({ ceiling_height: 3 } as Floor)({ x: 0, y: 0 })).toBe(3);
+    expect(least).toBe(0.2);
+    const none = levelsOf({ ceiling_height: 3 } as Floor);
+    expect([none.at({ x: 0, y: 0 }), none.least]).toEqual([3, null]);
   });
 });
 

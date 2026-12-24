@@ -1,0 +1,88 @@
+import { describe, expect, it } from 'vitest';
+import type { El, Floor, FloorDesign, Wall } from '../types';
+import { findAreas } from './areas';
+import { ceilingSheets } from './ceilings';
+import { hatchesOf, isBoxTight } from './hatches';
+import { sizeOf } from './regions';
+import { elementSolids } from './space/elements';
+import { elementHeight, resolveWiring, routeHeight, summarize } from './wiring';
+
+/** 1 plan unit is 1 cm. The room inside is 4 by 3 m. */
+const box: Wall = { id: 'o', points: [[-10, -10], [410, -10], [410, 310], [-10, 310], [-10, -10]].map(([x, y]) => ({ x, y })), thickness: [20, 20, 20, 20] };
+const settings = resolveWiring({ slackPercent: 0 });
+/** On the wall at the top of the plan, facing down into the room. */
+const el = (id: string, kind: El['kind'], x: number, more: Partial<El> = {}): El => ({ id, kind, x, y: 0, rot: 90, ...more });
+const junction = (x: number, more: Partial<El> = {}) => el('b' + x, 'local_box', x, { boxType: 'sockets', ...more });
+const floor = (elements: El[], drop = 0.3, more: Partial<FloorDesign> = {}) =>
+  ({ id: 'f', idx: 0, name: 'f', ceiling_height: 3, scale: 0.01, design: { walls: [box], openings: [], rooms: [], elements, wires: [], ceilings: drop ? [{ id: 'c', x: 200, y: 150, drop }] : [], ...more } }) as unknown as Floor;
+const xs = (f: Floor) => hatchesOf(f, settings).map((h) => [Math.min(...h.region.outline.map((p) => p.x)), Math.max(...h.region.outline.map((p) => p.x))].map(Math.round));
+
+describe('heights under a lowered ceiling', () => {
+  const height = (e: El, drop?: number) => elementHeight(e, settings, floor([e], drop));
+  it('are measured from it for lights and fans, unless set by hand', () => {
+    const light = el('l', 'light', 200, { y: 100 });
+    expect([height(light), height(light, 0)]).toEqual([2.7, 3]);
+    expect([height(el('v', 'fan', 200)), height(el('v', 'fan', 200), 0)].map((v) => +v.toFixed(3))).toEqual([2.5, 2.8]);
+    expect(height(el('v', 'fan', 200, { height: 2 }))).toBe(2);
+  });
+  it('put junction boxes above it', () => {
+    // 20 cm below the slab, as the setting says; closer where there is less room.
+    expect([0, 0.5, 0.3, 0.1, 0.02].map((drop) => +height(junction(200), drop).toFixed(3))).toEqual([2.8, 2.8, 2.8, 2.93, 2.97]);
+  });
+  it('tell when there is too little room for a box', () => {
+    const tight = (drop: number, more?: Partial<El>) => isBoxTight(junction(200, more), settings, floor([], drop));
+    expect([0, 0.3, 0.1, 0.06, 0.04].map((d) => tight(d))).toEqual([false, false, false, false, true]);
+    // By hand: in the ceiling, and below it.
+    expect([tight(0.3, { height: 2.71 }), tight(0.3, { height: 1.5 })]).toEqual([true, false]);
+  });
+  it('keep cables above the ceiling, and make those to lights longer', () => {
+    expect([0, 0.5, 0.1].map((d) => +routeHeight(settings, floor([], d)).toFixed(3))).toEqual([2.85, 2.85, 2.95]);
+    const d = [junction(100, { boxType: 'lighting' }), el('l', 'light', 100, { y: 200 })];
+    const wires = [{ id: 'w', from: 'l', to: 'b100', kind: 'light' as const, waypoints: [] }];
+    const total = (drop: number) => {
+      const f = floor(d, drop, { wires });
+      return summarize(f.design, settings, f).total;
+    };
+    expect(total(0.5) - total(0.3)).toBeCloseTo(0.2);
+  });
+});
+
+it('junction boxes lie flat', () => {
+  const f = floor([junction(200)]);
+  expect(elementSolids(f, f.design, settings)[0].size).toEqual([0.15, 0.15, 0.06]);
+});
+
+describe('access doors', () => {
+  it('are below each box above a lowered ceiling', () => {
+    const [door] = hatchesOf(floor([junction(200)]), settings);
+    expect(door).toMatchObject({ boxes: ['b200'], width: 0.4, depth: 0.4, level: 2.7, fits: true });
+    expect(xs(floor([junction(200)]))).toEqual([[180, 220]]);
+  });
+  it('are not needed without a lowered ceiling, or for a box below it', () => {
+    expect(hatchesOf(floor([junction(200)], 0), settings)).toEqual([]);
+    expect(hatchesOf(floor([junction(200, { height: 1.5 })]), settings)).toEqual([]);
+  });
+  it('move along the wall beside a corner or another door', () => {
+    expect(xs(floor([junction(8)]))[0][0]).toBeLessThanOrEqual(2);
+    expect(hatchesOf(floor([junction(8)]), settings)[0].fits).toBe(true);
+    const [first, second] = xs(floor([junction(200), junction(230)]));
+    expect(second[0]).toBeGreaterThanOrEqual(first[1]);
+  });
+  it('are shared by boxes right beside each other, unless one has a size of its own', () => {
+    expect(hatchesOf(floor([junction(200), junction(216)]), settings).map((h) => h.boxes)).toEqual([['b200', 'b216']]);
+    expect(hatchesOf(floor([junction(200), junction(216, { hatch: { width: 0.2, depth: 0.2 } })]), settings)).toHaveLength(2);
+  });
+  it('say when they do not fit', () => {
+    expect(hatchesOf(floor([junction(200, { hatch: { width: 0.4, depth: 1.5 } })]), settings)[0].fits).toBe(true);
+    const strip = { ceilingSeparators: [{ id: 's', points: [{ x: -10, y: 30 }, { x: 410, y: 30 }] }], ceilings: [{ id: 'c', x: 200, y: 15, drop: 0.3 }] };
+    expect(hatchesOf(floor([junction(200)], 0.3, strip), settings)[0].fits).toBe(false);
+    expect(hatchesOf(floor([junction(200, { hatch: { width: 0.4, depth: 0.25 } })], 0.3, strip), settings)[0].fits).toBe(true);
+  });
+  it('are cut out of the finish of the ceiling', () => {
+    const f = floor([junction(200)]);
+    const doors = hatchesOf(f, settings).map((h) => h.region);
+    const [before, after] = [[], doors].map((list) => ceilingSheets(f, findAreas(f.design, 0.01), list)[0].laid.size);
+    expect(before - after).toBeCloseTo(0.16, 2);
+    expect(sizeOf(doors) * 1e-4).toBeCloseTo(0.16, 2);
+  });
+});

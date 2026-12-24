@@ -98,6 +98,11 @@ describe('beams', () => {
       expect(faceSize(face, f)).toMatchObject({ height: 2.6, gross: expect.closeTo(4 * 2.6, 1) });
     }
   });
+  it('do not lower the sides of a column that goes through them', () => {
+    const f = floor({ beams: [beam(0, 150, 400, 150)], columns: [column(200, 150, { width: 20, depth: 20 })] });
+    const sides = inside(f).filter((x) => x.segs[0].wall.id === 'c');
+    expect(sides.map((s) => [Math.abs(Math.round(s.normal.x)), Math.max(...s.tops.map((t) => t.top))]).sort()).toEqual([[0, 3], [0, 3], [1, 2.6], [1, 2.6]]);
+  });
   it('take a notch out of the walls they end at', () => {
     const f = floor({ beams: [beam(200, -10, 200, 310)] });
     const face = inside(f).find((x) => x.normal.y > 0.9)!;
