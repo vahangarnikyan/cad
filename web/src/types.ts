@@ -206,8 +206,31 @@ export interface TileSetup {
   joint?: number;
   jointColor?: string;
 }
-/** A color or a texture on one side of a wall. The face at this place wears it, see lib/walls/finishes. */
-export interface Finish {
+/** A color or a texture: one of the two. */
+export interface Look {
+  color?: string;
+  texture?: {
+    /** Id of a Texture. */
+    asset: string;
+    /** Of one picture, before it is turned and without joints, in meters. Its height follows. */
+    width: number;
+    /** Degrees, clockwise. */
+    turn: 0 | 90 | 180 | 270;
+    /** Where the first whole picture is: top or bottom, left or right, as seen from in front of a wall, or on the plan for a floor. */
+    corner: 'bl' | 'tl' | 'tr' | 'br';
+    /** Moves it to the right and up, in meters. */
+    x: number;
+    y: number;
+  };
+}
+/** What the floor of an area is covered with: the area around this point wears it, see lib/flooring. */
+export interface Flooring extends Look {
+  id: string;
+  x: number;
+  y: number;
+}
+/** What one side of a wall is covered with. The face at this place wears it, see lib/walls/finishes. */
+export interface Finish extends Look {
   id: string;
   wall: string;
   seg: number;
@@ -215,21 +238,6 @@ export interface Finish {
   side: 1 | -1;
   /** Distance from the segment's start, in plan units. */
   pos: number;
-  /** One of the two. */
-  color?: string;
-  texture?: {
-    /** Id of a Texture. */
-    asset: string;
-    /** Of one picture, before it is turned, in meters. Its height follows. */
-    width: number;
-    /** Degrees, clockwise. */
-    turn: 0 | 90 | 180 | 270;
-    /** Where the first whole picture is, as seen from in front of the wall: top or bottom, left or right. */
-    corner: 'bl' | 'tl' | 'tr' | 'br';
-    /** Moves it to the right and up, in meters. */
-    x: number;
-    y: number;
-  };
 }
 
 export interface FloorDesign {
@@ -240,6 +248,7 @@ export interface FloorDesign {
   separators?: Separator[];
   dimensions?: Dimension[];
   finishes?: Finish[];
+  flooring?: Flooring[];
   elements: El[];
   wires: Wire[];
   /** A point that every floor has in the same place, such as a corner of the house; lines the floors up. */

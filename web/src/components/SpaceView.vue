@@ -2,11 +2,12 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { hitGround, inFrame, rimOf, type Ground, type Region } from '../lib/flooring';
 import { groundFloor, linedUp, wiredDesign } from '../lib/risers';
 import { spaceCables, type SpaceCable } from '../lib/space/cables';
 import { elementSolids } from '../lib/space/elements';
 import { floorOffset, type Prism, type Solid, type SpaceLayer } from '../lib/space/place';
-import { panelPoints, rimPanels, startsLeft, withJoints } from '../lib/space/coats';
+import { panelPoints, rimPanels, startsLeft, texturePoint, withJoints } from '../lib/space/coats';
 import { facePanels, hitFace, type Panel } from '../lib/space/faces';
 import { slabPrisms } from '../lib/space/slabs';
 import { openingSolids, wallPrisms } from '../lib/space/walls';
@@ -14,12 +15,12 @@ import { JOINT_COLOR } from '../lib/tiles';
 import { effectiveScale } from '../lib/wiring';
 import type { Face } from '../lib/walls/faces';
 import { useEditor } from '../stores/editor';
-import type { Finish, TileSetup } from '../types';
+import type { Look, TileSetup } from '../types';
 import AppAlert from './ui/AppAlert.vue';
 import ChoiceGroup from './ui/ChoiceGroup.vue';
 import IconButton from './ui/IconButton.vue';
 
-/** The building in 3D, to look at and to select wall faces in. Shapes come from lib/space in meters with z up; here, y is up and z is the plan's y. */
+/** The building in 3D, to look at and to select wall faces and floors in. Shapes come from lib/space in meters with z up; here, y is up and z is the plan's y. */
 const ed = useEditor();
 const canvas = ref<HTMLCanvasElement>();
 const failed = ref(false);
@@ -172,17 +173,18 @@ function cableMeshes(cables: SpaceCable[]) {
   return [copies('tube', materials.solid, 'wires', tubes), copies('joint', materials.solid, 'wires', joints)];
 }
 
-// ---- wall faces: pointing at one lights it up, a click selects it
+// ---- wall faces and floors: pointing at one lights it up, a click selects it
 interface Spot {
+  type: 'face' | 'area';
   floor: string;
   key: string;
 }
 const hover = shallowRef<Spot | null>(null);
-/** Every face on the floors that are shown, with its panels. */
+/** Every face on the floors that are shown, with its panels, and the floors of their areas. */
 const faces = computed(() =>
   floors.value.map((f) => {
     const scale = effectiveScale(f);
-    return { floor: f.id, scale, at: offsets.value.get(f.id)!, list: ed.facesOf(f).map((face) => ({ face, panels: facePanels(face, scale, f.ceiling_height) })) };
+    return { floor: f.id, scale, at: offsets.value.get(f.id)!, list: ed.facesOf(f).map((face) => ({ face, panels: facePanels(face, scale, f.ceiling_height) })), grounds: ed.groundsIn(f) };
   }),
 );
 
@@ -199,13 +201,28 @@ function sheet(on: { scale: number; at: { x: number; y: number; z: number } }, {
     .setIndex(panels.flatMap((_, i) => order.map((n) => i * 4 + n)));
 }
 
-// ---- colors and textures on the faces
+/** The same for a floor, or a part of one: just above it. */
+function groundSheet(on: { scale: number; at: { x: number; y: number; z: number } }, regions: Region[], lift: number, uvOf?: (p: { x: number; y: number }) => [number, number]) {
+  const pathOf = (ring: { x: number; y: number }[]) => ring.map((p) => new THREE.Vector2(p.x * on.scale, -p.y * on.scale));
+  const geometry = new THREE.ShapeGeometry(
+    regions.map((r) => {
+      const shape = new THREE.Shape(pathOf(r.outline));
+      shape.holes.push(...r.holes.map((h) => new THREE.Path(pathOf(h))));
+      return shape;
+    }),
+  ).rotateX(-Math.PI / 2);
+  const at = geometry.getAttribute('position');
+  if (uvOf) geometry.setAttribute('uv', new THREE.Float32BufferAttribute(Array.from({ length: at.count }, (_, i) => uvOf({ x: at.getX(i) / on.scale, y: at.getZ(i) / on.scale })).flat(), 2));
+  return geometry.translate(on.at.x, on.at.z + lift, on.at.y);
+}
+
+// ---- colors and textures on the faces and floors
 const coats = new THREE.Group();
 scene.add(coats);
-/** In front of the wall, and behind the mark of a selected face, in meters. */
+/** In front of the wall or floor, and behind the mark of a selected face, in meters. */
 const COAT = 0.003;
-/** By color, or by texture and joints. ready: a picture is not drawn before it is there. */
-const paints = new Map<string, { material: THREE.MeshLambertMaterial; ready: boolean }>();
+/** By color, or by texture and joints. Floors have their own: they are never see-through. ready: a picture is not drawn before it is there. */
+const paints = new Map<string, { material: THREE.MeshLambertMaterial; ready: boolean; ground: boolean }>();
 const loader = new THREE.ImageLoader();
 /** By texture: those that are loaded, or on their way. */
 const images = new Map<string, Promise<HTMLImageElement>>();
@@ -228,16 +245,17 @@ function jointed(image: HTMLImageElement, width: number, { across, down, joint, 
   for (let i = 0; i < across; i++) for (let j = 0; j < down; j++) g.drawImage(image, i * sw, j * sh, sw, sh, i * cw + gx / 2, j * ch + gy / 2, cw - gx, ch - gy);
   return el;
 }
-function paintOf({ color, texture }: Finish) {
+function paintOf({ color, texture }: Look, ground: boolean) {
   const setup = texture && ed.project!.settings.tiles?.[texture.asset];
   const tiled = setup?.joint ? setup : null;
-  const key = texture ? [texture.asset, ...(tiled ? [texture.width, tiled.across, tiled.down, tiled.joint, tiled.jointColor] : [])].join(' ') : color!;
+  const look = texture ? [texture.asset, ...(tiled ? [texture.width, tiled.across, tiled.down, tiled.joint, tiled.jointColor] : [])].join(' ') : color!;
+  const key = (ground ? 'floor ' : 'wall ') + look;
   const known = paints.get(key);
   if (known) return known;
   const picture = texture && ed.textures.get(texture.asset);
   // Deleted for good: the wall is bare.
   if (texture && !picture) return null;
-  const paint = { material: new THREE.MeshLambertMaterial(picture ? {} : { color }), ready: !picture };
+  const paint = { material: new THREE.MeshLambertMaterial(picture ? {} : { color }), ready: !picture, ground };
   paints.set(key, paint);
   if (picture) {
     const image = images.get(picture.id) ?? loader.loadAsync(`/uploads/${picture.file}`);
@@ -272,9 +290,25 @@ function coat() {
   for (const on of faces.value) {
     const f = floors.value.find((x) => x.id === on.floor)!;
     const finishes = ed.finishesOf(f);
+    const flooring = ed.flooringOf(f);
+    for (const { area, regions, frame } of on.grounds) {
+      const finish = flooring.get(area.key);
+      const paint = finish && paintOf(finish, true);
+      if (!paint) continue;
+      used.add(paint);
+      const picture = finish.texture && ed.textures.get(finish.texture.asset);
+      const laid = picture && withJoints(finish.texture!, picture.height / picture.width, ed.project!.settings.tiles?.[picture.id]);
+      const geometry = groundSheet(on, regions, COAT, laid && ((p) => {
+        const { x, y } = inFrame(frame, p);
+        return texturePoint(laid.texture, laid.ratio, frame.length, frame.height, x, y);
+      }));
+      const mesh = new THREE.Mesh(geometry, paint.material);
+      mesh.userData = { paint };
+      coats.add(mesh);
+    }
     for (const { face, panels } of on.list) {
       const finish = finishes.get(face.key);
-      const paint = finish && paintOf(finish);
+      const paint = finish && paintOf(finish, false);
       if (!paint) continue;
       used.add(paint);
       const geometry = sheet(on, face, panels, COAT);
@@ -301,28 +335,33 @@ function coat() {
 }
 /** See-through like the walls, so that cables behind them stay in sight. */
 function dressCoats() {
-  coats.visible = ed.view.walls;
-  for (const o of coats.children) o.visible = o.userData.paint.ready;
-  for (const { material } of paints.values()) {
-    if (material.transparent !== seeThrough.value) material.needsUpdate = true;
-    Object.assign(material, { transparent: seeThrough.value, opacity: seeThrough.value ? 0.4 : 1, depthWrite: !seeThrough.value });
+  for (const o of coats.children) o.visible = o.userData.paint.ready && (o.userData.paint.ground || ed.view.walls);
+  for (const { material, ground } of paints.values()) {
+    const clear = seeThrough.value && !ground;
+    if (material.transparent !== clear) material.needsUpdate = true;
+    Object.assign(material, { transparent: clear, opacity: clear ? 0.4 : 1, depthWrite: !clear });
   }
   redraw();
 }
 
 const ray = new THREE.Raycaster();
-/** The face under the pointer: the nearest one that points this way and that nothing solid is in front of. */
+/** The face or floor under the pointer: the nearest one that points this way and that nothing solid is in front of. */
 function faceAt(e: PointerEvent): Spot | null {
-  if (!ed.view.walls || !controls) return null;
+  if (!controls) return null;
   const r = canvas.value!.getBoundingClientRect();
   ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), cameraOf());
   const { origin: eye, direction: way } = ray.ray;
   let best: Spot | null = null;
   let nearest = Infinity;
-  for (const { floor, scale, at, list } of faces.value) {
-    for (const { face, panels } of list) {
-      const t = hitFace(face, panels, scale, { x: eye.x - at.x, y: eye.z - at.y, z: eye.y - at.z }, { x: way.x, y: way.z, z: way.y });
-      if (t !== null && t < nearest) [best, nearest] = [{ floor, key: face.key }, t];
+  for (const { floor, scale, at, list, grounds } of faces.value) {
+    const from = { x: eye.x - at.x, y: eye.z - at.y, z: eye.y - at.z };
+    for (const ground of grounds) {
+      const t = hitGround(ground, from, { x: way.x, y: way.z, z: way.y });
+      if (t !== null && t < nearest) [best, nearest] = [{ type: 'area', floor, key: ground.area.key }, t];
+    }
+    if (ed.view.walls) for (const { face, panels } of list) {
+      const t = hitFace(face, panels, scale, from, { x: way.x, y: way.z, z: way.y });
+      if (t !== null && t < nearest) [best, nearest] = [{ type: 'face', floor, key: face.key }, t];
     }
   }
   if (!best) return null;
@@ -348,7 +387,19 @@ function mark() {
   marks.clear();
   const add = (spot: Spot, selected: boolean) => {
     const on = faces.value.find((f) => f.floor === spot.floor);
-    const found = on?.list.find((x) => x.face.key === spot.key);
+    const ground = spot.type === 'area' && on?.grounds.find((g: Ground) => g.area.key === spot.key);
+    if (on && ground) {
+      const lay = (regions: Region[], material: THREE.Material) => {
+        const mesh = new THREE.Mesh(groundSheet(on, regions, LIFT), material);
+        mesh.renderOrder = 1;
+        marks.add(mesh);
+      };
+      if (!selected) return lay(ground.regions, markMaterials.hover);
+      lay(rimOf(ground.regions, RIM / on.scale), markMaterials.rim);
+      if (!ed.flooringOf(floors.value.find((x) => x.id === spot.floor)!).has(spot.key)) lay(ground.regions, markMaterials.selected);
+      return;
+    }
+    const found = spot.type === 'face' && on?.list.find((x) => x.face.key === spot.key);
     if (!on || !found || !ed.view.walls) return;
     const put = (panels: Panel[], material: THREE.Material) => {
       const mesh = new THREE.Mesh(sheet(on, found.face, panels, LIFT), material);
@@ -361,13 +412,14 @@ function mark() {
     put(rimPanels(found.panels, Math.hypot(b.x - a.x, b.y - a.y) * on.scale, f.ceiling_height, RIM), markMaterials.rim);
     if (!ed.finishesOf(f).has(spot.key)) put(found.panels, markMaterials.selected);
   };
-  const selected = ed.selectedFace && ed.activeFloorId ? { floor: ed.activeFloorId, key: ed.selectedFace.key } : null;
+  const chosen = ed.selectedFace ?? ed.selectedArea;
+  const selected: Spot | null = chosen && ed.activeFloorId ? { type: ed.selectedFace ? 'face' : 'area', floor: ed.activeFloorId, key: chosen.key } : null;
   if (selected) add(selected, true);
-  if (hover.value && !(selected?.floor === hover.value.floor && selected.key === hover.value.key)) add(hover.value, false);
+  if (hover.value && !(selected?.floor === hover.value.floor && selected.type === hover.value.type && selected.key === hover.value.key)) add(hover.value, false);
   redraw();
 }
 const setHover = (spot: Spot | null) => {
-  if (spot?.floor !== hover.value?.floor || spot?.key !== hover.value?.key) hover.value = spot;
+  if (spot?.floor !== hover.value?.floor || spot?.key !== hover.value?.key || spot?.type !== hover.value?.type) hover.value = spot;
 };
 /** Where the button went down: when it comes up elsewhere, the view was turned. */
 let pressed: { id: number; x: number; y: number } | null = null;
@@ -381,7 +433,7 @@ function onMove(e: PointerEvent) {
   if (e.pointerType !== 'touch') setHover(e.buttons ? null : faceAt(e));
 }
 function onUp(e: PointerEvent) {
-  if (pressed?.id === e.pointerId) ed.selectFace(faceAt(e));
+  if (pressed?.id === e.pointerId) ed.selectSurface(faceAt(e));
   pressed = null;
 }
 function onLeave() {
@@ -513,7 +565,7 @@ function fit() {
 function onKeyDown(e: KeyboardEvent) {
   const t = e.target as HTMLElement;
   if (e.ctrlKey || e.metaKey || e.altKey || t.closest('input:not([type=radio]), textarea, [role=combobox], [contenteditable], dialog')) return;
-  if (e.key === 'Escape') ed.selectFace(null);
+  if (e.key === 'Escape') ed.selectSurface(null);
   else if (e.key.toLowerCase() === 'f') fit();
 }
 
@@ -531,9 +583,9 @@ onMounted(() => {
   canvas.value!.addEventListener('webglcontextrestored', redraw);
   watch([buildings, wirings, offsets], update, { immediate: true });
   watch([() => ({ ...ed.view }), seeThrough], () => (dress(), dressCoats()));
-  const finishes = () => JSON.stringify(floors.value.map((f) => f.design.finishes));
+  const finishes = () => JSON.stringify(floors.value.map((f) => [f.design.finishes, f.design.flooring]));
   watch([faces, finishes, () => ed.textures, () => JSON.stringify(ed.project?.settings.tiles)], coat, { immediate: true });
-  watch([faces, finishes, hover, () => ed.selectedFace, () => ed.view.walls], mark, { immediate: true });
+  watch([faces, finishes, hover, () => ed.selectedFace, () => ed.selectedArea, () => ed.view.walls], mark, { immediate: true });
   watch([camera, scope, () => ed.spaceFloorId], fit, { flush: 'post' });
   observer = new ResizeObserver(([entry]) => {
     const { width, height } = entry.contentRect;

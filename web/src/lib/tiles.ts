@@ -1,11 +1,12 @@
-import type { Finish, Floor, Project, TileSetup } from '../types';
+import type { Floor, Look, Project, TileSetup } from '../types';
+import { cutter, reachOf, type Ground } from './flooring';
 import { startsLeft } from './space/coats';
 import { facePanels, type Panel } from './space/faces';
 import type { Face } from './walls/faces';
 import { effectiveScale } from './wiring';
 
 /**
- * How many tiles the walls take. Every wall is laid out as it is drawn. Cut pieces come out of what is left of other
+ * How many tiles the walls and floors take. Every one is laid out as it is drawn. Cut pieces come out of what is left of other
  * tiles where they fit, the largest first, as a tiler would. All lengths in meters.
  */
 export const TILE_DEFAULTS: TileSetup = { across: 1, down: 1, perBox: null, reserve: 10, turning: false, joint: 0 };
@@ -27,7 +28,7 @@ export interface Layout {
   whole: number;
   pieces: Piece[];
 }
-type Placed = NonNullable<Finish['texture']>;
+type Placed = NonNullable<Look['texture']>;
 
 /** Without the joints around it. ratio: the picture's height for a width of 1. */
 export const tileSize = (width: number, ratio: number, { across, down }: Pick<TileSetup, 'across' | 'down'>): Piece => ({ w: width / across, h: (width * ratio) / down });
@@ -54,16 +55,21 @@ function joined(parts: Rect[]): Rect[] {
   return groups.map((g) => ({ x1: Math.min(...g.map((r) => r.x1)), x2: Math.max(...g.map((r) => r.x2)), y1: Math.min(...g.map((r) => r.y1)), y2: Math.max(...g.map((r) => r.y2)) }));
 }
 
-/** The tiles on one wall face. panels: the face without its doors and windows. joint: between two tiles; the first one lies against its corner. */
-export function layTiles(face: Pick<Face, 'a' | 'b' | 'normal'>, panels: Panel[], t: Placed, tile: Piece, length: number, height: number, joint = 0): Layout {
+/** Where tiles lie: their size as they are turned, the corner of one of them, and the way to the next. The first one lies against its corner. */
+function gridOf(t: Placed, tile: Piece, length: number, height: number, joint: number) {
   const lying = t.turn === 90 || t.turn === 270;
   const [w, h] = lying ? [tile.h, tile.w] : [tile.w, tile.h];
+  const x0 = (t.corner.endsWith('r') ? length + joint : 0) + t.x;
+  const y0 = (t.corner.startsWith('t') ? height + joint : 0) + t.y;
+  return { w, h, x0, y0, stepX: w + joint, stepY: h + joint, pieceOf: (pw: number, ph: number): Piece => (lying ? { w: ph, h: pw } : { w: pw, h: ph }) };
+}
+
+/** The tiles on one wall face. panels: the face without its doors and windows. joint: between two tiles; the first one lies against its corner. */
+export function layTiles(face: Pick<Face, 'a' | 'b' | 'normal'>, panels: Panel[], t: Placed, tile: Piece, length: number, height: number, joint = 0): Layout {
+  const { w, h, x0, y0, stepX, stepY, pieceOf } = gridOf(t, tile, length, height, joint);
   // From the lower left corner as seen from in front, like the picture is drawn.
   const left = startsLeft(face as Face);
   const free: Rect[] = panels.map((p) => ({ x1: left ? p.from : length - p.to, x2: left ? p.to : length - p.from, y1: p.bottom, y2: p.top }));
-  const x0 = (t.corner.endsWith('r') ? length + joint : 0) + t.x;
-  const y0 = (t.corner.startsWith('t') ? height + joint : 0) + t.y;
-  const [stepX, stepY] = [w + joint, h + joint];
   const out: Layout = { whole: 0, pieces: [] };
   for (let i = Math.floor((0 - x0) / stepX); x0 + i * stepX < length - EPS; i++) {
     const [x1, x2] = [x0 + i * stepX, x0 + i * stepX + w];
@@ -79,7 +85,30 @@ export function layTiles(face: Pick<Face, 'a' | 'b' | 'normal'>, panels: Panel[]
       }
       for (const r of joined(parts)) {
         const [pw, ph] = [r.x2 - r.x1, r.y2 - r.y1];
-        if (pw > EPS && ph > EPS) out.pieces.push(lying ? { w: ph, h: pw } : { w: pw, h: ph });
+        if (pw > EPS && ph > EPS) out.pieces.push(pieceOf(pw, ph));
+      }
+    }
+  }
+  return out;
+}
+
+/** The tiles on the floor of an area, cut to its shape. Of a slanted piece, the rectangle around it has to come out of one tile. */
+export function layFloor(ground: Ground, t: Placed, tile: Piece, joint = 0): Layout {
+  const { w, h, x0, y0, stepX, stepY, pieceOf } = gridOf(t, tile, ground.frame.length, ground.frame.height, joint);
+  const reach = reachOf(ground);
+  const cut = cutter(ground);
+  const out: Layout = { whole: 0, pieces: [] };
+  for (let i = Math.floor((reach.x1 - x0) / stepX); x0 + i * stepX < reach.x2 - EPS; i++) {
+    for (let j = Math.floor((reach.y1 - y0) / stepY); y0 + j * stepY < reach.y2 - EPS; j++) {
+      const [x, y] = [x0 + i * stepX, y0 + j * stepY];
+      const parts = cut(x, y, x + w, y + h);
+      if (w * h - parts.reduce((sum, p) => sum + p.size, 0) < EPS * Math.min(w, h)) {
+        out.whole++;
+        continue;
+      }
+      for (const p of parts) {
+        const [pw, ph] = [p.x2 - p.x1, p.y2 - p.y1];
+        if (pw > EPS && ph > EPS) out.pieces.push(pieceOf(pw, ph));
       }
     }
   }
@@ -149,39 +178,44 @@ export interface Material {
   key: string;
   color?: string;
   asset?: string;
-  /** Without doors and windows, in m². */
-  size: number;
+  /** In m²: of walls without doors and windows, and of floors. */
+  walls: number;
+  floors: number;
   tile?: Piece;
   /** Between two tiles. */
   joint?: number;
   /** Missing where tiles are too small to count. */
   count?: TileCount;
 }
-export interface FaceWithFinish {
-  floor: Floor;
-  face: Face;
-  finish: Finish;
-}
+/** A wall face, or the floor of an area. */
+export type Surface = { face: Face; ground?: undefined } | { ground: Ground; face?: undefined };
+export type FinishedSurface = Surface & { floor: Floor; finish: Look };
 
-/** What these faces take. Leftovers of one are used on the others. ratioOf: height for a width of 1; undefined when the picture is gone. */
-export function materialsOf(list: FaceWithFinish[], setups: Project['settings']['tiles'], ratioOf: (asset: string) => number | undefined): Material[] {
+/** What these surfaces take. Leftovers of one are used on the others. ratioOf: height for a width of 1; undefined when the picture is gone. */
+export function materialsOf(list: FinishedSurface[], setups: Project['settings']['tiles'], ratioOf: (asset: string) => number | undefined): Material[] {
   const out = new Map<string, Material & { layouts: Layout[]; setup?: TileSetup }>();
-  for (const { floor, face, finish } of list) {
-    const scale = effectiveScale(floor);
-    const height = floor.ceiling_height;
-    const length = Math.hypot(face.b.x - face.a.x, face.b.y - face.a.y) * scale;
-    const panels = facePanels(face, scale, height);
+  for (const { floor, face, ground, finish } of list) {
     const t = finish.texture;
     const ratio = t && ratioOf(t.asset);
     const setup = t && setups?.[t.asset];
     const tile = t && ratio && setup ? tileSize(t.width, ratio, setup) : undefined;
     const key = t ? [t.asset, ...(tile ? [tile.w.toFixed(4), tile.h.toFixed(4)] : [])].join(' ') : finish.color!;
     let line = out.get(key);
-    if (!line) out.set(key, (line = { key, ...(t ? { asset: t.asset } : { color: finish.color }), size: 0, tile, ...(tile && setup?.joint && { joint: setup.joint }), setup, layouts: [] }));
-    line.size += panels.reduce((sum, p) => sum + (p.to - p.from) * (p.top - p.bottom), 0);
-    if (t && tile && Math.min(tile.w, tile.h) >= SMALLEST - 1e-9) line.layouts.push(layTiles(face, panels, t, tile, length, height, setup?.joint));
+    if (!line) out.set(key, (line = { key, ...(t ? { asset: t.asset } : { color: finish.color }), walls: 0, floors: 0, tile, ...(tile && setup?.joint && { joint: setup.joint }), setup, layouts: [] }));
+    const counted = t && tile && Math.min(tile.w, tile.h) >= SMALLEST - 1e-9;
+    if (ground) {
+      line.floors += ground.size;
+      if (counted) line.layouts.push(layFloor(ground, t, tile, setup?.joint));
+      continue;
+    }
+    const scale = effectiveScale(floor);
+    const height = floor.ceiling_height;
+    const length = Math.hypot(face.b.x - face.a.x, face.b.y - face.a.y) * scale;
+    const panels = facePanels(face, scale, height);
+    line.walls += panels.reduce((sum, p) => sum + (p.to - p.from) * (p.top - p.bottom), 0);
+    if (counted) line.layouts.push(layTiles(face, panels, t, tile, length, height, setup?.joint));
   }
   return [...out.values()]
     .map(({ layouts, setup, ...line }) => ({ ...line, ...(line.tile && setup && layouts.length && { count: countTiles(layouts, line.tile, setup) }) }))
-    .sort((a, b) => Number(!!b.tile) - Number(!!a.tile) || Number(!!b.asset) - Number(!!a.asset) || b.size - a.size);
+    .sort((a, b) => Number(!!b.tile) - Number(!!a.tile) || Number(!!b.asset) - Number(!!a.asset) || b.walls + b.floors - a.walls - a.floors);
 }

@@ -161,7 +161,7 @@ describe('a wall face selected in 3D', () => {
     await ed.load('p');
     ed.setSpace(true);
     const face = ed.facesOf(ed.floor!)[0];
-    ed.selectFace({ floor: 'f', key: face.key });
+    ed.selectSurface({ type: 'face', floor: 'f', key: face.key });
     return { ed, face };
   };
   it('stays when the step changes, and goes with the 3D view', async () => {
@@ -186,5 +186,40 @@ describe('a wall face selected in 3D', () => {
     ed.mutate((d) => (d.walls = []));
     await Promise.resolve();
     expect(ed.selection).toBeNull();
+  });
+});
+
+describe('the floor of an area selected in 3D', () => {
+  const open = async () => {
+    editable = true;
+    const ed = useEditor();
+    await ed.load('p');
+    ed.setSpace(true);
+    ed.mutate((d) => (d.walls = [{ id: 'o', points: [{ x: 0, y: 0 }, { x: 600, y: 0 }, { x: 600, y: 300 }, { x: 0, y: 300 }, { x: 0, y: 0 }], thickness: [10, 10, 10, 10] }]));
+    ed.selectSurface({ type: 'area', floor: 'f', key: ed.areas[0].key });
+    return ed;
+  };
+  const worn = (ed: ReturnType<typeof useEditor>) => ed.areas.map((a) => ed.flooringOf(ed.floor!).get(a.key)?.color);
+  it('stays with undo and in the other step, and goes on a click beside it', async () => {
+    const ed = await open();
+    ed.setFlooring([ed.selectedArea!], { color: '#f00' });
+    expect(worn(ed)).toEqual(['#f00']);
+    ed.setMode('wiring');
+    ed.undo();
+    expect([worn(ed), ed.selectedArea?.key]).toEqual([[undefined], ed.areas[0].key]);
+    ed.selectSurface(null);
+    expect(ed.selection).toBeNull();
+  });
+  it('keeps its finish when it is divided, also by a drag, and undo brings it back', async () => {
+    const ed = await open();
+    ed.setFlooring(ed.areas, { color: '#f00' });
+    ed.addSeparatorPiece({ x: 200, y: 0 }, { x: 200, y: 300 });
+    expect(worn(ed)).toEqual(['#f00', '#f00']);
+    ed.undo();
+    expect([ed.design!.flooring!.length, worn(ed)]).toEqual([1, ['#f00']]);
+    ed.beginGesture();
+    ed.design!.walls.push({ id: 'm', points: [{ x: 500, y: 0 }, { x: 500, y: 300 }], thickness: [10] });
+    ed.endGesture();
+    expect(worn(ed)).toEqual(['#f00', '#f00']);
   });
 });

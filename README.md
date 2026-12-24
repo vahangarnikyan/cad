@@ -38,7 +38,7 @@ Without SMTP settings, emails (confirmation and password links) are written to t
 ## Layout
 
 - `server/`: Fastify API. `src/routes.ts` has the projects, floors, uploads and wall detection; `src/auth/` logins and accounts; `src/billing/` subscriptions, orders and Paddle; `src/assets.ts` the texture library (of each user, and the shared one that admins fill); `src/admin/` what the admin app uses.
-- `web/`: Vue 3 editor. Wiring rules, routing and cable lengths live in `src/lib/wiring.ts`; the SVG editor is `src/components/PlanCanvas.vue`. The 3D view is `src/components/SpaceView.vue` (Three.js, loaded when first opened); the shapes it draws are worked out in `src/lib/space/`, in meters and without Three.js. Colors and textures of walls are tied to a place on a side of a wall (`src/lib/walls/finishes.ts`), and the face there wears them. How many tiles that takes, with the joints between them, is worked out in `src/lib/tiles.ts`.
+- `web/`: Vue 3 editor. Wiring rules, routing and cable lengths live in `src/lib/wiring.ts`; the SVG editor is `src/components/PlanCanvas.vue`. The 3D view is `src/components/SpaceView.vue` (Three.js, loaded when first opened); the shapes it draws are worked out in `src/lib/space/`, in meters and without Three.js. Colors and textures of walls are tied to a place on a side of a wall (`src/lib/walls/finishes.ts`), and the face there wears them; those of floors are tied to a point in a room (`src/lib/flooring.ts`). How many tiles that takes, with the joints between them, is worked out in `src/lib/tiles.ts`.
 - `admin/`: Vue 3 admin app: users, subscriptions, orders, prices, shared textures. It shares styles and helpers with `web/`.
 
 ## Test

@@ -1,21 +1,20 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { JOINT_COLOR, MAX_JOINT, TILE_DEFAULTS, materialsOf, tileSize } from '../lib/tiles';
+import { JOINT_COLOR, MAX_JOINT, TILE_DEFAULTS, materialsOf, tileSize, type Surface } from '../lib/tiles';
 import { lengthText } from '../lib/units';
-import type { Face } from '../lib/walls/faces';
 import { useEditor } from '../stores/editor';
-import type { Finish, Texture, TileSetup } from '../types';
+import type { Look, Texture, TileSetup } from '../types';
 import CountField from './ui/CountField.vue';
 import TextField from './ui/TextField.vue';
 
-/** Whether a texture is made of tiles, and how many of them this wall takes. The settings are for every wall with the texture. */
-const props = defineProps<{ face: Face; finish: Finish; picture: Texture }>();
+/** Whether a texture is made of tiles, and how many of them this wall or floor takes. The settings are for everything with the texture. */
+const props = defineProps<{ surface: Surface; finish: Look; picture: Texture }>();
 const ed = useEditor();
 const setup = computed(() => ed.project!.settings.tiles?.[props.picture.id]);
 const set = (patch: Partial<TileSetup>) => ed.setTiles(props.picture.id, { ...(setup.value ?? TILE_DEFAULTS), ...patch });
 const ratio = computed(() => props.picture.height / props.picture.width);
 const size = computed(() => setup.value && tileSize(props.finish.texture!.width, ratio.value, setup.value));
-const count = computed(() => materialsOf([{ floor: ed.floor!, face: props.face, finish: props.finish }], ed.project!.settings.tiles, () => ratio.value)[0]?.count);
+const count = computed(() => materialsOf([{ floor: ed.floor!, ...props.surface, finish: props.finish }], ed.project!.settings.tiles, () => ratio.value)[0]?.count);
 const about = computed(() => (ed.floor!.scale ? '' : '≈ '));
 const len = (m: number) => lengthText(m, ed.prefs.units);
 /** Joints are given in millimeters everywhere, and half ones exist. */
@@ -36,7 +35,7 @@ function typed(e: Event, min: number, max: number, empty: number | null, save: (
 </script>
 
 <template>
-  <label class="check"><input type="checkbox" :checked="!!setup" @change="(e) => ((e.target as HTMLInputElement).checked ? set({}) : ed.setTiles(picture.id, null))" /><span>Made of tiles<small>For every wall with this texture</small></span></label>
+  <label class="check"><input type="checkbox" :checked="!!setup" @change="(e) => ((e.target as HTMLInputElement).checked ? set({}) : ed.setTiles(picture.id, null))" /><span>Made of tiles<small>For all walls and floors with this texture</small></span></label>
   <template v-if="setup && size">
     <div class="texture-shift">
       <CountField label="Tiles across" :model-value="setup.across" :min="1" :max="100" @update:model-value="$event && set({ across: $event })" />
@@ -53,7 +52,7 @@ function typed(e: Event, min: number, max: number, empty: number | null, save: (
     <dl v-if="count" class="values">
       <div><dt>Whole tiles</dt><dd>{{ about }}{{ count.whole }}</dd></div>
       <div><dt>Cut pieces</dt><dd>{{ about }}{{ count.cut }}</dd></div>
-      <div title="For this wall alone, without the reserve. Together with other walls it can be less"><dt>Tiles needed</dt><dd>{{ about }}{{ count.tiles }}</dd></div>
+      <div title="For this one alone, without the reserve. Together with other walls and floors it can be less"><dt>Tiles needed</dt><dd>{{ about }}{{ count.tiles }}</dd></div>
     </dl>
     <p v-else class="hint">Tiles smaller than {{ len(0.02) }} are not counted: they come on sheets. Count a sheet as one tile.</p>
   </template>

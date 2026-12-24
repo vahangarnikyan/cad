@@ -1,4 +1,4 @@
-import type { Finish, Pt, Wall } from '../../types';
+import type { Finish, Look, Pt, Wall } from '../../types';
 import { uid } from '../geometry';
 import type { FollowSegment } from './edit';
 import type { Face } from './faces';
@@ -47,7 +47,7 @@ export function placeOn(face: Face): Pick<Finish, 'wall' | 'seg' | 'side' | 'pos
 }
 
 /** The finishes with these faces done in another way, or in none. faces: all of the floor. */
-export function withFinish(finishes: Finish[], faces: Face[], on: Face[], look: Pick<Finish, 'color' | 'texture'> | null): Finish[] {
+export function withFinish(finishes: Finish[], faces: Face[], on: Face[], look: Look | null): Finish[] {
   const now = finishesOn(faces, finishes);
   // Only what is seen somewhere is kept: a finish behind another one would show up when that is removed.
   const kept = new Set([...now].filter(([key]) => !on.some((f) => f.key === key)).map(([, finish]) => finish));

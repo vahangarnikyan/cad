@@ -60,6 +60,14 @@ describe("a user's textures", () => {
     expect((await p.get(`/api/projects/${p.project}`)).data.assets).toMatchObject([{ id: used.id }]);
     expect((await p.get(`/uploads/${used.file}`)).statusCode).toBe(200);
   });
+  it('stay on floors as well', async () => {
+    const p = await subscriber();
+    const { data } = await upload(p);
+    await p.patch(`/api/floors/${p.floor}`, { design: { flooring: [{ id: 'f', x: 1, y: 1, texture: { asset: data.id } }] } });
+    await p.del(`/api/assets/${data.id}`);
+    expect(exists(data.file)).toBe(true);
+    expect((await p.get(`/api/projects/${p.project}`)).data.assets).toHaveLength(1);
+  });
   it('need a subscription to be uploaded, and a real image', async () => {
     const p = await t.person('free@example.com');
     expect((await upload(p)).data.code).toBe('READ_ONLY');

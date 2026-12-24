@@ -86,10 +86,10 @@ async function drop() {
     <!-- Enter saves the field, and does not press the button of a dialog around it. -->
     <div v-if="texture && own(texture)" :key="texture.id" class="texture-edit" @keydown.enter.prevent="($event.target as HTMLElement).blur()">
       <TextField label="Name" :value="texture.name" maxlength="80" @change="saveName" />
-      <TextField label="Usual width of one picture" type="number" step="any" :value="widthOf(texture)" :unit="unit" hint="Walls that have it already stay as they are" @change="saveWidth" />
+      <TextField label="Usual width of one picture" type="number" step="any" :value="widthOf(texture)" :unit="unit" hint="Walls and floors that have it already stay as they are" @change="saveWidth" />
       <div v-if="!deleting"><button type="button" class="btn small quiet danger" :disabled="busy" @click="deleting = true" @keydown.enter.stop>Delete</button></div>
       <AppAlert v-else tone="warning" :title="`Delete “${texture.name}”?`">
-        It can no longer be chosen. Walls that have it keep it.
+        It can no longer be chosen. Walls and floors that have it keep it.
         <template #action>
           <div class="buttons">
             <button type="button" class="btn small danger" :disabled="busy" @click="drop" @keydown.enter.stop>Delete</button>

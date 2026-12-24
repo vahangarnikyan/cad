@@ -135,7 +135,7 @@ describe('the summary', () => {
     const [line, ...more] = materialsOf([tiled(0.8), tiled(0.8)], { x: setup }, () => 0.5);
     expect(more).toEqual([]);
     expect(line.count).toMatchObject({ whole: 2, cut: 2, tiles: 3 });
-    expect(line.size).toBeCloseTo(0.48);
+    expect(line.walls).toBeCloseTo(0.48);
   });
   it('lays the tiles with their joints', () => {
     const [line] = materialsOf([tiled(3)], { x: { ...setup, joint: 0.003 } }, () => 0.5);
@@ -144,7 +144,7 @@ describe('the summary', () => {
   it('has a line for each size, and only m² for the rest', () => {
     const color = { floor, face: wall(1), finish: { color: '#f00' } as Finish };
     expect(materialsOf([tiled(0.6), tiled(0.6, 0.6), color], { x: setup }, () => 0.5).map((m) => [m.asset ?? m.color, m.count?.tiles])).toEqual([['x', 1], ['x', 4], ['#f00', undefined]]);
-    expect(materialsOf([tiled(0.6), tiled(0.6, 0.6)], {}, () => 0.5)).toMatchObject([{ asset: 'x', size: 0.36 }]);
+    expect(materialsOf([tiled(0.6), tiled(0.6, 0.6)], {}, () => 0.5)).toMatchObject([{ asset: 'x', walls: 0.36, floors: 0 }]);
   });
   it('does not count tiles that are too small', () => {
     const [line] = materialsOf([tiled(0.6, 0.02)], { x: setup }, () => 0.5);

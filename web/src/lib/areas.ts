@@ -33,11 +33,12 @@ const STEPS = 100;
 /** Half the width of a separator, in plan units: just enough to keep both sides apart. */
 const HAIRLINE = 0.05;
 
-const toSteps = (points: Pt[]): Path64 => {
+export const toSteps = (points: Pt[]): Path64 => {
   const path = points.map((p) => ({ x: Math.round(p.x * STEPS), y: Math.round(p.y * STEPS) }));
   // Overlapping shapes of opposite direction would cancel each other out.
   return signedArea(path) < 0 ? path.reverse() : path;
 };
+export const fromSteps = (path: Path64): Pt[] => path.map((p) => ({ x: p.x / STEPS, y: p.y / STEPS }));
 /** Every piece of a separator as a strip, a little longer than the piece, so that strips overlap at bends. */
 const strips = ({ points }: Separator) =>
   points.slice(1).map((b, i) => {
@@ -67,7 +68,7 @@ function unite({ walls, separators = [] }: Outlines): PolyTree64 {
 export function footprint({ walls, separators }: Outlines): Pt[][] {
   if (!walls.length) return [];
   const tree = unite({ walls, separators });
-  return Array.from({ length: tree.count }, (_, i) => tree.child(i).poly!.map((p) => ({ x: p.x / STEPS, y: p.y / STEPS })));
+  return Array.from({ length: tree.count }, (_, i) => fromSteps(tree.child(i).poly!));
 }
 
 /** The enclosed spaces, from top to bottom and left to right. scale: meters per plan unit. */
@@ -75,15 +76,14 @@ export function areaShapes(design: Outlines, scale: number): AreaShape[] {
   const out: AreaShape[] = [];
   if (!design.walls.length && !design.separators?.length) return out;
   const childrenOf = (node: PolyPath64) => Array.from({ length: node.count }, (_, i) => node.child(i));
-  const toPlan = (path: Path64): Pt[] => path.map((p) => ({ x: p.x / STEPS, y: p.y / STEPS }));
   const visit = (wall: PolyPath64) => {
     for (const space of childrenOf(wall)) {
       const inside = childrenOf(space);
       const steps = Math.abs(signedArea(space.poly!)) - inside.reduce((sum, w) => sum + Math.abs(signedArea(w.poly!)), 0);
       const size = (steps / STEPS ** 2) * scale ** 2;
       if (size >= MIN_SIZE) {
-        const outline = toPlan(space.poly!);
-        const holes = inside.map((w) => toPlan(w.poly!));
+        const outline = fromSteps(space.poly!);
+        const holes = inside.map((w) => fromSteps(w.poly!));
         out.push({ outline, holes, size, at: middle(outline, holes) });
       }
       inside.forEach(visit);
@@ -99,7 +99,7 @@ const edges = (rings: Pt[][]) => rings.flatMap((ring) => ring.map((a, i) => [a, 
 /** Where the horizontal line at y crosses the edges, from left to right. */
 const crossings = (rings: Pt[][], y: number) =>
   edges(rings).filter(([a, b]) => a.y > y !== b.y > y).map(([a, b]) => a.x + ((y - a.y) / (b.y - a.y)) * (b.x - a.x)).sort((a, b) => a - b);
-const isInside = (rings: Pt[][], p: Pt) => crossings(rings, p.y).filter((x) => x > p.x).length % 2 === 1;
+export const isInside = (rings: Pt[][], p: Pt) => crossings(rings, p.y).filter((x) => x > p.x).length % 2 === 1;
 
 const ROWS = 16;
 /** The center of the outline where that is well inside, else about the spot farthest from any wall. */

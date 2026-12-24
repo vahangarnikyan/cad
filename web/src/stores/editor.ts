@@ -4,7 +4,7 @@ import { api } from '../api';
 import { ApiError } from '../http';
 import { useSession } from './session';
 import { wallFaces, type Face } from '../lib/walls/faces';
-import { areaOfElement, areaShapes, findAreas, nameAreas, type Area } from '../lib/areas';
+import { areaOfElement, areaShapes, findAreas, nameAreas, type Area, type AreaShape } from '../lib/areas';
 import { copyOutline, floorBelow } from '../lib/floors';
 import { groundFloor, linedUp, mapRisers, putRisers, risersOf, sourceThrough, viaRiser, wiredDesign } from '../lib/risers';
 import { canBeWireOut, isWallMounted } from '../lib/elements';
@@ -17,6 +17,7 @@ import { isClosed, isLegacyWalls, normalizeWalls, wallSegments, type Vertex } fr
 import { carryElements, reseatElements } from '../lib/walls/mounts';
 import { motorInside, syncMotors } from '../lib/walls/motors';
 import { attachOpenings, carryOpenings, findRoom, isLoose, placeOpenings } from '../lib/walls/openings';
+import { carryFlooring, flooringOn, groundsOf, withFlooring, type Ground } from '../lib/flooring';
 import { carryFinishes, finishesOn, withFinish } from '../lib/walls/finishes';
 import { carryDimensions } from '../lib/dimensions';
 import { UNITS, type Unit } from '../lib/units';
@@ -40,7 +41,7 @@ import { effectiveScale,
   supplyWire,
   wireLength,
 } from '../lib/wiring';
-import type { BoxType, CircuitSetup, DetectionResult, Dimension, El, ElKind, Finish, Floor, FloorDesign, LoadedProject, Opening, PanelSetup, Pt, Texture, TileSetup, WiringSettings } from '../types';
+import type { BoxType, CircuitSetup, DetectionResult, Dimension, El, ElKind, Floor, FloorDesign, LoadedProject, Look, Opening, PanelSetup, Pt, Texture, TileSetup, WiringSettings } from '../types';
 
 /** How far a light may be from the wall that it moves to, in meters. */
 const WALL_REACH = 1;
@@ -118,7 +119,7 @@ function normalize(d: Partial<FloorDesign> | null | undefined): FloorDesign {
   const walls = wallEdit.applyEdit(normalizeWalls(d?.walls), isLegacyWalls(d?.walls) ? wallEdit.mergeWalls() : wallEdit.tidy);
   // Openings saved as two points on the plan go into the wall they lie on.
   const openings = (d?.openings ?? []).flatMap((o) => (isLoose(o) ? attachOpenings([o], walls) : [o]));
-  return { walls, openings, rooms: d?.rooms ?? [], separators: d?.separators ?? [], dimensions: d?.dimensions ?? [], finishes: d?.finishes ?? [], elements: reseatElements(d?.elements ?? [], walls), wires: d?.wires ?? [], ...(d?.anchor && { anchor: d.anchor }) };
+  return { walls, openings, rooms: d?.rooms ?? [], separators: d?.separators ?? [], dimensions: d?.dimensions ?? [], finishes: d?.finishes ?? [], flooring: d?.flooring ?? [], elements: reseatElements(d?.elements ?? [], walls), wires: d?.wires ?? [], ...(d?.anchor && { anchor: d.anchor }) };
 }
 
 export const useEditor = defineStore('editor', () => {
@@ -216,15 +217,23 @@ export const useEditor = defineStore('editor', () => {
     if (known?.key !== key) knownFaces.set(f.id, (known = { key, faces: wallFaces(f, areasOf(f)) }));
     return known!.faces;
   }
+  /** The floors of its areas, with their doorways: kept in the same way. */
+  const knownGrounds = new Map<string, { key: string; grounds: Ground[] }>();
+  function groundsIn(f: Floor): Ground[] {
+    const key = JSON.stringify([f.design.walls, f.design.openings, f.design.separators, f.design.rooms, effectiveScale(f)]);
+    let known = knownGrounds.get(f.id);
+    if (known?.key !== key) knownGrounds.set(f.id, (known = { key, grounds: groundsOf(f, areasOf(f)) }));
+    return known!.grounds;
+  }
   const selectedFace = computed(() => (selection.value?.type === 'face' && floor.value ? facesOf(floor.value).find((x) => x.key === selection.value!.id) ?? null : null));
   watch(selectedFace, (face) => {
     if (!face && selection.value?.type === 'face') selection.value = null;
   });
-  // ---- colors and textures on walls
+  // ---- colors and textures on walls and floors
   /** What can be chosen; null until it is loaded. */
   const library = ref<Texture[] | null>(null);
   const loadLibrary = async () => void (library.value = await api.assets());
-  /** Every texture that is known, by id: of the library, and on the walls of this project. */
+  /** Every texture that is known, by id: of the library, and in this project. */
   const textures = computed(() => new Map([...(project.value?.assets ?? []), ...(library.value ?? [])].map((t) => [t.id, t])));
   async function uploadTexture(file: File) {
     const added = await api.addAsset(file, file.name);
@@ -244,16 +253,26 @@ export const useEditor = defineStore('editor', () => {
   }
   /** The finish of every face that has one, by the key of the face. */
   const finishesOf = (f: Floor) => finishesOn(facesOf(f), f.design.finishes ?? []);
+  const flooringOf = (f: Floor) => flooringOn(areasOf(f), f.design.flooring ?? []);
+  /** From now on its texture belongs to the project as well, also when it leaves the library. */
+  function keepTexture(look: Look | null) {
+    const texture = look?.texture && textures.value.get(look.texture.asset);
+    if (texture && !project.value!.assets?.some((t) => t.id === texture.id)) project.value!.assets = [...(project.value!.assets ?? []), texture];
+  }
   /** Colors or covers faces of the active floor; null for bare walls. */
-  function setFinish(faces: Face[], look: Pick<Finish, 'color' | 'texture'> | null) {
+  function setFinish(faces: Face[], look: Look | null) {
     if (!floor.value || !faces.length || readOnly.value) return;
     const all = facesOf(floor.value);
-    const texture = look?.texture && textures.value.get(look.texture.asset);
-    // From now on it belongs to the project as well, also when it leaves the library.
-    if (texture && !project.value!.assets?.some((t) => t.id === texture.id)) project.value!.assets = [...(project.value!.assets ?? []), texture];
+    keepTexture(look);
     mutate((d) => (d.finishes = withFinish(d.finishes ?? [], all, faces, look)));
   }
-  /** Has a texture counted as tiles, on every wall of the project; null to stop that. */
+  /** The same for the floors of areas. */
+  function setFlooring(on: Area[], look: Look | null) {
+    if (!floor.value || !on.length || readOnly.value) return;
+    keepTexture(look);
+    mutate((d) => (d.flooring = withFlooring(d.flooring ?? [], areas.value, on, look)));
+  }
+  /** Has a texture counted as tiles, everywhere in the project; null to stop that. */
   function setTiles(asset: string, setup: TileSetup | null) {
     if (!project.value || readOnly.value) return;
     const { [asset]: _, ...tiles } = project.value.settings.tiles ?? {};
@@ -409,8 +428,8 @@ export const useEditor = defineStore('editor', () => {
     floor.value.design = JSON.parse(from.pop()!);
     if (JSON.stringify(floor.value.design.anchor) !== anchor) lineUp(floor.value);
     else shareRisers(risers);
-    // A wall face stays selected if it is still there: colors and textures are tried out with undo.
-    if (selection.value?.type !== 'face') selection.value = null;
+    // A wall face or an area stays selected if it is still there: colors and textures are tried out with undo.
+    if (selection.value?.type !== 'face' && !selectedArea.value) selection.value = null;
     linkingSwitchId.value = null;
     connectFromId.value = null;
     syncHistory();
@@ -433,10 +452,17 @@ export const useEditor = defineStore('editor', () => {
     if (!design.value || readOnly.value) return;
     pushUndo();
     const risers = riserKey();
+    const before = design.value.flooring?.length ? shapes.value : null;
     fn(design.value);
+    keepFlooring(before);
     shareRisers(risers);
     updateMotors(floor.value!);
     touch();
+  }
+  /** Puts the finishes of floors in the areas that came in place of those before. */
+  function keepFlooring(before: AreaShape[] | null) {
+    const d = design.value!;
+    if (before && d.flooring?.length) d.flooring = carryFlooring(d.flooring, before, shapes.value);
   }
   /**
    * For drags: one undoable change made of many small ones. Between beginGesture and endGesture the
@@ -444,16 +470,19 @@ export const useEditor = defineStore('editor', () => {
    */
   let gestureFloor: string | null = null;
   let gestureRisers = '';
+  let gestureAreas: AreaShape[] | null = null;
   function beginGesture() {
     if (readOnly.value) return;
     pushUndo();
     gestureRisers = riserKey();
+    gestureAreas = design.value?.flooring?.length ? shapes.value : null;
     gestureFloor = activeFloorId.value;
   }
   function endGesture() {
     if (!gestureFloor) return;
     touch(gestureFloor);
     if (gestureFloor === activeFloorId.value) {
+      keepFlooring(gestureAreas);
       shareRisers(gestureRisers);
       updateMotors(floor.value!);
       // Moving a switch can change which one of its group comes next.
@@ -585,10 +614,10 @@ export const useEditor = defineStore('editor', () => {
     if (!on && selection.value?.type === 'face') selection.value = null;
     space.value = on;
   }
-  /** Selects a wall face in 3D, on whichever floor it is; what is shown there stays. Null for none. */
-  function selectFace(at: { floor: string; key: string } | null) {
+  /** Selects a wall face or the floor of an area in 3D, on whichever floor it is; what is shown there stays. Null for none. */
+  function selectSurface(at: { type: 'face' | 'area'; floor: string; key: string } | null) {
     if (!at) {
-      if (selection.value?.type === 'face') selection.value = null;
+      if (selection.value?.type === 'face' || selectedArea.value) selection.value = null;
       return;
     }
     const shown = spaceFloorId.value;
@@ -596,7 +625,7 @@ export const useEditor = defineStore('editor', () => {
     spaceFloorId.value = shown;
     showPanel(null);
     pickInBox(null);
-    selection.value = { type: 'face', id: at.key };
+    selection.value = { type: at.type, id: at.key };
   }
   /** Opens the wall of the selected face on the plan, where it can be changed. */
   function showFaceOnPlan() {
@@ -610,8 +639,8 @@ export const useEditor = defineStore('editor', () => {
     mode.value = m;
     front.value = null;
     setTool('select');
-    // A wall face is there in both.
-    if (selection.value?.type !== 'face') selection.value = null;
+    // In 3D, wall faces and areas are there in both.
+    if (selection.value?.type !== 'face' && !(space.value && selectedArea.value)) selection.value = null;
   }
 
   // ---- wiring edits
@@ -914,6 +943,7 @@ export const useEditor = defineStore('editor', () => {
         d.separators = [];
         d.dimensions = [];
         d.finishes = [];
+        d.flooring = [];
         d.rooms = [];
       }
     });
@@ -1019,6 +1049,7 @@ export const useEditor = defineStore('editor', () => {
       d.separators = [];
       d.dimensions = [];
       d.finishes = [];
+      d.flooring = [];
       d.rooms = result.rooms.map((r) => ({ id: uid(), name: r.name, x: r.x, y: r.y }));
     });
     if (result.metersPerUnit && !floor.value?.scale) patchFloor({ scale: result.metersPerUnit });
@@ -1026,8 +1057,8 @@ export const useEditor = defineStore('editor', () => {
 
   return {
     project, readOnly, activeFloorId, showPlot, space, spaceFloorId, mode, tool, toolOpts, selection, linkingSwitchId, connectFromId, twinOfId, openPanels, frontPanel, frontBox, circuitId, groupId, notice, saveState, canUndo, canRedo, view, prefs,
-    floor, design, areas, areasOf, facesOf, selectedArea, selectedFace, below, wired, wiring, routes, routesOf, floorSummaries, throughRiser, selectedElement,
-    showPanel, openPanel, closePanel, pickInBox, flash, load, flush, setFloor, setTool, setMode, setSpace, selectFace, showFaceOnPlan, library, loadLibrary, textures, uploadTexture, changeTexture, removeTexture, finishesOf, setFinish, setTiles, undo, redo, mutate, beginGesture, endGesture,
+    floor, design, areas, areasOf, facesOf, groundsIn, selectedArea, selectedFace, below, wired, wiring, routes, routesOf, floorSummaries, throughRiser, selectedElement,
+    showPanel, openPanel, closePanel, pickInBox, flash, load, flush, setFloor, setTool, setMode, setSpace, selectSurface, showFaceOnPlan, library, loadLibrary, textures, uploadTexture, changeTexture, removeTexture, finishesOf, setFinish, flooringOf, setFlooring, setTiles, undo, redo, mutate, beginGesture, endGesture,
     placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setWireOut, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addSeparatorPiece, finishSeparatorDrag, addDimension, facingIn, setOpeningType, addOpening, updateOpening, setOpeningWidth, addRoom, clearFloor, updateWiring,
     setAnchor, addFloor, deleteFloor, patchFloor, uploadPlan, uploadPlot, applyDetection, supplyWire,
   };

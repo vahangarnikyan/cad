@@ -11,6 +11,7 @@ import { DEFAULT_SLAB, floorElevation } from '../lib/floors';
 import { groundFloor, linedUp, risersOf, sourceThrough, supplyFloor } from '../lib/risers';
 import { ROLE_LABEL, cableCores, groupOf, switchRole } from '../lib/switches';
 import DeleteFloorDialog from './DeleteFloorDialog.vue';
+import { perimeterOf } from '../lib/flooring';
 import FacePaint from './FacePaint.vue';
 import LengthInput from './LengthInput.vue';
 import MaterialsPanel from './MaterialsPanel.vue';
@@ -193,6 +194,7 @@ const faceInfo = computed(() => {
 });
 const selRoom = computed(() => (ed.selection?.type === 'room' ? design.value.rooms.find((x) => x.id === ed.selection!.id) : undefined));
 const selArea = computed(() => ed.selectedArea);
+const perimeter = computed(() => perimeterOf(selArea.value!, scale.value));
 const report = computed(() => areaReport(floor.value, ed.areas));
 const areaTotal = computed(() => ed.areas.reduce((s, a) => s + a.size, 0));
 /** What is in the selected area, by kind. */
@@ -504,9 +506,12 @@ const LAYERS: [keyof typeof ed.view, string][] = [
       <TextField v-if="selRoom" :key="selRoom.id" label="Name" :value="selRoom.name" maxlength="60" @change="(e: Event) => { const v = textOf(e); if (v) ed.mutate((d) => { const x = d.rooms.find((y) => y.id === selRoom!.id); if (x) x.name = v; }); }" />
       <TextField v-else-if="selArea && !selArea.labels.length" :key="selArea.key" label="Name" :placeholder="selArea.name" raised maxlength="60" @change="nameArea(selArea, $event)" />
       <template v-if="selArea">
+        <FacePaint :key="selArea.key" :area="selArea" />
+        <h3>Size</h3>
         <dl class="values">
           <div v-if="selArea.labels.length"><dt>Area</dt><dd>{{ selArea.name }}</dd></div>
-          <div><dt>Size</dt><dd>{{ sizeText(selArea.size, floor) }}</dd></div>
+          <div><dt>Surface</dt><dd>{{ sizeText(selArea.size, floor) }}</dd></div>
+          <div><dt>Perimeter</dt><dd>{{ len(perimeter, !!floor.scale) }}</dd></div>
           <div v-for="r in areaContents" :key="r.label"><dt>{{ r.label }}</dt><dd>{{ r.n }}</dd></div>
         </dl>
         <p v-if="!areaContents.length" class="hint">No sockets, lights or other wiring in it yet.</p>
