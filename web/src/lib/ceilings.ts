@@ -1,8 +1,9 @@
 import type { Panel } from './space/faces';
-import type { Ceiling, El, Floor, FloorDesign, Look, Pt } from '../types';
+import type { Ceiling, CeilingSide, El, Floor, FloorDesign, Look, Pt } from '../types';
 import { areaAt, areaShapes, type Area, type AreaShape } from './areas';
 import { isFree } from './elements';
 import { carryPoints, frameOf, fromBelow, textureCopy, wornBy, type Laid } from './flooring';
+import { sidesOn, type Sides } from './ceilingSides';
 import { uid } from './geometry';
 import type { Hatch } from './hatches';
 import { common, edgesOf, isInside, region, ringsOf, sizeOf, stretchesInside, without, type Region } from './regions';
@@ -111,6 +112,11 @@ export function levelOver({ a, b, seg }: PlacedOpening, floor: Floor): number {
 // ---- the ceiling as it is built
 /** The upright face between two levels, or at the open side of a lowered ceiling. It belongs to the lower part, and faces the higher one. */
 export interface CeilingStep {
+  key: string;
+  /** The key of the lower part. */
+  part: string;
+  /** Its own finish; without one, it wears what the lower part does. */
+  own?: CeilingSide;
   a: Pt;
   b: Pt;
   /** Length 1, away from the lower part. */
@@ -131,12 +137,14 @@ export interface CeilingSheet extends CeilingPart {
 }
 
 /** A step as a wall face of its own size, in meters: from its lower edge up. */
-export function stepPanel({ a, b, bottom, top }: CeilingStep, scale: number): { panel: Panel; length: number; height: number } {
+export function stepPanel({ a, b, bottom, top }: Pick<CeilingStep, 'a' | 'b' | 'bottom' | 'top'>, scale: number): { panel: Panel; length: number; height: number } {
   const [length, height] = [Math.hypot(b.x - a.x, b.y - a.y) * scale, top - bottom];
   return { panel: { from: 0, to: length, bottom: 0, top: height }, length, height };
 }
-/** The flat part and the steps, in m². */
-export const ceilingSize = ({ covered, steps }: CeilingSheet) => covered.size + steps.reduce((sum, s) => sum + stepPanel(s, covered.frame.scale).length * (s.top - s.bottom), 0);
+/** In m². */
+export const stepSize = (step: CeilingStep, scale: number) => stepPanel(step, scale).length * (step.top - step.bottom);
+/** What the finish of a part covers: the flat part, and the steps without a finish of their own. In m². */
+export const ceilingSize = ({ covered, steps }: CeilingSheet) => covered.size + steps.reduce((sum, s) => sum + (s.own ? 0 : stepSize(s, covered.frame.scale)), 0);
 
 /** How far outside a part to look for what is beside it, in plan units: past a separator. */
 const OUT = 0.5;
@@ -145,7 +153,7 @@ const SHORTEST = 1;
 function stepsOf(part: CeilingPart, parts: CeilingPart[], solid: Region[], height: number): CeilingStep[] {
   if (!part.drop) return [];
   const own = ringsOf(part.regions);
-  return edgesOf(own).flatMap(([a, b]): CeilingStep[] => {
+  const pieces = edgesOf(own).flatMap(([a, b]): Piece[] => {
     const length = Math.hypot(b.x - a.x, b.y - a.y);
     if (length < SHORTEST) return [];
     const u = { x: (b.x - a.x) / length, y: (b.y - a.y) / length };
@@ -167,13 +175,39 @@ function stepsOf(part: CeilingPart, parts: CeilingPart[], solid: Region[], heigh
     const on = (d: number): Pt => ({ x: a.x + u.x * d, y: a.y + u.y * d });
     return [...beside, ...free].filter((x) => x.top > part.level + 1e-6 && x.to - x.from >= SHORTEST).map((x) => ({ a: on(x.from), b: on(x.to), normal, bottom: part.level, top: x.top }));
   });
+  return straightened(pieces).map((s, i) => ({ ...s, key: `${part.key} side ${i}`, part: part.key }));
+}
+type Piece = Omit<CeilingStep, 'key' | 'part' | 'own'>;
+/** One step for all pieces that go on in the same line, up to the same height. */
+function straightened(pieces: Piece[]): Piece[] {
+  const out = [...pieces];
+  const near = (p: Pt, q: Pt) => Math.hypot(p.x - q.x, p.y - q.y) < SHORTEST;
+  for (let i = 0; i < out.length; i++) {
+    for (let j = i + 1; j < out.length; j++) {
+      const [s, t] = [out[i], out[j]];
+      if (s.normal.x * t.normal.x + s.normal.y * t.normal.y < 0.99999 || Math.abs(s.top - t.top) > 1e-6) continue;
+      const joined = near(s.b, t.a) ? { a: s.a, b: t.b } : near(t.b, s.a) ? { a: t.a, b: s.b } : null;
+      if (!joined) continue;
+      out[i] = { ...s, ...joined };
+      out.splice(j, 1);
+      // It may now touch one that was passed already.
+      j = i;
+    }
+  }
+  return out;
+}
+/** The steps of all parts of a floor. */
+export function sidesOf(floor: Floor): Sides {
+  const parts = ceilingParts(floor);
+  const solid = parts.some((p) => p.drop) ? [...wallOutlines(buildJoints(floor.design.walls)).map((w) => region(w.points)), ...columnRegions(floor.design.columns)] : [];
+  return { parts, steps: parts.flatMap((part) => stepsOf(part, parts, solid, floor.ceiling_height)) };
 }
 
 /** All parts as they are built. areas: those of the floor. doors: the access doors in it, see lib/hatches. */
 export function ceilingSheets(floor: Floor, areas: Area[], doors: Pick<Hatch, 'region' | 'leaf' | 'part' | 'color'>[] = []): CeilingSheet[] {
   const scale = effectiveScale(floor);
-  const parts = ceilingParts(floor);
-  const solid = parts.some((p) => p.drop) ? [...wallOutlines(buildJoints(floor.design.walls)).map((w) => region(w.points)), ...columnRegions(floor.design.columns)] : [];
+  const { parts, steps } = sidesOf(floor);
+  const worn = sidesOn(steps, floor.design.ceilingSides ?? []);
   const beams = beamShapes(floor.design.beams);
   const over = parts.map((p) => areaAt(areas, p.at)?.name ?? 'Ceiling');
   return parts.map((part, i) => {
@@ -187,7 +221,7 @@ export function ceilingSheets(floor: Floor, areas: Area[], doors: Pick<Hatch, 'r
       name: same ? `${over[i]} · ${over.slice(0, i + 1).filter((name) => name === over[i]).length}` : over[i],
       laid: { regions, size: sizeOf(regions) * scale ** 2, frame },
       covered: { regions: covered, size: sizeOf(covered) * scale ** 2, frame },
-      steps: stepsOf(part, parts, solid, floor.ceiling_height),
+      steps: steps.filter((s) => s.part === part.key).map((s) => (worn.has(s.key) ? { ...s, own: worn.get(s.key) } : s)),
       beam: Math.max(0, ...out.map((b) => b.beam.depth)),
     };
   });

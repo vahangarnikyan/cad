@@ -5,7 +5,7 @@ const lastTab = reactive<Record<Mode, Tab>>({ plan: 'floor', ceiling: 'ceilings'
 </script>
 <script setup lang="ts">
 import { areaOfElement, areaReport, separatorSides, sizeText, type Area } from '../lib/areas';
-import { THICKNESS_RANGE, levelOver, mostDrop } from '../lib/ceilings';
+import { THICKNESS_RANGE, levelOver, mostDrop, stepPanel } from '../lib/ceilings';
 import { HATCH_SIZE, isBoxInBeam, isBoxTight } from '../lib/hatches';
 import { layoutDimension } from '../lib/dimensions';
 import { lengthText } from '../lib/units';
@@ -220,6 +220,11 @@ const areaContents = computed(() => {
 });
 // ---- ceilings
 const selCeiling = computed(() => ed.selectedCeiling);
+/** An upright face between two levels, with the ceiling below it. */
+const selSide = computed(() => {
+  const side = ed.selectedSide;
+  return side && { side, name: ed.ceilings.find((c) => c.key === side.part)!.name, ...stepPanel(side, scale.value) };
+});
 const ceilingParts = computed(() => ed.ceilings.filter((c) => !c.shaft));
 const selCeilingSeparator = computed(() => (ed.selection?.type === 'ceilingSeparator' ? design.value.ceilingSeparators?.find((s) => s.id === ed.selection!.id) : undefined));
 const ceilingSeparated = computed(() => (selCeilingSeparator.value ? separatorSides(ed.ceilings, selCeilingSeparator.value) : null));
@@ -432,6 +437,17 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         <p v-else class="hint">No sockets, switches or boxes on this side.</p>
       </template>
       <div class="buttons"><button type="button" class="btn small" @click="ed.showFaceOnPlan()">Show {{ faceInfo.thickness ? 'wall' : 'column' }} in 2D</button></div>
+    </section>
+    <section v-else-if="selSide" class="panel">
+      <h3>Vertical face · {{ selSide.name }}</h3>
+      <FacePaint :key="selSide.side.key" :side="selSide.side" />
+      <h3>Size</h3>
+      <dl class="values">
+        <div><dt>Length</dt><dd>{{ len(selSide.length, !!floor.scale) }}</dd></div>
+        <div><dt>Height</dt><dd>{{ len(selSide.height) }}</dd></div>
+        <div><dt>Surface</dt><dd>{{ sizeText(selSide.length * selSide.height, floor) }}</dd></div>
+      </dl>
+      <div class="buttons"><button type="button" class="btn small" @click="ed.selection = { type: 'ceiling', id: selSide.side.part }">Select its ceiling</button></div>
     </section>
     <fieldset v-else class="edits" :disabled="ed.readOnly">
     <!-- selection -->

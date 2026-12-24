@@ -19,6 +19,7 @@ const surfaces = computed(() =>
       ...ed.facesOf(floor).flatMap((face) => (walls.has(face.key) ? [{ floor, face, finish: walls.get(face.key)! }] : [])),
       ...ed.groundsIn(floor).flatMap((ground) => (grounds.has(ground.area.key) ? [{ floor, ground, finish: grounds.get(ground.area.key)! }] : [])),
       ...ed.ceilingsOf(floor).flatMap((ceiling) => (ceilings.has(ceiling.key) ? [{ floor, ceiling, finish: ceilings.get(ceiling.key)! }] : [])),
+      ...ed.ceilingsOf(floor).flatMap((ceiling) => ceiling.steps.flatMap((side) => (side.own ? [{ floor, side, finish: side.own }] : []))),
     ];
   }),
 );

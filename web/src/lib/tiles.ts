@@ -1,5 +1,5 @@
 import type { Floor, Look, Project, TileSetup } from '../types';
-import { ceilingSize, stepPanel, type CeilingSheet } from './ceilings';
+import { ceilingSize, stepPanel, stepSize, type CeilingSheet, type CeilingStep } from './ceilings';
 import { cutter, reachOf, type Ground, type Laid } from './flooring';
 import { canCount, tileGrid, type Piece, type Rect } from './patterns';
 import { overlap, panelRect, type Side } from './space/coats';
@@ -149,14 +149,21 @@ export interface Material {
   /** Missing where tiles are too small to count. */
   count?: TileCount;
 }
-/** A wall face, the floor of an area, or a part of the ceiling. */
-export type Surface = { face: Face; ground?: undefined; ceiling?: undefined } | { ground: Ground; face?: undefined; ceiling?: undefined } | { ceiling: CeilingSheet; face?: undefined; ground?: undefined };
+interface Surfaces {
+  face: Face;
+  ground: Ground;
+  ceiling: CeilingSheet;
+  /** Between two levels of the ceiling. */
+  side: CeilingStep;
+}
+/** A wall face, the floor of an area, a part of the ceiling, or an upright face of one: one of the four. */
+export type Surface = { [K in keyof Surfaces]: Pick<Surfaces, K> & { [Other in Exclude<keyof Surfaces, K>]?: undefined } }[keyof Surfaces];
 export type FinishedSurface = Surface & { floor: Floor; finish: Look };
 
 /** What these surfaces take. Leftovers of one are used on the others. ratioOf: height for a width of 1; undefined when the picture is gone. */
 export function materialsOf(list: FinishedSurface[], setups: Project['settings']['tiles'], ratioOf: (asset: string) => number | undefined): Material[] {
   const out = new Map<string, Material & { layouts: Layout[]; setup?: TileSetup }>();
-  for (const { floor, face, ground, ceiling, finish } of list) {
+  for (const { floor, face, ground, ceiling, side, finish } of list) {
     const t = finish.texture;
     const ratio = t && ratioOf(t.asset);
     const setup = t && setups?.[t.asset];
@@ -171,15 +178,20 @@ export function materialsOf(list: FinishedSurface[], setups: Project['settings']
       continue;
     }
     const scale = effectiveScale(floor);
+    const laySide = (s: CeilingStep) => {
+      if (!counted) return;
+      const { panel, length, height } = stepPanel(s, scale);
+      line.layouts.push(layTiles(s, [panel], t, tile, length, height, setup?.joint));
+    };
+    if (side) {
+      line.ceilings += stepSize(side, scale);
+      laySide(side);
+      continue;
+    }
     if (ceiling) {
       line.ceilings += ceilingSize(ceiling);
-      if (counted) {
-        line.layouts.push(layFloor(ceiling.covered, t, tile, setup?.joint));
-        for (const s of ceiling.steps) {
-          const { panel, length, height } = stepPanel(s, scale);
-          line.layouts.push(layTiles(s, [panel], t, tile, length, height, setup?.joint));
-        }
-      }
+      if (counted) line.layouts.push(layFloor(ceiling.covered, t, tile, setup?.joint));
+      for (const s of ceiling.steps) if (!s.own) laySide(s);
       continue;
     }
     const height = heightOf(face);

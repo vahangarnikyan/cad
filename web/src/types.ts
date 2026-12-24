@@ -277,6 +277,12 @@ export interface Ceiling extends Look {
   /** Below that, when it is lowered, in meters; without it, a board. */
   thickness?: number;
 }
+/** What an upright face between two levels of a ceiling is covered with, by the point in its middle, see lib/ceilingSides. */
+export interface CeilingSide extends Look {
+  id: string;
+  x: number;
+  y: number;
+}
 /** Makes the area around this point a shaft, for ducts and pipes: nothing in it is finished. */
 export interface Shaft {
   id: string;
@@ -306,6 +312,7 @@ export interface FloorDesign {
   /** Divide the ceiling only, not the rooms. */
   ceilingSeparators?: Separator[];
   ceilings?: Ceiling[];
+  ceilingSides?: CeilingSide[];
   /** For a short time there was one for the whole floor: loading a project gives it to each of the ceilings. */
   ceilingThickness?: number;
   dimensions?: Dimension[];

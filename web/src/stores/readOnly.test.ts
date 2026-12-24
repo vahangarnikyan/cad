@@ -57,6 +57,7 @@ describe('a read-only project', () => {
     ed.addBeam({ x: 0, y: 0 }, { x: 90, y: 0 });
     ed.addSeparatorPiece({ x: 0, y: 0 }, { x: 50, y: 0 }, 'ceilingSeparator');
     ed.setCeilingDrop({ shaft: false, drop: 0, key: 'c', at: { x: 1, y: 1 } } as any, 0.3);
+    ed.setSideLook([{ key: 's', part: 'c', a: { x: 0, y: 0 }, b: { x: 9, y: 0 } } as any], { color: '#ffffff' });
     ed.setHatchColor([{ boxes: ed.design!.elements.map((e) => e.id) } as any], '#ffffff');
     ed.setCeilingThickness({ shaft: false, drop: 0.3, thickness: 0.012, key: 'c', at: { x: 1, y: 1 } } as any, 0.05);
     ed.setCeilingLook([{ shaft: false, drop: 0, key: 'c', at: { x: 1, y: 1 } } as any], { color: '#ffffff' });
@@ -113,6 +114,26 @@ describe('an editable project', () => {
     expect([...ed.ceilingLooksOf(ed.floor!).values()].map((l) => l.color)).toEqual(['#ffffff', '#ffffff']);
     ed.setCeilingDrop(ed.ceilings[0], 0);
     expect(ed.design!.ceilings!.map((c) => [c.drop, c.color])).toContainEqual([0, '#ffffff']);
+  });
+  it('keeps the finish of an upright face of the ceiling when its separator is dragged, until the face is gone', async () => {
+    editable = true;
+    const ed = useEditor();
+    await ed.load('p');
+    ed.mutate((d) => (d.walls = [{ id: 'w', points: [[0, 0], [400, 0], [400, 300], [0, 300], [0, 0]].map(([x, y]) => ({ x, y })), thickness: [20, 20, 20, 20] }]));
+    ed.addSeparatorPiece({ x: 200, y: 0 }, { x: 200, y: 300 }, 'ceilingSeparator');
+    ed.setCeilingDrop(ed.ceilings[0], 0.3);
+    const steps = () => ed.ceilings.flatMap((c) => c.steps);
+    ed.selection = { type: 'ceilingSide', id: steps()[0].key };
+    ed.setSideLook([ed.selectedSide!], { color: '#ff0000' });
+    expect([ed.selectedSide?.own?.color, ed.colors]).toEqual(['#ff0000', ['#ff0000']]);
+    ed.beginGesture();
+    for (const p of ed.design!.ceilingSeparators![0].points) p.x = 260;
+    ed.endGesture();
+    expect(steps().map((s) => [Math.round(s.a.x), s.own?.color])).toEqual([[260, '#ff0000']]);
+    ed.setCeilingDrop(ed.ceilings[0], 0);
+    expect([steps(), ed.design!.ceilingSides]).toEqual([[], []]);
+    ed.undo();
+    expect(steps().map((s) => s.own?.color)).toEqual(['#ff0000']);
   });
   it('selects an access door by its box, and colors it for all boxes behind it', async () => {
     editable = true;
