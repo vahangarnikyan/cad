@@ -8,8 +8,8 @@ import { HttpError } from './errors.js';
 
 const IMAGE_TYPES: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
 
-/** Stores an uploaded image (EXIF rotation applied) and returns its name and size. */
-export async function storeImage(req: FastifyRequest) {
+/** Stores an uploaded image (EXIF rotation applied) and returns its name and size. maxSide: makes a larger one smaller, and saves it as WebP. */
+export async function storeImage(req: FastifyRequest, { maxSide }: { maxSide?: number } = {}) {
   const part = await req.file();
   if (!part) throw new HttpError(400, 'No file uploaded.');
   const ext = IMAGE_TYPES[part.mimetype];
@@ -18,14 +18,16 @@ export async function storeImage(req: FastifyRequest) {
   let out: Buffer;
   let info: { width: number; height: number };
   try {
-    ({ data: out, info } = await sharp(input).rotate().toBuffer({ resolveWithObject: true }));
+    let image = sharp(input).rotate();
+    if (maxSide) image = image.resize({ width: maxSide, height: maxSide, fit: 'inside', withoutEnlargement: true }).webp({ quality: 88 });
+    ({ data: out, info } = await image.toBuffer({ resolveWithObject: true }));
   } catch {
     throw new HttpError(400, 'The file could not be read as an image.');
   }
-  const name = `${randomUUID()}.${ext}`;
+  const name = `${randomUUID()}.${maxSide ? 'webp' : ext}`;
   await fs.mkdir(config.uploadDir, { recursive: true });
   await fs.writeFile(path.join(config.uploadDir, name), out);
-  return { name, width: info.width, height: info.height };
+  return { name, width: info.width, height: info.height, original: part.filename ?? '' };
 }
 
 export async function deleteFiles(names: (string | null | undefined)[]) {

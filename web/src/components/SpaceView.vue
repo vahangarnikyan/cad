@@ -6,11 +6,14 @@ import { groundFloor, linedUp, wiredDesign } from '../lib/risers';
 import { spaceCables, type SpaceCable } from '../lib/space/cables';
 import { elementSolids } from '../lib/space/elements';
 import { floorOffset, type Prism, type Solid, type SpaceLayer } from '../lib/space/place';
-import { facePanels, hitFace } from '../lib/space/faces';
+import { panelPoints, rimPanels, startsLeft } from '../lib/space/coats';
+import { facePanels, hitFace, type Panel } from '../lib/space/faces';
 import { slabPrisms } from '../lib/space/slabs';
 import { openingSolids, wallPrisms } from '../lib/space/walls';
 import { effectiveScale } from '../lib/wiring';
+import type { Face } from '../lib/walls/faces';
 import { useEditor } from '../stores/editor';
+import type { Finish } from '../types';
 import AppAlert from './ui/AppAlert.vue';
 import ChoiceGroup from './ui/ChoiceGroup.vue';
 import IconButton from './ui/IconButton.vue';
@@ -181,6 +184,93 @@ const faces = computed(() =>
     return { floor: f.id, scale, at: offsets.value.get(f.id)!, list: ed.facesOf(f).map((face) => ({ face, panels: facePanels(face, scale, f.ceiling_height) })) };
   }),
 );
+
+/** A sheet just in front of a face, facing away from the wall. */
+function sheet(on: { scale: number; at: { x: number; y: number; z: number } }, { a, b, normal }: Face, panels: Panel[], lift: number) {
+  const length = Math.hypot(b.x - a.x, b.y - a.y);
+  const dir = { x: (b.x - a.x) / length, y: (b.y - a.y) / length };
+  const corner = (along: number, up: number) => [on.at.x + a.x * on.scale + dir.x * along + normal.x * lift, on.at.z + up, on.at.y + a.y * on.scale + dir.y * along + normal.y * lift];
+  const points = panels.flatMap((p) => [corner(p.from, p.bottom), corner(p.to, p.bottom), corner(p.to, p.top), corner(p.from, p.top)]);
+  const order = startsLeft({ a, b, normal } as Face) ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
+  return new THREE.BufferGeometry()
+    .setAttribute('position', new THREE.Float32BufferAttribute(points.flat(), 3))
+    .setAttribute('normal', new THREE.Float32BufferAttribute(points.flatMap(() => [normal.x, 0, normal.y]), 3))
+    .setIndex(panels.flatMap((_, i) => order.map((n) => i * 4 + n)));
+}
+
+// ---- colors and textures on the faces
+const coats = new THREE.Group();
+scene.add(coats);
+/** In front of the wall, and behind the mark of a selected face, in meters. */
+const COAT = 0.003;
+/** By color or texture. ready: a picture is not drawn before it is there. */
+const paints = new Map<string, { material: THREE.MeshLambertMaterial; ready: boolean }>();
+const loader = new THREE.TextureLoader();
+let gone = false;
+function paintOf({ color, texture }: Finish) {
+  const key = texture ? texture.asset : color!;
+  const known = paints.get(key);
+  if (known) return known;
+  const picture = texture && ed.textures.get(texture.asset);
+  // Deleted for good: the wall is bare.
+  if (texture && !picture) return null;
+  const paint = { material: new THREE.MeshLambertMaterial(picture ? {} : { color }), ready: !picture };
+  paints.set(key, paint);
+  if (picture) {
+    loader.load(
+      `/uploads/${picture.file}`,
+      (map) => {
+        if (gone) return map.dispose();
+        map.colorSpace = THREE.SRGBColorSpace;
+        map.wrapS = map.wrapT = THREE.RepeatWrapping;
+        map.anisotropy = renderer.value!.capabilities.getMaxAnisotropy();
+        paint.material.map = map;
+        paint.material.needsUpdate = true;
+        paint.ready = true;
+        dressCoats();
+      },
+      undefined,
+      // The next change tries again.
+      () => paints.delete(key),
+    );
+  }
+  return paint;
+}
+function coat() {
+  for (const o of coats.children) (o as THREE.Mesh).geometry.dispose();
+  coats.clear();
+  for (const on of faces.value) {
+    const f = floors.value.find((x) => x.id === on.floor)!;
+    const finishes = ed.finishesOf(f);
+    for (const { face, panels } of on.list) {
+      const finish = finishes.get(face.key);
+      const paint = finish && paintOf(finish);
+      if (!paint) continue;
+      const geometry = sheet(on, face, panels, COAT);
+      const picture = finish.texture && ed.textures.get(finish.texture.asset);
+      if (picture) {
+        const length = Math.hypot(face.b.x - face.a.x, face.b.y - face.a.y) * on.scale;
+        const uv = panels.flatMap((p) => panelPoints(face, p, finish.texture!, picture.height / picture.width, length, f.ceiling_height));
+        geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv.flat(), 2));
+      }
+      const mesh = new THREE.Mesh(geometry, paint.material);
+      mesh.userData = { paint };
+      coats.add(mesh);
+    }
+  }
+  dressCoats();
+}
+/** See-through like the walls, so that cables behind them stay in sight. */
+function dressCoats() {
+  coats.visible = ed.view.walls;
+  for (const o of coats.children) o.visible = o.userData.paint.ready;
+  for (const { material } of paints.values()) {
+    if (material.transparent !== seeThrough.value) material.needsUpdate = true;
+    Object.assign(material, { transparent: seeThrough.value, opacity: seeThrough.value ? 0.4 : 1, depthWrite: !seeThrough.value });
+  }
+  redraw();
+}
+
 const ray = new THREE.Raycaster();
 /** The face under the pointer: the nearest one that points this way and that nothing solid is in front of. */
 function faceAt(e: PointerEvent): Spot | null {
@@ -208,32 +298,33 @@ function faceAt(e: PointerEvent): Spot | null {
 const marks = new THREE.Group();
 scene.add(marks);
 const markOf = (opacity: number) => new THREE.MeshBasicMaterial({ color: '#b4f02a', transparent: true, opacity, depthWrite: false, side: THREE.DoubleSide });
-const markMaterials = { selected: markOf(0.5), hover: markOf(0.22) };
+/** The face itself stays in sight, to see what is chosen for it. */
+const markMaterials = { rim: markOf(0.95), selected: markOf(0.3), hover: markOf(0.22) };
+/** Width of the line around the selected face, in meters. */
+const RIM = 0.04;
 /** Just in front of the wall, in meters. */
 const LIFT = 0.006;
 function mark() {
   for (const o of marks.children) (o as THREE.Mesh).geometry.dispose();
   marks.clear();
-  const add = (spot: Spot, material: THREE.Material) => {
+  const add = (spot: Spot, selected: boolean) => {
     const on = faces.value.find((f) => f.floor === spot.floor);
     const found = on?.list.find((x) => x.face.key === spot.key);
     if (!on || !found || !ed.view.walls) return;
-    const { a, b, normal } = found.face;
-    const length = Math.hypot(b.x - a.x, b.y - a.y);
-    const dir = { x: (b.x - a.x) / length, y: (b.y - a.y) / length };
-    const corner = (along: number, up: number) => [on.at.x + a.x * on.scale + dir.x * along + normal.x * LIFT, on.at.z + up, on.at.y + a.y * on.scale + dir.y * along + normal.y * LIFT];
-    const points = found.panels.flatMap((p) => {
-      const [p1, p2, p3, p4] = [corner(p.from, p.bottom), corner(p.to, p.bottom), corner(p.to, p.top), corner(p.from, p.top)];
-      return [...p1, ...p2, ...p3, ...p1, ...p3, ...p4];
-    });
-    const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
-    const mesh = new THREE.Mesh(geometry, material);
-    mesh.renderOrder = 1;
-    marks.add(mesh);
+    const put = (panels: Panel[], material: THREE.Material) => {
+      const mesh = new THREE.Mesh(sheet(on, found.face, panels, LIFT), material);
+      mesh.renderOrder = 1;
+      marks.add(mesh);
+    };
+    if (!selected) return put(found.panels, markMaterials.hover);
+    const f = floors.value.find((x) => x.id === spot.floor)!;
+    const { a, b } = found.face;
+    put(rimPanels(found.panels, Math.hypot(b.x - a.x, b.y - a.y) * on.scale, f.ceiling_height, RIM), markMaterials.rim);
+    if (!ed.finishesOf(f).has(spot.key)) put(found.panels, markMaterials.selected);
   };
   const selected = ed.selectedFace && ed.activeFloorId ? { floor: ed.activeFloorId, key: ed.selectedFace.key } : null;
-  if (selected) add(selected, markMaterials.selected);
-  if (hover.value && !(selected?.floor === hover.value.floor && selected.key === hover.value.key)) add(hover.value, markMaterials.hover);
+  if (selected) add(selected, true);
+  if (hover.value && !(selected?.floor === hover.value.floor && selected.key === hover.value.key)) add(hover.value, false);
   redraw();
 }
 const setHover = (spot: Spot | null) => {
@@ -400,8 +491,10 @@ onMounted(() => {
   controls.addEventListener('change', redraw);
   canvas.value!.addEventListener('webglcontextrestored', redraw);
   watch([buildings, wirings, offsets], update, { immediate: true });
-  watch([() => ({ ...ed.view }), seeThrough], dress);
-  watch([faces, hover, () => ed.selectedFace, () => ed.view.walls], mark, { immediate: true });
+  watch([() => ({ ...ed.view }), seeThrough], () => (dress(), dressCoats()));
+  const finishes = () => JSON.stringify(floors.value.map((f) => f.design.finishes));
+  watch([faces, finishes, () => ed.textures], coat, { immediate: true });
+  watch([faces, finishes, hover, () => ed.selectedFace, () => ed.view.walls], mark, { immediate: true });
   watch([camera, scope, () => ed.spaceFloorId], fit, { flush: 'post' });
   observer = new ResizeObserver(([entry]) => {
     const { width, height } = entry.contentRect;
@@ -418,6 +511,7 @@ onMounted(() => {
   window.addEventListener('keydown', onKeyDown);
 });
 onBeforeUnmount(() => {
+  gone = true;
   observer?.disconnect();
   window.removeEventListener('keydown', onKeyDown);
   cancelAnimationFrame(frame);
@@ -426,6 +520,11 @@ onBeforeUnmount(() => {
   drawn.clear();
   Object.values(shapes).forEach((s) => s.dispose());
   for (const o of marks.children) (o as THREE.Mesh).geometry.dispose();
+  for (const o of coats.children) (o as THREE.Mesh).geometry.dispose();
+  for (const { material } of paints.values()) {
+    material.map?.dispose();
+    material.dispose();
+  }
   Object.values(markMaterials).forEach((m) => m.dispose());
   Object.values(materials).forEach((m) => m.dispose());
   renderer.value?.dispose();

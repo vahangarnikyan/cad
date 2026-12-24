@@ -15,11 +15,15 @@ const ACTION: Record<string, string> = {
   free_slot: 'Freed a place',
   settings: 'Changed settings',
   remove_admin: 'Removed an admin',
+  add_texture: 'Added a texture',
+  change_texture: 'Changed a texture',
+  remove_texture: 'Deleted a texture',
 };
 const SETTING: Record<string, string> = { month: 'Price per month', year: 'Price per year', currency: 'Currency', sampleProjectId: 'Sample project', aiModel: 'AI model' };
 function detail({ action, details: d }: LogEntry) {
   if (d.quantity) return `${d.quantity} projects until ${day(String(d.endsAt))}`;
   if (action === 'remove_admin') return String(d.email);
+  if (action.endsWith('_texture')) return String(d.name);
   if (action !== 'settings') return '';
   const text = (k: string, v: unknown) => (v === null ? 'none' : k === 'month' || k === 'year' ? (Number(v) / 100).toFixed(2) : String(v));
   return Object.entries(d).map(([k, v]) => `${SETTING[k] ?? k}: ${text(k, v)}`).join(', ');

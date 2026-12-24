@@ -193,6 +193,23 @@ const migrations: string[][] = [
     `alter table sessions drop column app`,
     `alter table users drop column role`,
   ],
+  // The library. owner_id: null for what admins offer to everybody. tile_width: how wide one picture is on a wall, in meters.
+  // archived_at: deleted, but still used by a design.
+  [
+    `create table assets (
+      id uuid primary key,
+      owner_id uuid references users(id) on delete cascade,
+      kind text not null check (kind in ('texture')),
+      name text not null,
+      file text not null unique,
+      width integer not null,
+      height integer not null,
+      tile_width double precision not null default 1,
+      archived_at timestamptz,
+      created_at timestamptz not null default now()
+    )`,
+    `create index assets_owner_idx on assets(owner_id)`,
+  ],
 ];
 
 /** Brings the tables up to date, or for tests, up to a version. */

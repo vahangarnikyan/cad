@@ -15,6 +15,7 @@ export const router = createRouter({
     { path: '/', component: () => import('./pages/UsersPage.vue') },
     { path: '/users/:id', component: () => import('./pages/UserPage.vue'), props: true },
     { path: '/orders', component: () => import('./pages/OrdersPage.vue') },
+    { path: '/textures', component: () => import('./pages/TexturesPage.vue') },
     { path: '/log', component: () => import('./pages/LogPage.vue') },
     { path: '/settings', component: () => import('./pages/SettingsPage.vue') },
     { path: '/admins', component: () => import('./pages/AdminsPage.vue') },

@@ -199,7 +199,8 @@ export function accountRoutes(app: FastifyInstance, ctx: Context, which: AppName
     const files = await db.tx(async (q) => {
       const { rows } = await q.query(
         `select plot_file as file from projects where owner_id = $1 and plot_file is not null
-         union all select f.plan_file from floors f join projects p on p.id = f.project_id where p.owner_id = $1 and f.plan_file is not null`,
+         union all select f.plan_file from floors f join projects p on p.id = f.project_id where p.owner_id = $1 and f.plan_file is not null
+         union all select file from assets where owner_id = $1`,
         [req.user.id],
       );
       await q.query('delete from users where id = $1', [req.user.id]);

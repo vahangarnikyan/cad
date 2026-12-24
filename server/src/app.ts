@@ -15,7 +15,7 @@ import type { Db } from './db.js';
 import { HttpError } from './errors.js';
 import { createLimiter } from './limits.js';
 import { createMailer, type SendMail } from './mail.js';
-import { projectRoutes, uploadRoutes } from './routes.js';
+import { assetRoutes, projectRoutes, uploadRoutes } from './routes.js';
 
 const LOCAL = /^http:\/\/(localhost|127\.0\.0\.1):\d+$/;
 
@@ -50,6 +50,7 @@ export async function buildApp(db: Db, opts: { mail?: SendMail; payments?: Payme
   await app.register(async (a) => billingRoutes(a, ctx), { prefix: '/api/billing' });
   await app.register(async (a) => webhookRoutes(a, ctx), { prefix: '/api/webhooks' });
   await app.register(async (a) => projectRoutes(a, ctx), { prefix: '/api' });
+  await app.register(async (a) => assetRoutes(a, ctx), { prefix: '/api/assets' });
   await app.register(async (a) => uploadRoutes(a, ctx), { prefix: '/uploads' });
   await app.register(async (a) => authRoutes(a, ctx, 'admin'), { prefix: '/api/admin/auth' });
   await app.register(async (a) => accountRoutes(a, ctx, 'admin'), { prefix: '/api/admin/account' });

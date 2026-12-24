@@ -178,6 +178,46 @@ export interface Wire {
   };
 }
 
+/** A picture in the library that repeats over a wall. */
+export interface Texture {
+  id: string;
+  kind: 'texture';
+  name: string;
+  file: string;
+  /** Pixels. */
+  width: number;
+  height: number;
+  /** How wide one picture is on a wall unless chosen otherwise, in meters. */
+  tile_width: number;
+  /** For everybody, from the admins; else the user's own. */
+  shared: boolean;
+}
+/** A color or a texture on one side of a wall. The face at this place wears it, see lib/walls/finishes. */
+export interface Finish {
+  id: string;
+  wall: string;
+  seg: number;
+  /** 1: the side of the segment's normal (-dy, dx); -1: the other one. */
+  side: 1 | -1;
+  /** Distance from the segment's start, in plan units. */
+  pos: number;
+  /** One of the two. */
+  color?: string;
+  texture?: {
+    /** Id of a Texture. */
+    asset: string;
+    /** Of one picture, before it is turned, in meters. Its height follows. */
+    width: number;
+    /** Degrees, clockwise. */
+    turn: 0 | 90 | 180 | 270;
+    /** Where the first whole picture is, as seen from in front of the wall: top or bottom, left or right. */
+    corner: 'bl' | 'tl' | 'tr' | 'br';
+    /** Moves it to the right and up, in meters. */
+    x: number;
+    y: number;
+  };
+}
+
 export interface FloorDesign {
   walls: Wall[];
   openings: Opening[];
@@ -185,6 +225,7 @@ export interface FloorDesign {
   /** Floors saved before there were any have none. */
   separators?: Separator[];
   dimensions?: Dimension[];
+  finishes?: Finish[];
   elements: El[];
   wires: Wire[];
   /** A point that every floor has in the same place, such as a corner of the house; lines the floors up. */
@@ -252,6 +293,8 @@ export interface LoadedProject extends Project {
   editable: boolean;
   /** An example, there for everybody to look at. */
   sample: boolean;
+  /** The textures on its walls, also those that were deleted from the library. */
+  assets?: Texture[];
 }
 export interface ProjectSummary {
   id: string;

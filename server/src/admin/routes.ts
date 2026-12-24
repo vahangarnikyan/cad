@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import * as z from 'zod/v4';
 import { EDITABLE } from '../access.js';
+import { addAsset, changeAsset, listAssets, removeAsset, sendSharedAsset } from '../assets.js';
 import { listModels } from '../ai.js';
 import { sendReset, sendVerification } from '../auth/links.js';
 import { listSessions, requireLogin, revokeSessions, type User } from '../auth/sessions.js';
@@ -219,6 +220,25 @@ export function adminRoutes(app: FastifyInstance, ctx: Context) {
       if (!rows.length) throw new HttpError(404, 'This project has no place in that subscription.');
       await log(q, req, 'free_slot', user, { subscription: subscriptionId, project: projectId });
     });
+    return { ok: true };
+  });
+
+  // ---- the library that everybody can choose from
+  app.get('/assets', async () => listAssets(db, null));
+  app.get('/assets/:id/file', (req, reply) => sendSharedAsset(db, req, reply));
+  app.post('/assets', async (req, reply) => {
+    const asset = await addAsset(db, req, null);
+    await log(db, req, 'add_texture', null, { name: asset.name });
+    return reply.code(201).send(asset);
+  });
+  app.patch('/assets/:id', async (req) => {
+    const asset = await changeAsset(db, req, null);
+    await log(db, req, 'change_texture', null, { name: asset.name });
+    return asset;
+  });
+  app.delete('/assets/:id', async (req) => {
+    const { name } = await removeAsset(db, req, null);
+    await log(db, req, 'remove_texture', null, { name });
     return { ok: true };
   });
 

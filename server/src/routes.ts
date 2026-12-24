@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { FastifyInstance } from 'fastify';
 import * as z from 'zod/v4';
+import { addAsset, assetsOf, changeAsset, listAssets, mayViewAsset, removeAsset } from './assets.js';
 import { EDITABLE, editable, editableFloor, owned, readable } from './access.js';
 import { detectWalls } from './ai.js';
 import { requireLogin } from './auth/sessions.js';
@@ -54,7 +55,7 @@ export function projectRoutes(app: FastifyInstance, ctx: Context) {
   const loadProject = async (user: User, id: string) => {
     const project = await readable(db, user, id);
     const floors = await db.query('select * from floors where project_id = $1 order by idx', [id]);
-    return { ...project, floors: floors.rows };
+    return { ...project, floors: floors.rows, assets: await assetsOf(db, id) };
   };
   const floorsOf = async (id: string) => (await db.query('select * from floors where project_id = $1', [id])).rows;
 
@@ -196,14 +197,34 @@ export function projectRoutes(app: FastifyInstance, ctx: Context) {
   });
 }
 
-/** Plans and plots, for who may see the project they belong to. */
+/** The library as the editor sees it: the user's own textures, and those for everybody. */
+export function assetRoutes(app: FastifyInstance, { db, limits }: Context) {
+  app.addHook('onRequest', requireLogin(db, 'web'));
+  app.get('/', async ({ user }) => [...(await listAssets(db, user.id)), ...(await listAssets(db, null))]);
+  app.post('/', async (req, reply) => {
+    const { rows } = await db.query('select 1 from subscriptions where user_id = $1 and starts_at <= now() and ends_at > now()', [req.user.id]);
+    if (!rows.length) throw new HttpError(403, 'Uploading textures needs an active subscription.', 'READ_ONLY');
+    limits.hit(`assets:${req.user.id}`, 200, 60);
+    return reply.code(201).send(await addAsset(db, req, req.user.id));
+  });
+  app.patch('/:id', async (req) => changeAsset(db, req, req.user.id));
+  app.delete('/:id', async (req) => {
+    await removeAsset(db, req, req.user.id);
+    return { ok: true };
+  });
+}
+
+/** Plans, plots and textures, for who may see the project they belong to. */
 export function uploadRoutes(app: FastifyInstance, { db }: Context) {
   app.addHook('onRequest', requireLogin(db, 'web'));
   app.get('/:file', async (req, reply) => {
     const { file } = z.object({ file: z.string().regex(/^[0-9a-f-]{36}\.(png|jpg|webp)$/) }).parse(req.params);
     const { rows } = await db.query('select id from projects where plot_file = $1 union select project_id from floors where plan_file = $1', [file]);
-    if (!rows[0]) throw new HttpError(404, 'File not found.');
-    await readable(db, req.user, rows[0].id);
+    if (rows[0]) await readable(db, req.user, rows[0].id);
+    else {
+      const asset = (await db.query<{ id: string; owner_id: string | null }>('select id, owner_id from assets where file = $1', [file])).rows[0];
+      if (!asset || !(await mayViewAsset(db, req.user, asset))) throw new HttpError(404, 'File not found.');
+    }
     // A file never changes: a new upload gets a new name.
     return reply.header('cache-control', 'private, max-age=2592000, immutable').sendFile(file, { cacheControl: false });
   });

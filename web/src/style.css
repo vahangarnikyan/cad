@@ -854,3 +854,26 @@ div.cable:hover { background: var(--raised); }
   .scale-bar { bottom: 62px; }
   .over-plan { max-width: calc(100% - 16px); }
 }
+
+/* textures: pictures to choose from, and the one on a wall */
+.library { display: flex; flex-direction: column; gap: 14px; }
+.library .upload { position: relative; }
+.textures { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 10px; }
+.textures button { min-width: 0; padding: 0 0 6px; border: 0; border-radius: var(--r-control); background: var(--raised); color: var(--text); font: inherit; font-size: 13px; overflow: hidden; cursor: pointer; }
+.textures button:hover { background: var(--raised-hover); }
+.textures button[aria-pressed=true] { box-shadow: 0 0 0 2px var(--accent); }
+.textures button:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.textures img { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; margin-bottom: 6px; }
+.textures span { display: block; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.texture-edit { display: flex; flex-direction: column; gap: 14px; }
+.texture-now { display: flex; align-items: center; gap: 10px; }
+.texture-now img { flex: none; width: 44px; height: 44px; object-fit: cover; border-radius: var(--r-check); }
+.texture-now span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.texture-size { display: flex; align-items: flex-start; gap: 8px; }
+.texture-size > .field { flex: 1; min-width: 0; }
+.texture-shift { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.texture-shift > .field { min-width: 0; }
+.swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+.swatches button { width: 28px; height: 22px; padding: 0; border: 0; border-radius: var(--r-check); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .18); cursor: pointer; }
+.swatches button[aria-pressed=true] { outline: 2px solid var(--accent); outline-offset: 2px; }
+.swatches button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

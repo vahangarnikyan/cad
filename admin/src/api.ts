@@ -1,5 +1,5 @@
 import { createClient } from '@web/http';
-import type { Device } from '@web/types';
+import type { Device, Texture } from '@web/types';
 import type { Admin, AiModel, LogEntry, Me, Order, Settings, UserDetails, UserRow } from './types';
 
 let loggedOut = () => {};
@@ -31,6 +31,14 @@ export const api = {
 
   orders: (page: number) => request<{ orders: Order[]; total: number; pageSize: number }>('GET', `/api/admin/orders?page=${page}`),
   log: () => request<LogEntry[]>('GET', '/api/admin/log'),
+  textures: () => request<Texture[]>('GET', '/api/admin/assets'),
+  addTexture: (file: File) => {
+    const form = new FormData();
+    form.append('file', file, file.name);
+    return request<Texture>('POST', '/api/admin/assets', form);
+  },
+  changeTexture: (id: string, body: Partial<Pick<Texture, 'name' | 'tile_width'>>) => request<Texture>('PATCH', `/api/admin/assets/${id}`, body),
+  removeTexture: (id: string) => request<{ ok: true }>('DELETE', `/api/admin/assets/${id}`),
   settings: () => request<Settings>('GET', '/api/admin/settings'),
   saveSettings: (body: Partial<Settings>) => request<Settings>('PATCH', '/api/admin/settings', body),
   aiModels: () => request<AiModel[]>('GET', '/api/admin/ai/models'),

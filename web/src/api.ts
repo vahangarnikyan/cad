@@ -1,4 +1,4 @@
-import type { Billing, DetectionResult, Device, Floor, FloorDesign, LoadedProject, Me, Project, ProjectSummary, ProjectType } from './types';
+import type { Billing, DetectionResult, Device, Floor, FloorDesign, LoadedProject, Me, Project, ProjectSummary, ProjectType, Texture } from './types';
 import { createClient } from './http';
 
 let loggedOut = () => {};
@@ -31,6 +31,11 @@ export const api = {
   uploadPlan: (id: string, file: Blob, name: string) =>
     request<Pick<Floor, 'plan_file' | 'plan_width' | 'plan_height'>>('POST', `/api/floors/${id}/plan`, fileForm(file, name)),
   detectWalls: (id: string) => request<DetectionResult>('POST', `/api/floors/${id}/detect-walls`, {}),
+
+  assets: () => request<Texture[]>('GET', '/api/assets'),
+  addAsset: (file: Blob, name: string) => request<Texture>('POST', '/api/assets', fileForm(file, name)),
+  changeAsset: (id: string, body: Partial<Pick<Texture, 'name' | 'tile_width'>>) => request<Texture>('PATCH', `/api/assets/${id}`, body),
+  removeAsset: (id: string) => ok('DELETE', `/api/assets/${id}`),
 
   login: (body: { email: string; password: string }) => ok('POST', '/api/auth/login', body),
   logout: () => ok('POST', '/api/auth/logout', {}),

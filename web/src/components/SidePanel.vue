@@ -11,6 +11,7 @@ import { DEFAULT_SLAB, floorElevation } from '../lib/floors';
 import { groundFloor, linedUp, risersOf, sourceThrough, supplyFloor } from '../lib/risers';
 import { ROLE_LABEL, cableCores, groupOf, switchRole } from '../lib/switches';
 import DeleteFloorDialog from './DeleteFloorDialog.vue';
+import FacePaint from './FacePaint.vue';
 import LengthInput from './LengthInput.vue';
 import AppAlert from './ui/AppAlert.vue';
 import AppIcon from './ui/AppIcon.vue';
@@ -355,9 +356,11 @@ const LAYERS: [keyof typeof ed.view, string][] = [
     <TabBar :label="ed.mode === 'plan' ? 'Plan panel' : 'Wiring panel'" :tabs="TABS[ed.mode].map(([value, label]) => ({ value, label, ...(value === 'summary' && issues ? { badge: issues, badgeTitle: `${issues} to look at` } : {}) }))" :model-value="tab" @update:model-value="openTab" />
     <div :key="ed.mode + tab" class="scroll" role="tabpanel">
     <template v-if="tab === 'item'">
-    <!-- Only information, so it works the same in a project that is read-only. -->
     <section v-if="selFace && faceInfo" class="panel">
       <h3>Wall face</h3>
+      <!-- The finish comes first: the rest is only information. -->
+      <FacePaint :key="selFace.key" :face="selFace" />
+      <h3>Size</h3>
       <dl class="values">
         <div><dt>Area</dt><dd>{{ selFace.area?.name ?? 'Outside' }}</dd></div>
         <div><dt>Floor</dt><dd>{{ floor.name }}</dd></div>

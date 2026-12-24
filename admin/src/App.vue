@@ -4,7 +4,7 @@ import { useAction } from '@web/composables/useAction';
 import { useSession } from './session';
 import AppAlert from '@web/components/ui/AppAlert.vue';
 
-const LINKS = [['/', 'Users'], ['/orders', 'Orders'], ['/admins', 'Admins'], ['/log', 'Log'], ['/settings', 'Settings'], ['/account', 'Account']];
+const LINKS = [['/', 'Users'], ['/orders', 'Orders'], ['/textures', 'Textures'], ['/admins', 'Admins'], ['/log', 'Log'], ['/settings', 'Settings'], ['/account', 'Account']];
 const session = useSession();
 const route = useRoute();
 const router = useRouter();
