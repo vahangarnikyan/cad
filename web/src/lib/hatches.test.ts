@@ -68,6 +68,12 @@ describe('access doors', () => {
     const [first, second] = xs(floor([junction(200), junction(230)]));
     expect(second[0]).toBeGreaterThanOrEqual(first[1]);
   });
+  it('have their middle below a box that is on no wall', () => {
+    const [{ region }] = hatchesOf(floor([junction(200, { y: 150 })]), settings);
+    const ys = region.outline.map((p) => p.y);
+    // The box is 15 cm deep, from 150 on.
+    expect([Math.min(...ys), Math.max(...ys)].map((v) => +v.toFixed(1))).toEqual([137.5, 177.5]);
+  });
   it('are shared by boxes right beside each other, unless one has a size of its own', () => {
     expect(hatchesOf(floor([junction(200), junction(216)]), settings).map((h) => h.boxes)).toEqual([['b200', 'b216']]);
     expect(hatchesOf(floor([junction(200), junction(216, { hatch: { width: 0.2, depth: 0.2 } })]), settings)).toHaveLength(2);

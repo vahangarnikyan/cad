@@ -1,6 +1,8 @@
 import type { El, Floor, Pt, WiringSettings } from '../types';
 import { ceilingParts, levelsOf, spotOf } from './ceilings';
 import { common, isInside, region, ringsOf, sizeOf, without, type Region } from './regions';
+import { wallSegments } from './walls/model';
+import { findMount } from './walls/mounts';
 import { effectiveScale, elementHeight } from './wiring';
 
 /**
@@ -36,6 +38,7 @@ export function hatchesOf(floor: Floor, settings: WiringSettings): Hatch[] {
   if (!parts.length) return [];
   const scale = effectiveScale(floor);
   const levels = levelsOf(floor);
+  const segs = wallSegments(floor.design.walls);
   const out: Hatch[] = [];
   for (const el of boxes) {
     const spot = spotOf(el);
@@ -51,7 +54,9 @@ export function hatchesOf(floor: Floor, settings: WiringSettings): Hatch[] {
     }
     const { width, depth } = el.hatch ?? HATCH_DEFAULT;
     const free = without(part.regions, out.map((h) => h.region));
-    const place = (shift: number) => region([at(FRAME, shift - width / 2), at(FRAME, shift + width / 2), at(FRAME + depth, shift + width / 2), at(FRAME + depth, shift - width / 2)]);
+    // From the wall on, or with the middle below a box that is on none.
+    const from = findMount(el, segs) ? FRAME : (BOX.side - depth) / 2;
+    const place = (shift: number) => region([at(from, shift - width / 2), at(from, shift + width / 2), at(from + depth, shift + width / 2), at(from + depth, shift - width / 2)]);
     const fitsAt = (r: Region) => sizeOf(common(free, [r])) * scale ** 2 > width * depth * 0.995;
     // Beside a corner or another door it moves along the wall, as long as the box stays above it.
     const shifts = Array.from({ length: Math.floor(width / 2 / STEP + 1e-6) + 1 }, (_, i) => i * STEP).flatMap((d) => (d ? [d, -d] : [0]));
