@@ -192,7 +192,7 @@ export interface Texture {
   /** For everybody, from the admins; else the user's own. */
   shared: boolean;
 }
-/** How tiles are counted for a texture. */
+/** For a texture that is made of tiles: how they are laid and counted. */
 export interface TileSetup {
   /** Tiles in one picture. */
   across: number;
@@ -202,6 +202,9 @@ export interface TileSetup {
   reserve: number;
   /** Whether cut pieces may be turned by 90 degrees. */
   turning: boolean;
+  /** Between two tiles, in meters. None when the picture already shows it. */
+  joint?: number;
+  jointColor?: string;
 }
 /** A color or a texture on one side of a wall. The face at this place wears it, see lib/walls/finishes. */
 export interface Finish {

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Finish, Floor, TileSetup } from '../types';
+import { texturePoint, withJoints } from './space/coats';
 import type { Panel } from './space/faces';
 import { TILE_DEFAULTS, countTiles, layTiles, materialsOf, tileSize, tilesForPieces } from './tiles';
 import type { Face } from './walls/faces';
@@ -50,6 +51,49 @@ describe('tiles on a wall', () => {
   });
 });
 
+describe('joints between tiles', () => {
+  const full = (length: number, height: number) => [{ from: 0, to: length, bottom: 0, top: height }];
+  const joined = (length: number, height: number, joint: number, more: Partial<NonNullable<Finish['texture']>> = {}, panels: Panel[] = full(length, height)) =>
+    layTiles(face, panels, { ...placed, ...more }, tile, length, height, joint);
+  const CORNERS = ['bl', 'tl', 'tr', 'br'] as const;
+
+  it('make the last tile of a row smaller', () => {
+    const l = joined(3, 0.3, 0.003);
+    expect([l.whole, sizes(l)]).toEqual([4, ['588x300']]);
+  });
+  it('are not at the edges of the wall, in every corner', () => {
+    // Five tiles with four joints, nine with eight.
+    for (const corner of CORNERS) expect(joined(3.012, 2.724, 0.003, { corner })).toEqual({ whole: 45, pieces: [] });
+    expect(joined(5 * 0.3 + 4 * 0.003, 4 * 0.6 + 3 * 0.003, 0.003, { turn: 90 })).toEqual({ whole: 20, pieces: [] });
+  });
+  it('need no piece of tile where the wall ends in one', () => {
+    for (const corner of CORNERS) expect(joined(0.602, 0.302, 0.003, { corner })).toEqual({ whole: 1, pieces: [] });
+  });
+  it('can lie behind the side of a door', () => {
+    const l = joined(1.206, 0.3, 0.006, {}, [{ from: 0, to: 0.603, bottom: 0, top: 0.3 }]);
+    expect(l).toEqual({ whole: 1, pieces: [] });
+  });
+  it('change nothing when there are none', () => {
+    for (const corner of CORNERS) expect(joined(3.17, 2.6, 0, { corner, x: 0.1, turn: 90 })).toEqual(lay(3.17, 2.6, { corner, x: 0.1, turn: 90 }));
+    const t = { ...placed };
+    expect(withJoints(t, 0.5, { across: 2, down: 2, joint: 0 })).toEqual({ texture: t, ratio: 0.5 });
+  });
+  it('are drawn where they are counted', () => {
+    // One tile in a picture: its middle is at half of the picture, and half a joint is around it.
+    const [length, height, joint] = [3.1, 2.5, 0.01];
+    for (const corner of CORNERS) {
+      for (const turn of [0, 90, 180, 270] as const) {
+        const { texture, ratio } = withJoints({ ...placed, corner, turn }, 0.5, { across: 1, down: 1, joint });
+        const [w, h] = turn % 180 ? [0.3, 0.6] : [0.6, 0.3];
+        const at = (x: number, y: number) => texturePoint(texture, ratio, length, height, corner.endsWith('r') ? length - x : x, corner.startsWith('t') ? height - y : y).map((v) => ((v % 1) + 1) % 1);
+        for (const [x, y] of [[w / 2, h / 2], [w * 1.5 + joint, h / 2], [w / 2, h * 1.5 + joint]]) for (const v of at(x, y)) expect(v).toBeCloseTo(0.5);
+        // The middle of a joint is the edge of the picture.
+        expect(at(w + joint / 2, h / 2).some((v) => Math.min(v, 1 - v) < 1e-6)).toBe(true);
+      }
+    }
+  });
+});
+
 describe('cut pieces', () => {
   it('share a tile when they fit, whatever their share of it', () => {
     expect(tilesForPieces([...strips(1, 0.36), ...strips(1, 0.2)], tile)).toBe(1);
@@ -92,6 +136,10 @@ describe('the summary', () => {
     expect(more).toEqual([]);
     expect(line.count).toMatchObject({ whole: 2, cut: 2, tiles: 3 });
     expect(line.size).toBeCloseTo(0.48);
+  });
+  it('lays the tiles with their joints', () => {
+    const [line] = materialsOf([tiled(3)], { x: { ...setup, joint: 0.003 } }, () => 0.5);
+    expect(line).toMatchObject({ joint: 0.003, count: { whole: 4, cut: 1, tiles: 5 } });
   });
   it('has a line for each size, and only m² for the rest', () => {
     const color = { floor, face: wall(1), finish: { color: '#f00' } as Finish };

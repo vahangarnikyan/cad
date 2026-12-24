@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { TILE_DEFAULTS, materialsOf, tileSize } from '../lib/tiles';
+import { JOINT_COLOR, MAX_JOINT, TILE_DEFAULTS, materialsOf, tileSize } from '../lib/tiles';
 import { lengthText } from '../lib/units';
 import type { Face } from '../lib/walls/faces';
 import { useEditor } from '../stores/editor';
@@ -18,6 +18,14 @@ const size = computed(() => setup.value && tileSize(props.finish.texture!.width,
 const count = computed(() => materialsOf([{ floor: ed.floor!, face: props.face, finish: props.finish }], ed.project!.settings.tiles, () => ratio.value)[0]?.count);
 const about = computed(() => (ed.floor!.scale ? '' : '≈ '));
 const len = (m: number) => lengthText(m, ed.prefs.units);
+/** Joints are given in millimeters everywhere, and half ones exist. */
+const joint = computed(() => +((setup.value?.joint ?? 0) * 1000).toFixed(1));
+function setJoint(e: Event) {
+  const field = e.target as HTMLInputElement;
+  const mm = Math.min(MAX_JOINT * 1000, Math.max(0, Math.round((Number(field.value) || 0) * 10) / 10));
+  field.value = String(mm);
+  set({ joint: mm / 1000 });
+}
 /** Puts what it became in the field, also when that is the same as before. */
 function typed(e: Event, min: number, max: number, empty: number | null, save: (n: number | null) => void) {
   const field = e.target as HTMLInputElement;
@@ -28,13 +36,15 @@ function typed(e: Event, min: number, max: number, empty: number | null, save: (
 </script>
 
 <template>
-  <label class="check"><input type="checkbox" :checked="!!setup" @change="(e) => ((e.target as HTMLInputElement).checked ? set({}) : ed.setTiles(picture.id, null))" /><span>Count as tiles<small>For every wall with this texture</small></span></label>
+  <label class="check"><input type="checkbox" :checked="!!setup" @change="(e) => ((e.target as HTMLInputElement).checked ? set({}) : ed.setTiles(picture.id, null))" /><span>Made of tiles<small>For every wall with this texture</small></span></label>
   <template v-if="setup && size">
     <div class="texture-shift">
       <CountField label="Tiles across" :model-value="setup.across" :min="1" :max="100" @update:model-value="$event && set({ across: $event })" />
       <CountField label="Tiles down" :model-value="setup.down" :min="1" :max="100" @update:model-value="$event && set({ down: $event })" />
     </div>
-    <p class="hint">In one picture. One tile is {{ len(size.w) }} × {{ len(size.h) }}, with its joint.</p>
+    <p class="hint">In one picture. One tile is {{ len(size.w) }} × {{ len(size.h) }}{{ joint ? ', without joints' : '' }}.</p>
+    <TextField label="Distance between tiles" type="number" min="0" :max="MAX_JOINT * 1000" step="0.5" unit="mm" hint="0 when the picture already shows the joints" :value="joint" @change="setJoint" />
+    <label v-if="joint" class="colour"><input type="color" :value="setup.jointColor ?? JOINT_COLOR" @change="(e) => set({ jointColor: (e.target as HTMLInputElement).value })" />Joint color</label>
     <div class="texture-shift">
       <TextField label="Tiles per box" type="number" min="1" max="1000" placeholder="Not set" raised :value="setup.perBox ?? ''" @change="(e: Event) => typed(e, 1, 1000, null, (perBox) => set({ perBox }))" />
       <TextField label="Reserve" type="number" min="0" max="100" unit="%" :value="setup.reserve" @change="(e: Event) => typed(e, 0, 100, 0, (n) => set({ reserve: n ?? 0 }))" />

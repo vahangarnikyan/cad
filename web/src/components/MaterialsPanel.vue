@@ -45,7 +45,7 @@ const len = (m: number) => lengthText(m, ed.prefs.units);
   <section v-for="m in tiles" :key="m.key" class="panel">
     <div class="texture-now">
       <img v-if="picture(m)" :src="`/uploads/${picture(m)!.file}`" alt="" />
-      <span><strong>{{ nameOf(m) }}</strong><br /><span class="hint">{{ len(m.tile!.w) }} × {{ len(m.tile!.h) }}</span></span>
+      <span><strong>{{ nameOf(m) }}</strong><br /><span class="hint">{{ len(m.tile!.w) }} × {{ len(m.tile!.h) }}{{ m.joint ? `, ${+(m.joint * 1000).toFixed(1)} mm joints` : '' }}</span></span>
     </div>
     <dl class="values">
       <div><dt>Surface</dt><dd>{{ about }}{{ m.size.toFixed(1) }} m²</dd></div>

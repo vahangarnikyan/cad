@@ -6,14 +6,15 @@ import { groundFloor, linedUp, wiredDesign } from '../lib/risers';
 import { spaceCables, type SpaceCable } from '../lib/space/cables';
 import { elementSolids } from '../lib/space/elements';
 import { floorOffset, type Prism, type Solid, type SpaceLayer } from '../lib/space/place';
-import { panelPoints, rimPanels, startsLeft } from '../lib/space/coats';
+import { panelPoints, rimPanels, startsLeft, withJoints } from '../lib/space/coats';
 import { facePanels, hitFace, type Panel } from '../lib/space/faces';
 import { slabPrisms } from '../lib/space/slabs';
 import { openingSolids, wallPrisms } from '../lib/space/walls';
+import { JOINT_COLOR } from '../lib/tiles';
 import { effectiveScale } from '../lib/wiring';
 import type { Face } from '../lib/walls/faces';
 import { useEditor } from '../stores/editor';
-import type { Finish } from '../types';
+import type { Finish, TileSetup } from '../types';
 import AppAlert from './ui/AppAlert.vue';
 import ChoiceGroup from './ui/ChoiceGroup.vue';
 import IconButton from './ui/IconButton.vue';
@@ -203,12 +204,34 @@ const coats = new THREE.Group();
 scene.add(coats);
 /** In front of the wall, and behind the mark of a selected face, in meters. */
 const COAT = 0.003;
-/** By color or texture. ready: a picture is not drawn before it is there. */
+/** By color, or by texture and joints. ready: a picture is not drawn before it is there. */
 const paints = new Map<string, { material: THREE.MeshLambertMaterial; ready: boolean }>();
-const loader = new THREE.TextureLoader();
+const loader = new THREE.ImageLoader();
+/** By texture: those that are loaded, or on their way. */
+const images = new Map<string, Promise<HTMLImageElement>>();
 let gone = false;
+/** The picture taken apart into its tiles, with joints between and half a joint around. */
+function jointed(image: HTMLImageElement, width: number, { across, down, joint, jointColor }: TileSetup) {
+  const gap = joint!;
+  const [w, h] = [width + across * gap, (width * image.height) / image.width + down * gap];
+  // As sharp as the picture, and enough for the joints to show.
+  const scale = Math.min(Math.max(image.width / width, 3 / gap), Math.min(4096, renderer.value!.capabilities.maxTextureSize) / Math.max(w, h));
+  const el = document.createElement('canvas');
+  Object.assign(el, { width: Math.max(1, Math.round(w * scale)), height: Math.max(1, Math.round(h * scale)) });
+  const g = el.getContext('2d')!;
+  g.imageSmoothingQuality = 'high';
+  g.fillStyle = jointColor ?? JOINT_COLOR;
+  g.fillRect(0, 0, el.width, el.height);
+  const [cw, ch] = [el.width / across, el.height / down];
+  const [gx, gy] = [(gap * el.width) / w, (gap * el.height) / h];
+  const [sw, sh] = [image.width / across, image.height / down];
+  for (let i = 0; i < across; i++) for (let j = 0; j < down; j++) g.drawImage(image, i * sw, j * sh, sw, sh, i * cw + gx / 2, j * ch + gy / 2, cw - gx, ch - gy);
+  return el;
+}
 function paintOf({ color, texture }: Finish) {
-  const key = texture ? texture.asset : color!;
+  const setup = texture && ed.project!.settings.tiles?.[texture.asset];
+  const tiled = setup?.joint ? setup : null;
+  const key = texture ? [texture.asset, ...(tiled ? [texture.width, tiled.across, tiled.down, tiled.joint, tiled.jointColor] : [])].join(' ') : color!;
   const known = paints.get(key);
   if (known) return known;
   const picture = texture && ed.textures.get(texture.asset);
@@ -217,10 +240,14 @@ function paintOf({ color, texture }: Finish) {
   const paint = { material: new THREE.MeshLambertMaterial(picture ? {} : { color }), ready: !picture };
   paints.set(key, paint);
   if (picture) {
-    loader.load(
-      `/uploads/${picture.file}`,
-      (map) => {
-        if (gone) return map.dispose();
+    const image = images.get(picture.id) ?? loader.loadAsync(`/uploads/${picture.file}`);
+    images.set(picture.id, image);
+    image.then(
+      (img) => {
+        // Not needed any more by now.
+        if (gone || paints.get(key) !== paint) return;
+        const map = new THREE.Texture(tiled ? jointed(img, texture!.width, tiled) : img);
+        map.needsUpdate = true;
         map.colorSpace = THREE.SRGBColorSpace;
         map.wrapS = map.wrapT = THREE.RepeatWrapping;
         map.anisotropy = renderer.value!.capabilities.getMaxAnisotropy();
@@ -229,9 +256,11 @@ function paintOf({ color, texture }: Finish) {
         paint.ready = true;
         dressCoats();
       },
-      undefined,
       // The next change tries again.
-      () => paints.delete(key),
+      () => {
+        images.delete(picture.id);
+        if (paints.get(key) === paint) paints.delete(key);
+      },
     );
   }
   return paint;
@@ -239,6 +268,7 @@ function paintOf({ color, texture }: Finish) {
 function coat() {
   for (const o of coats.children) (o as THREE.Mesh).geometry.dispose();
   coats.clear();
+  const used = new Set<unknown>();
   for (const on of faces.value) {
     const f = floors.value.find((x) => x.id === on.floor)!;
     const finishes = ed.finishesOf(f);
@@ -246,17 +276,26 @@ function coat() {
       const finish = finishes.get(face.key);
       const paint = finish && paintOf(finish);
       if (!paint) continue;
+      used.add(paint);
       const geometry = sheet(on, face, panels, COAT);
       const picture = finish.texture && ed.textures.get(finish.texture.asset);
       if (picture) {
         const length = Math.hypot(face.b.x - face.a.x, face.b.y - face.a.y) * on.scale;
-        const uv = panels.flatMap((p) => panelPoints(face, p, finish.texture!, picture.height / picture.width, length, f.ceiling_height));
+        const { texture, ratio } = withJoints(finish.texture!, picture.height / picture.width, ed.project!.settings.tiles?.[picture.id]);
+        const uv = panels.flatMap((p) => panelPoints(face, p, texture, ratio, length, f.ceiling_height));
         geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv.flat(), 2));
       }
       const mesh = new THREE.Mesh(geometry, paint.material);
       mesh.userData = { paint };
       coats.add(mesh);
     }
+  }
+  // Every other size or joint makes a new picture: the old ones go.
+  for (const [key, paint] of paints) {
+    if (used.has(paint)) continue;
+    paint.material.map?.dispose();
+    paint.material.dispose();
+    paints.delete(key);
   }
   dressCoats();
 }
@@ -493,7 +532,7 @@ onMounted(() => {
   watch([buildings, wirings, offsets], update, { immediate: true });
   watch([() => ({ ...ed.view }), seeThrough], () => (dress(), dressCoats()));
   const finishes = () => JSON.stringify(floors.value.map((f) => f.design.finishes));
-  watch([faces, finishes, () => ed.textures], coat, { immediate: true });
+  watch([faces, finishes, () => ed.textures, () => JSON.stringify(ed.project?.settings.tiles)], coat, { immediate: true });
   watch([faces, finishes, hover, () => ed.selectedFace, () => ed.view.walls], mark, { immediate: true });
   watch([camera, scope, () => ed.spaceFloorId], fit, { flush: 'post' });
   observer = new ResizeObserver(([entry]) => {

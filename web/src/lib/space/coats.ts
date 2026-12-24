@@ -1,4 +1,4 @@
-import type { Finish } from '../../types';
+import type { Finish, TileSetup } from '../../types';
 import type { Face } from '../walls/faces';
 import type { Panel } from './faces';
 
@@ -26,6 +26,19 @@ export function texturePoint(t: NonNullable<Finish['texture']>, ratio: number, l
     default:
       return [x / w, y / h];
   }
+}
+
+/**
+ * The same texture with joints between its tiles: the picture grows by them, half a joint on each side of every tile.
+ * It moves by that half, so that the first tile still lies against its corner of the wall.
+ */
+export function withJoints(t: NonNullable<Finish['texture']>, ratio: number, setup?: Pick<TileSetup, 'across' | 'down' | 'joint'>): { texture: NonNullable<Finish['texture']>; ratio: number } {
+  const joint = setup?.joint ?? 0;
+  if (!setup || !joint) return { texture: t, ratio };
+  const width = t.width + setup.across * joint;
+  const x = t.x + (t.corner.endsWith('r') ? joint : -joint) / 2;
+  const y = t.y + (t.corner.startsWith('t') ? joint : -joint) / 2;
+  return { texture: { ...t, width, x, y }, ratio: (t.width * ratio + setup.down * joint) / width };
 }
 
 /** The texture points of the four corners of a panel: start and end at the bottom, then end and start at the top. */
