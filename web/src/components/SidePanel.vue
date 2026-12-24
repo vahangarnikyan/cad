@@ -15,6 +15,7 @@ import { ROLE_LABEL, cableCores, groupOf, switchRole } from '../lib/switches';
 import DeleteFloorDialog from './DeleteFloorDialog.vue';
 import { perimeterOf } from '../lib/flooring';
 import FacePaint from './FacePaint.vue';
+import HatchPanel from './HatchPanel.vue';
 import LengthInput from './LengthInput.vue';
 import MaterialsPanel from './MaterialsPanel.vue';
 import AppAlert from './ui/AppAlert.vue';
@@ -304,23 +305,8 @@ function setHeight(meters: number | null) {
 }
 /** The access door below the selected box, when it is above a lowered ceiling. */
 const elHatch = computed(() => (el.value?.kind === 'local_box' ? ed.hatchesOf(floor.value).find((h) => h.boxes.includes(el.value!.id)) : undefined));
-/** The boxes behind that door. */
-const hatchBoxes = computed(() => (elHatch.value?.boxes ?? []).flatMap((id) => byId(design.value, id) ?? []));
-const hatchIsSet = computed(() => hatchBoxes.value.some((b) => b.hatch));
 const boxTight = computed(() => el.value?.kind === 'local_box' && isBoxTight(el.value, w.value, floor.value));
 const boxInBeam = computed(() => el.value?.kind === 'local_box' && isBoxInBeam(el.value, w.value, floor.value));
-/** The size of the door, from whichever of its boxes. null: automatic again. */
-function setHatch(patch: Partial<NonNullable<El['hatch']>> | null) {
-  const door = elHatch.value;
-  if (!door) return;
-  const fit = (m: number) => Math.min(HATCH_SIZE.most, Math.max(HATCH_SIZE.least, m));
-  const { width, depth } = { ...door, ...patch };
-  ed.mutate((d) => {
-    for (const x of d.elements) if (door.boxes.includes(x.id)) delete x.hatch;
-    const owner = byId(d, door.boxes[0]);
-    if (patch && owner) owner.hatch = { width: fit(width), depth: fit(depth) };
-  });
-}
 /** While typing, a number can be out of range: that waits until the field is left. */
 const isSocketCount = (n: number) => Number.isInteger(n) && n >= 1 && n <= MAX_SOCKETS;
 function setSockets(n: number) {
@@ -459,17 +445,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
       <ChoiceGroup v-if="el.kind === 'local_box'" caption label="Box type" :options="BOX_TYPES" :model-value="el.boxType ?? 'sockets'" @update:model-value="ed.setBoxType(el.id, $event)" />
       <AppAlert v-if="boxTight" tone="warning">Too little room for the box: it is 6 cm high, and has to fit between the lowered ceiling and the slab.</AppAlert>
       <AppAlert v-if="boxInBeam" tone="warning">This box is inside a beam. Move it out from under the beam, or set its height below it.</AppAlert>
-      <template v-if="elHatch">
-        <h3>Access door</h3>
-        <div class="two">
-          <LengthInput :key="`${el.id} door width`" label="Width" title="Along the wall" :value="elHatch.width" :min="HATCH_SIZE.least" :max="HATCH_SIZE.most" :step="0.05" @change="(m) => m && setHatch({ width: m })" />
-          <LengthInput :key="`${el.id} door depth`" label="Depth" title="Out from the wall" :value="elHatch.depth" :min="HATCH_SIZE.least" :max="HATCH_SIZE.most" :step="0.05" @change="(m) => m && setHatch({ depth: m })" />
-        </div>
-        <AppAlert v-if="!elHatch.fits" tone="warning">There is no room for this door here. Make it smaller, or move the box.</AppAlert>
-        <p v-else-if="hatchBoxes.length > 1" class="hint">One door for {{ hatchBoxes.map((b) => elementName(design, b)).join(', ') }}. How close doors have to be to join is in Setup.</p>
-        <p v-else class="hint">In the lowered ceiling below the box. It moves with the box.</p>
-        <div v-if="hatchIsSet" class="buttons"><button type="button" class="btn small" @click="setHatch(null)">Automatic size</button></div>
-      </template>
+      <HatchPanel v-if="elHatch" :hatch="elHatch" />
       <label v-if="el.kind === 'fan'" class="check" title="The fan keeps running for a few minutes after it is switched off. It then needs a constant phase as well: 4 wires instead of 3, unless the switch has its own cable to the fan.">
         <input type="checkbox" :checked="el.timer" @change="(e) => editEl((x) => (x.timer = (e.target as HTMLInputElement).checked || undefined))" /><span>Run-on timer<small>Needs a constant live wire.</small></span>
       </label>
@@ -610,6 +586,10 @@ const LAYERS: [keyof typeof ed.view, string][] = [
       <FacePaint :key="selCeiling.key" :ceiling="selCeiling" />
     </section>
 
+    <section v-else-if="ed.selectedHatch" class="panel">
+      <HatchPanel :hatch="ed.selectedHatch" />
+    </section>
+
     <section v-else-if="selCeilingSeparator && ceilingSeparated" class="panel">
       <h3>Ceiling separator</h3>
       <AppAlert v-if="!ceilingSeparated.divides" tone="warning">It does not divide anything: the same ceiling is on both sides. Drag its ends onto walls or other separators.</AppAlert>
@@ -703,7 +683,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
     </section>
     <section v-if="!itemKey" class="panel">
       <h3>Nothing selected</h3>
-      <p class="muted">{{ ed.mode === 'plan' ? 'Click a wall, separator, column, beam, dimension, door, window, area or room name on the plan to see and change it here.' : ed.mode === 'ceiling' ? 'Click a part of the ceiling to lower it, or a separator or beam to change it.' : 'Click a socket, light, switch, box or cable on the plan to see and change it here.' }}</p>
+      <p class="muted">{{ ed.mode === 'plan' ? 'Click a wall, separator, column, beam, dimension, door, window, area or room name on the plan to see and change it here.' : ed.mode === 'ceiling' ? 'Click a part of the ceiling to lower it, or a separator, beam or access door to change it.' : 'Click a socket, light, switch, box or cable on the plan to see and change it here.' }}</p>
     </section>
     </fieldset>
     <!-- Ways to other places stay when nothing can be changed. -->

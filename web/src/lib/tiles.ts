@@ -174,7 +174,7 @@ export function materialsOf(list: FinishedSurface[], setups: Project['settings']
     if (ceiling) {
       line.ceilings += ceilingSize(ceiling);
       if (counted) {
-        line.layouts.push(layFloor(ceiling.laid, t, tile, setup?.joint));
+        line.layouts.push(layFloor(ceiling.covered, t, tile, setup?.joint));
         for (const s of ceiling.steps) {
           const { panel, length, height } = stepPanel(s, scale);
           line.layouts.push(layTiles(s, [panel], t, tile, length, height, setup?.joint));

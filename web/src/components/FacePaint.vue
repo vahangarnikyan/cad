@@ -6,6 +6,7 @@ import type { Surface } from '../lib/tiles';
 import type { Face } from '../lib/walls/faces';
 import { useEditor } from '../stores/editor';
 import type { Look, Texture } from '../types';
+import ColorChoice from './ColorChoice.vue';
 import LengthInput from './LengthInput.vue';
 import TileSettings from './TileSettings.vue';
 import TextureDialog from './TextureDialog.vue';
@@ -32,16 +33,9 @@ const paint = (look: Look | null) => (props.area ? ed.setFlooring([props.area], 
 function setKind(k: 'none' | 'color' | 'texture') {
   if (k === kind.value) return;
   if (k === 'none') paint(null);
-  else if (k === 'color') paint({ color: colors.value[0] ?? '#e6dfd1' });
+  else if (k === 'color') paint({ color: ed.colors[0] ?? '#e6dfd1' });
   else choosing.value = true;
 }
-
-/** The colors in this project, the most used one first. */
-const colors = computed(() => {
-  const count = new Map<string, number>();
-  for (const f of ed.project!.floors) for (const { color } of [...(f.design.finishes ?? []), ...(f.design.flooring ?? []), ...(f.design.ceilings ?? [])]) if (color) count.set(color, (count.get(color) ?? 0) + 1);
-  return [...count].sort((a, b) => b[1] - a[1]).map(([color]) => color).slice(0, 12);
-});
 
 const texture = computed(() => finish.value?.texture);
 const picture = computed(() => texture.value && ed.textures.get(texture.value.asset));
@@ -85,12 +79,7 @@ function paintAround() {
   <fieldset class="edits" :disabled="ed.readOnly">
     <h3>{{ area ? 'Floor finish' : 'Finish' }}</h3>
     <ChoiceGroup label="Finish" :options="KINDS" :model-value="kind" @update:model-value="setKind" />
-    <template v-if="kind === 'color'">
-      <label class="colour"><input type="color" :value="finish!.color" @change="(e) => paint({ color: (e.target as HTMLInputElement).value })" />{{ finish!.color }}</label>
-      <div v-if="colors.length > 1 && !ed.readOnly" class="swatches" role="group" aria-label="Colors in this project">
-        <button v-for="c in colors" :key="c" type="button" :style="{ background: c }" :aria-label="c" :aria-pressed="c === finish!.color" @click="paint({ color: c })"></button>
-      </div>
-    </template>
+    <ColorChoice v-if="kind === 'color'" :color="finish!.color!" @choose="(color) => paint({ color })" />
     <template v-else-if="texture">
       <div class="texture-now">
         <img v-if="picture" :src="`/uploads/${picture.file}`" alt="" />

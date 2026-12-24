@@ -171,6 +171,8 @@ export interface El {
   opening?: string;
   /** Local box only: size of the access door in the ceiling below it, in meters; without it, automatic, see lib/hatches. */
   hatch?: { width: number; depth: number };
+  /** Local box only: color of that door; without it, the door wears what the ceiling does. */
+  hatchColor?: string;
   /** Main box only. */
   panel?: PanelSetup;
 }

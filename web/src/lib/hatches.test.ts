@@ -140,9 +140,25 @@ describe('access doors', () => {
   });
   it('are cut out of the finish of the ceiling', () => {
     const f = floor([junction(200)]);
-    const doors = hatchesOf(f, settings).map((h) => h.region);
+    const doors = hatchesOf(f, settings);
     const [before, after] = [[], doors].map((list) => ceilingSheets(f, findAreas(f.design, 0.01), list)[0].laid.size);
     expect(before - after).toBeCloseTo(0.16, 2);
-    expect(sizeOf(doors) * 1e-4).toBeCloseTo(0.16, 2);
+    expect(sizeOf(doors.map((h) => h.region)) * 1e-4).toBeCloseTo(0.16, 2);
+  });
+  it('wear the finish of the ceiling, unless they have a color', () => {
+    const covered = (more?: Partial<El>) => {
+      const f = floor([junction(200, more)]);
+      const { laid, covered: all } = ceilingSheets(f, findAreas(f.design, 0.01), hatchesOf(f, settings))[0];
+      expect(all.frame).toEqual(laid.frame);
+      return all.size - laid.size;
+    };
+    // Without the slit of 6 mm around it.
+    expect(covered()).toBeCloseTo(0.388 ** 2, 3);
+    expect(covered({ hatchColor: '#ffffff' })).toBe(0);
+  });
+  it('have the color of whichever of their boxes has one', () => {
+    const colors = (...list: El[]) => hatchesOf(floor(list), settings).map((h) => h.color);
+    expect(colors(junction(200), junction(230, { hatchColor: '#112233' }))).toEqual(['#112233']);
+    expect(colors(junction(100), junction(300, { hatchColor: '#112233' }))).toEqual([undefined, '#112233']);
   });
 });

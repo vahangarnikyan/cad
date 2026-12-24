@@ -1,5 +1,6 @@
 import type { El, Floor, Pt, WiringSettings } from '../types';
 import { ceilingParts, levelsOf, spotOf, type CeilingPart, type Levels } from './ceilings';
+import { rimOf } from './flooring';
 import { projectOnSegment } from './geometry';
 import { common, isInside, region, ringsOf, sizeOf, without, type Region } from './regions';
 import { beamShapes } from './structure';
@@ -17,6 +18,8 @@ export const HATCH_SIZE = { least: 0.15, most: 1.5 };
 export const BOX = { side: 0.15, high: 0.06 };
 /** Left between the door and the wall, for its frame. */
 const FRAME = 0.02;
+/** Around the door. */
+const SLIT = 0.006;
 const STEP = 0.02;
 /** A door for several boxes grows in steps of this. */
 const ROUND = 0.05;
@@ -29,6 +32,12 @@ export interface Hatch {
   depth: number;
   /** On the plan. */
   region: Region;
+  /** The door itself, inside the slit around it. */
+  leaf: Region[];
+  /** The key of the part of the ceiling that it is in. */
+  part: string;
+  /** Its own color; without one, it wears what the ceiling does. */
+  color?: string;
   /** Above the floor. */
   level: number;
   /** Of the ceiling that it is in. */
@@ -85,11 +94,17 @@ export function hatchesOf(floor: Floor, settings: WiringSettings): Hatch[] {
     for (const d of group.length > 1 ? aside(0.1) : [0]) found ??= aside(door.width / 2).map((w) => door.at(d, w)).find(fitsAt);
     // Where there is no room for one large door, small ones may do.
     if (!found && group.length > 1 && !group.some((x) => x.el.hatch)) return group.forEach((x) => add([x]));
+    const place = found ?? door.at(0, 0);
+    const els = [door.owner, ...group.filter((x) => x.el !== door.owner).map((x) => x.el)];
+    const color = els.find((el) => el.hatchColor)?.hatchColor;
     out.push({
-      boxes: [door.owner.id, ...group.filter((x) => x.el !== door.owner).map((x) => x.el.id)],
+      boxes: els.map((el) => el.id),
       width: door.width,
       depth: door.depth,
-      region: found ?? door.at(0, 0),
+      region: place,
+      leaf: without([place], rimOf([place], SLIT / scale)),
+      part: group[0].part.key,
+      ...(color && { color }),
       level: group[0].part.level,
       thickness: group[0].part.thickness,
       fits: !!found,

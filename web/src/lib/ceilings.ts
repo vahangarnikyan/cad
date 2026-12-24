@@ -4,6 +4,7 @@ import { areaAt, areaShapes, type Area, type AreaShape } from './areas';
 import { isFree } from './elements';
 import { carryPoints, frameOf, fromBelow, textureCopy, wornBy, type Laid } from './flooring';
 import { uid } from './geometry';
+import type { Hatch } from './hatches';
 import { common, edgesOf, isInside, region, ringsOf, sizeOf, stretchesInside, without, type Region } from './regions';
 import { beamShapes, columnRegions } from './structure';
 import { buildJoints, wallOutlines } from './walls/joints';
@@ -122,6 +123,8 @@ export interface CeilingSheet extends CeilingPart {
   name: string;
   /** What is seen of it, as from below: without the beams that come out of it, and access doors. */
   laid: Laid;
+  /** What its finish covers: with the access doors that have no color of their own. */
+  covered: Laid;
   steps: CeilingStep[];
   /** The depth of the deepest beam over it that comes out below it, or 0. */
   beam: number;
@@ -133,7 +136,7 @@ export function stepPanel({ a, b, bottom, top }: CeilingStep, scale: number): { 
   return { panel: { from: 0, to: length, bottom: 0, top: height }, length, height };
 }
 /** The flat part and the steps, in m². */
-export const ceilingSize = ({ laid, steps }: CeilingSheet) => laid.size + steps.reduce((sum, s) => sum + stepPanel(s, laid.frame.scale).length * (s.top - s.bottom), 0);
+export const ceilingSize = ({ covered, steps }: CeilingSheet) => covered.size + steps.reduce((sum, s) => sum + stepPanel(s, covered.frame.scale).length * (s.top - s.bottom), 0);
 
 /** How far outside a part to look for what is beside it, in plan units: past a separator. */
 const OUT = 0.5;
@@ -167,7 +170,7 @@ function stepsOf(part: CeilingPart, parts: CeilingPart[], solid: Region[], heigh
 }
 
 /** All parts as they are built. areas: those of the floor. doors: the access doors in it, see lib/hatches. */
-export function ceilingSheets(floor: Floor, areas: Area[], doors: Region[] = []): CeilingSheet[] {
+export function ceilingSheets(floor: Floor, areas: Area[], doors: Pick<Hatch, 'region' | 'leaf' | 'part' | 'color'>[] = []): CeilingSheet[] {
   const scale = effectiveScale(floor);
   const parts = ceilingParts(floor);
   const solid = parts.some((p) => p.drop) ? [...wallOutlines(buildJoints(floor.design.walls)).map((w) => region(w.points)), ...columnRegions(floor.design.columns)] : [];
@@ -175,20 +178,25 @@ export function ceilingSheets(floor: Floor, areas: Area[], doors: Region[] = [])
   const over = parts.map((p) => areaAt(areas, p.at)?.name ?? 'Ceiling');
   return parts.map((part, i) => {
     const out = beams.filter((b) => b.beam.depth > part.drop + 1e-6 && sizeOf(common(part.regions, [b.region])) * scale ** 2 > LEFTOVER / 10);
-    const regions = without(part.regions, [...out.map((b) => b.region), ...doors]);
+    const regions = without(part.regions, [...out.map((b) => b.region), ...doors.map((d) => d.region)]);
+    const covered = [...regions, ...doors.filter((d) => d.part === part.key && !d.color).flatMap((d) => d.leaf)];
+    const frame = fromBelow(frameOf(part, scale));
     const same = over.filter((name) => name === over[i]).length > 1;
     return {
       ...part,
       name: same ? `${over[i]} · ${over.slice(0, i + 1).filter((name) => name === over[i]).length}` : over[i],
-      laid: { regions, size: sizeOf(regions) * scale ** 2, frame: fromBelow(frameOf(part, scale)) },
+      laid: { regions, size: sizeOf(regions) * scale ** 2, frame },
+      covered: { regions: covered, size: sizeOf(covered) * scale ** 2, frame },
       steps: stepsOf(part, parts, solid, floor.ceiling_height),
       beam: Math.max(0, ...out.map((b) => b.beam.depth)),
     };
   });
 }
 
+/** A flat ceiling, or an access door in one. */
+type Flat = Pick<CeilingSheet, 'level' | 'drop' | 'thickness'> & { laid: { regions: Region[]; frame: { scale: number } } };
 /** How far along a line of sight it meets a flat ceiling, in steps of `way`; null when it does not. A lowered one is there from above as well. In meters, as seen from the floor. */
-export function hitCeiling({ laid, level, drop, thickness }: CeilingSheet, eye: Pt & { z: number }, way: Pt & { z: number }): number | null {
+export function hitCeiling({ laid, level, drop, thickness }: Flat, eye: Pt & { z: number }, way: Pt & { z: number }): number | null {
   if (Math.abs(way.z) < 1e-9 || (way.z < 0 && !drop)) return null;
   const t = (level + (way.z < 0 ? thickness : 0) - eye.z) / way.z;
   if (t <= 0) return null;

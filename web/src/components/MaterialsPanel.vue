@@ -22,14 +22,15 @@ const surfaces = computed(() =>
     ];
   }),
 );
-/** Access doors in the ceilings, by size. */
+/** Access doors in the ceilings, by size and color. */
 const doors = computed(() => {
-  const count = new Map<string, number>();
+  const count = new Map<string, { size: string; color?: string; n: number }>();
   for (const f of floors.value) for (const h of ed.hatchesOf(f)) {
     const size = `${len(h.width)} × ${len(h.depth)}`;
-    count.set(size, (count.get(size) ?? 0) + 1);
+    const key = `${size} ${h.color}`;
+    count.set(key, { size, color: h.color, n: (count.get(key)?.n ?? 0) + 1 });
   }
-  return [...count];
+  return [...count.values()];
 });
 /** Walls, floors and ceilings apart, those that there are. */
 const sizesOf = (m: Material) => [{ label: 'Walls', size: m.walls }, { label: 'Floors', size: m.floors }, { label: 'Ceilings', size: m.ceilings }].filter((x) => x.size > 0);
@@ -81,7 +82,7 @@ const len = (m: number) => lengthText(m, ed.prefs.units);
   </section>
   <section v-if="doors.length" class="panel">
     <h3>Access doors in ceilings</h3>
-    <dl class="values"><div v-for="[size, n] in doors" :key="size"><dt>{{ size }}</dt><dd>{{ n }}</dd></div></dl>
+    <dl class="values"><div v-for="{ size, color, n } in doors" :key="`${size} ${color}`"><dt>{{ size }}<template v-if="color"> <i class="swatch" :style="{ '--c': color }"></i>{{ color }}</template></dt><dd>{{ n }}</dd></div></dl>
   </section>
   <section v-if="tiles.length" class="panel">
     <p class="hint">Pieces are cut from leftovers where they fit, with 3 mm for the saw. Floors go on to the middle of a doorway. Sides of window and door openings are not included.</p>

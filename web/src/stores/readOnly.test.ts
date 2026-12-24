@@ -1,3 +1,4 @@
+import { nextTick } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { LoadedProject } from '../types';
@@ -56,6 +57,7 @@ describe('a read-only project', () => {
     ed.addBeam({ x: 0, y: 0 }, { x: 90, y: 0 });
     ed.addSeparatorPiece({ x: 0, y: 0 }, { x: 50, y: 0 }, 'ceilingSeparator');
     ed.setCeilingDrop({ shaft: false, drop: 0, key: 'c', at: { x: 1, y: 1 } } as any, 0.3);
+    ed.setHatchColor([{ boxes: ed.design!.elements.map((e) => e.id) } as any], '#ffffff');
     ed.setCeilingThickness({ shaft: false, drop: 0.3, thickness: 0.012, key: 'c', at: { x: 1, y: 1 } } as any, 0.05);
     ed.setCeilingLook([{ shaft: false, drop: 0, key: 'c', at: { x: 1, y: 1 } } as any], { color: '#ffffff' });
     ed.setShaft({ shaft: false, key: 'a', at: { x: 1, y: 1 } } as any, true);
@@ -111,6 +113,30 @@ describe('an editable project', () => {
     expect([...ed.ceilingLooksOf(ed.floor!).values()].map((l) => l.color)).toEqual(['#ffffff', '#ffffff']);
     ed.setCeilingDrop(ed.ceilings[0], 0);
     expect(ed.design!.ceilings!.map((c) => [c.drop, c.color])).toContainEqual([0, '#ffffff']);
+  });
+  it('selects an access door by its box, and colors it for all boxes behind it', async () => {
+    editable = true;
+    const ed = useEditor();
+    await ed.load('p');
+    ed.mutate((d) => {
+      d.walls = [{ id: 'w', points: [[0, 0], [400, 0], [400, 300], [0, 300], [0, 0]].map(([x, y]) => ({ x, y })), thickness: [20, 20, 20, 20] }];
+      d.elements = [200, 230].map((x) => ({ id: `b${x}`, kind: 'local_box', x, y: 150, rot: 90 }));
+    });
+    ed.setCeilingDrop(ed.ceilings[0], 0.3);
+    ed.setMode('ceiling');
+    ed.selection = { type: 'hatch', id: 'b230' };
+    expect(ed.selectedHatch?.boxes).toEqual(['b200', 'b230']);
+    ed.setHatchColor([ed.selectedHatch!], '#ff0000');
+    expect(ed.design!.elements.map((e) => e.hatchColor)).toEqual(['#ff0000', '#ff0000']);
+    expect([ed.selectedHatch?.color, ed.colors]).toEqual(['#ff0000', ['#ff0000']]);
+    ed.removeSelection();
+    expect(ed.design!.elements).toHaveLength(2);
+    ed.undo();
+    expect([ed.selectedHatch?.boxes.length, ed.selectedHatch?.color]).toEqual([2, undefined]);
+    await nextTick();
+    ed.setCeilingDrop(ed.ceilings[0], 0);
+    await nextTick();
+    expect(ed.selection).toBeNull();
   });
   it('places columns and beams in the chosen size, and deletes a column with its finishes', async () => {
     editable = true;
@@ -232,7 +258,7 @@ describe('a wall face selected in 3D', () => {
     editable = true;
     const { ed } = await open();
     ed.mutate((d) => (d.walls = []));
-    await Promise.resolve();
+    await nextTick();
     expect(ed.selection).toBeNull();
   });
 });

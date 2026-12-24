@@ -55,7 +55,7 @@ export type Mode = 'plan' | 'ceiling' | 'wiring';
 export const SEPARATORS = { separator: 'separators', ceilingSeparator: 'ceilingSeparators' } as const;
 export type SeparatorKind = keyof typeof SEPARATORS;
 /** For a wall: seg is the segment that was clicked, point a selected point of the polyline. For an area, a part of the ceiling or a face (one side of a wall, in 3D): id is its key. */
-export type Selection = { type: 'face' | 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator' | 'column' | 'beam' | 'ceiling' | 'ceilingSeparator' | 'dimension'; id: string; seg?: number; point?: number } | null;
+export type Selection = { type: 'face' | 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator' | 'column' | 'beam' | 'ceiling' | 'hatch' | 'ceilingSeparator' | 'dimension'; id: string; seg?: number; point?: number } | null;
 
 /** A panel in the sidebar that can be closed. id: the element it is about. */
 export interface SidePanelTab {
@@ -237,11 +237,11 @@ export const useEditor = defineStore('editor', () => {
   /** The parts of its ceiling, as they are built, and the access doors in it. */
   const knownCeilings = new Map<string, { key: string; ceilings: CeilingSheet[]; hatches: Hatch[] }>();
   function overheadOf(f: Floor) {
-    const key = JSON.stringify([wiring.value.boxCeilingOffset, wiring.value.hatchJoin, f.design.elements.filter((e) => e.kind === 'local_box').map((e) => [e.id, e.x, e.y, e.rot, e.height, e.hatch]), f.design.walls, f.design.columns, f.design.beams, f.design.ceilings, f.design.ceilingSeparators, f.design.separators, f.design.rooms, f.design.shafts, effectiveScale(f), f.ceiling_height]);
+    const key = JSON.stringify([wiring.value.boxCeilingOffset, wiring.value.hatchJoin, f.design.elements.filter((e) => e.kind === 'local_box').map((e) => [e.id, e.x, e.y, e.rot, e.height, e.hatch, e.hatchColor]), f.design.walls, f.design.columns, f.design.beams, f.design.ceilings, f.design.ceilingSeparators, f.design.separators, f.design.rooms, f.design.shafts, effectiveScale(f), f.ceiling_height]);
     let known = knownCeilings.get(f.id);
     if (known?.key !== key) {
       const hatches = hatchesIn(f, wiring.value);
-      knownCeilings.set(f.id, (known = { key, hatches, ceilings: ceilingSheets(f, areasOf(f), hatches.map((h) => h.region)) }));
+      knownCeilings.set(f.id, (known = { key, hatches, ceilings: ceilingSheets(f, areasOf(f), hatches) }));
     }
     return known!;
   }
@@ -252,6 +252,22 @@ export const useEditor = defineStore('editor', () => {
   watch(selectedCeiling, (part) => {
     if (!part && selection.value?.type === 'ceiling') selection.value = null;
   });
+  /** An access door is selected by one of its boxes. */
+  const selectedHatch = computed(() => (selection.value?.type === 'hatch' && floor.value ? hatchesOf(floor.value).find((h) => h.boxes.includes(selection.value!.id)) ?? null : null));
+  watch(selectedHatch, (door) => {
+    if (!door && selection.value?.type === 'hatch') selection.value = null;
+  });
+  /** Of access doors on the active floor; null for what the ceiling wears. All boxes behind a door keep it, for when they get doors of their own. */
+  function setHatchColor(doors: Hatch[], color: string | null) {
+    const boxes = new Set(doors.flatMap((h) => h.boxes));
+    if (!boxes.size || readOnly.value) return;
+    mutate((d) => {
+      for (const el of d.elements) if (boxes.has(el.id)) {
+        if (color) el.hatchColor = color;
+        else delete el.hatchColor;
+      }
+    });
+  }
   /** Lowers a part of the ceiling of the active floor by this much, in meters. */
   function setCeilingDrop(part: CeilingSheet, drop: number) {
     if (part.shaft || drop === part.drop) return;
@@ -299,6 +315,15 @@ export const useEditor = defineStore('editor', () => {
   const flooringOf = (f: Floor) => outsideShafts(flooringOn(areasOf(f), f.design.flooring ?? []), areasOf(f).filter((a) => a.shaft));
   /** The finish of every part of the ceiling that has one, by the key of the part. */
   const ceilingLooksOf = (f: Floor) => new Map(ceilingsOf(f).flatMap((c): [string, Look][] => (!c.shaft && (c.ceiling?.color || c.ceiling?.texture) ? [[c.key, c.ceiling]] : [])));
+  /** The colors in this project, the most used one first. */
+  const colors = computed(() => {
+    const count = new Map<string, number>();
+    for (const { design: d } of project.value?.floors ?? []) {
+      const used = [...(d.finishes ?? []), ...(d.flooring ?? []), ...(d.ceilings ?? [])].map((x) => x.color);
+      for (const color of [...used, ...(d.elements ?? []).map((x) => x.hatchColor)]) if (color) count.set(color, (count.get(color) ?? 0) + 1);
+    }
+    return [...count].sort((a, b) => b[1] - a[1]).map(([color]) => color).slice(0, 12);
+  });
   /** From now on its texture belongs to the project as well, also when it leaves the library. */
   function keepTexture(look: Look | null) {
     const texture = look?.texture && textures.value.get(look.texture.asset);
@@ -488,7 +513,7 @@ export const useEditor = defineStore('editor', () => {
     if (JSON.stringify(floor.value.design.anchor) !== anchor) lineUp(floor.value);
     else shareRisers(risers);
     // A wall face or an area stays selected if it is still there: colors and textures are tried out with undo.
-    if (selection.value?.type !== 'face' && !selectedArea.value && !selectedCeiling.value) selection.value = null;
+    if (selection.value?.type !== 'face' && !selectedArea.value && !selectedCeiling.value && !selectedHatch.value) selection.value = null;
     linkingSwitchId.value = null;
     connectFromId.value = null;
     syncHistory();
@@ -685,10 +710,10 @@ export const useEditor = defineStore('editor', () => {
     if (!on && selection.value?.type === 'face') selection.value = null;
     space.value = on;
   }
-  /** Selects a wall face, the floor of an area or a part of the ceiling in 3D, on whichever floor it is; what is shown there stays. Null for none. */
-  function selectSurface(at: { type: 'face' | 'area' | 'ceiling'; floor: string; key: string } | null) {
+  /** Selects a wall face, the floor of an area, a part of the ceiling or an access door in 3D, on whichever floor it is; what is shown there stays. Null for none. */
+  function selectSurface(at: { type: 'face' | 'area' | 'ceiling' | 'hatch'; floor: string; key: string } | null) {
     if (!at) {
-      if (selection.value?.type === 'face' || selectedArea.value || selectedCeiling.value) selection.value = null;
+      if (selection.value?.type === 'face' || selectedArea.value || selectedCeiling.value || selectedHatch.value) selection.value = null;
       return;
     }
     const shown = spaceFloorId.value;
@@ -711,7 +736,7 @@ export const useEditor = defineStore('editor', () => {
     front.value = null;
     setTool('select');
     // In 3D, wall faces, areas and ceilings are there in all of them.
-    if (selection.value?.type !== 'face' && !(space.value && (selectedArea.value || selectedCeiling.value))) selection.value = null;
+    if (selection.value?.type !== 'face' && !(space.value && (selectedArea.value || selectedCeiling.value || selectedHatch.value))) selection.value = null;
   }
 
   // ---- wiring edits
@@ -862,6 +887,7 @@ export const useEditor = defineStore('editor', () => {
     if (!sel || !design.value || gestureFloor || readOnly.value) return;
     if (sel.type === 'face') return;
     if (sel.type === 'ceiling') return flash('A part of the ceiling follows from the walls and ceiling separators around it: delete a separator, or lower it by 0.');
+    if (sel.type === 'hatch') return flash('An access door belongs to the junction box above it: move or delete the box in 3 · Wiring.');
     if (sel.type === 'area') return flash('An area follows from the walls around it: delete a wall or a label instead.');
     if (sel.type === 'wall') return removeSelectedWallPart(sel);
     if (sel.type === 'wire') {
@@ -1162,7 +1188,7 @@ export const useEditor = defineStore('editor', () => {
 
   return {
     project, readOnly, activeFloorId, showPlot, space, spaceFloorId, mode, tool, toolOpts, selection, linkingSwitchId, connectFromId, twinOfId, openPanels, frontPanel, frontBox, circuitId, groupId, notice, saveState, canUndo, canRedo, view, prefs,
-    floor, design, areas, areasOf, facesOf, groundsIn, ceilings, ceilingsOf, hatchesOf, selectedArea, selectedFace, selectedCeiling, setCeilingDrop, setCeilingThickness, below, wired, wiring, routes, routesOf, floorSummaries, throughRiser, selectedElement,
+    floor, design, areas, areasOf, facesOf, groundsIn, ceilings, ceilingsOf, hatchesOf, selectedArea, selectedFace, selectedCeiling, selectedHatch, setHatchColor, colors, setCeilingDrop, setCeilingThickness, below, wired, wiring, routes, routesOf, floorSummaries, throughRiser, selectedElement,
     showPanel, openPanel, closePanel, pickInBox, flash, load, flush, setFloor, setTool, setMode, setSpace, selectSurface, showFaceOnPlan, library, loadLibrary, textures, uploadTexture, changeTexture, removeTexture, finishesOf, setFinish, flooringOf, setFlooring, ceilingLooksOf, setCeilingLook, setShaft, setTiles, undo, redo, mutate, beginGesture, endGesture,
     placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setWireOut, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addSeparatorPiece, finishSeparatorDrag, addColumn, addBeam, changeColumn, changeBeam, addDimension, facingIn, setOpeningType, addOpening, updateOpening, setOpeningWidth, addRoom, clearFloor, updateWiring,
     setAnchor, addFloor, deleteFloor, patchFloor, uploadPlan, uploadPlot, applyDetection, supplyWire,

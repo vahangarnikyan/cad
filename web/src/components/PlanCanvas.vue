@@ -517,7 +517,7 @@ function onDown(e: PointerEvent) {
   startPan(e);
 }
 
-function onItemDown(e: PointerEvent, type: 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator' | 'ceilingSeparator' | 'ceiling' | 'column' | 'beam' | 'dimension', id: string, seg?: number) {
+function onItemDown(e: PointerEvent, type: 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator' | 'ceilingSeparator' | 'ceiling' | 'hatch' | 'column' | 'beam' | 'dimension', id: string, seg?: number) {
   if (e.button !== 0 || spaceDown.value) return;
   if (type === 'element') {
     const el = byId(design.value, id)!;
@@ -542,7 +542,7 @@ function onItemDown(e: PointerEvent, type: 'element' | 'wall' | 'wire' | 'openin
   // The motor of a roller door is where its door is.
   if (type === 'element' && byId(design.value, id)?.kind === 'roller_motor') return;
   // The ceiling is all over the plan, which is moved by dragging it.
-  if (type === 'ceiling') startPan(e);
+  if (type === 'ceiling' || type === 'hatch') startPan(e);
   else if (type === 'element') drag = { type: 'el', id, sx: e.clientX, sy: e.clientY, started: false };
   else if (type === 'room') drag = { type: 'room', id, started: false };
   else if (type === 'opening' && openingDrag.start(id, toWorld(e), e)) drag = { type: 'opening' };
@@ -925,7 +925,7 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
         <OpeningSymbol v-if="openingPreview" :at="openingPreview" :scale="scale" :grab="0" class="ghost" />
       </g>
 
-      <polygon v-for="h in hatches" :key="h.id" class="hatch" :class="{ bad: !h.fits }" :points="h.points" />
+      <polygon v-for="h in hatches" :key="h.id" class="hatch" :class="{ bad: !h.fits, selected: ed.selectedHatch?.boxes[0] === h.id, editable: ed.mode === 'ceiling' && ed.tool === 'select' }" :points="h.points" @pointerdown="ed.mode === 'ceiling' && onItemDown($event, 'hatch', h.id)" />
       <g v-for="c in ceilingShapes" :key="c.part.key">
         <text class="room" :class="{ selected: isSel('ceiling', c.part.key) }" :x="c.part.at.x" :y="c.part.at.y" :font-size="13 * upp" text-anchor="middle" pointer-events="none">{{ c.part.name }}</text>
         <text class="room area-size" :x="c.part.at.x" :y="c.part.at.y + 15 * upp" :font-size="11.5 * upp" text-anchor="middle">{{ c.text }}</text>
