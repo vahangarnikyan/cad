@@ -739,6 +739,20 @@ code { padding: 1px 5px; border-radius: var(--r-check); background: var(--well);
 .plan .column.editable { cursor: move; }
 .plan .column.editable:hover { filter: brightness(1.15); }
 .plan .column.selected { fill: var(--soft-line); }
+.plan .stair .area-of { fill: #cbb89a24; stroke: none; }
+.plan .stair :is(.steps, .edge, .way, .break) { fill: none; stroke: #d8c6a6; stroke-width: 1.3; vector-effect: non-scaling-stroke; pointer-events: none; }
+.plan .stair .edge { stroke-width: 1.8; }
+.plan .stair .over { stroke-dasharray: 4 3; opacity: .65; }
+.plan .stair .way { stroke-width: 1.5; stroke: #f0e6d2; }
+.plan .stair .head { fill: #f0e6d2; stroke: none; pointer-events: none; }
+.plan .stair.editable .area-of { cursor: move; }
+.plan .stair.editable:hover .area-of { fill: #cbb89a45; }
+.plan .stair.selected .area-of { fill: color-mix(in srgb, var(--accent) 16%, transparent); }
+.plan .stair.selected :is(.steps, .edge) { stroke: var(--accent); }
+.plan .stair.ghost { opacity: .75; pointer-events: none; }
+.plan .stair.arriving .gap { fill: #0b121455; stroke: #d8c6a6; stroke-width: 1.6; vector-effect: non-scaling-stroke; }
+.plan .stair.arriving .steps { opacity: .5; }
+.plan .stair.arriving .arrival { stroke: #f0e6d2; stroke-width: 3; vector-effect: non-scaling-stroke; }
 .plan .beam polygon { fill: none; pointer-events: none; }
 .plan .beam .line { stroke: #d9b98a; stroke-width: 1.6; stroke-dasharray: 9 5; }
 .plan .beam .hit { stroke-width: 9; }
@@ -836,6 +850,7 @@ code { padding: 1px 5px; border-radius: var(--r-check); background: var(--well);
 /* windows: the front view and what is chosen in it */
 .window-view { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: var(--r-widget); background: var(--well); }
 .window-picture { display: block; margin: 0 auto; max-width: 100%; overflow: visible; }
+.stair-picture { width: 300px; height: auto; }
 .window-picture text { font: 11.5px Inter, 'Segoe UI', system-ui, sans-serif; fill: var(--muted); text-anchor: middle; }
 .window-picture .size { fill: none; stroke: var(--muted); stroke-width: 1; opacity: .6; }
 .window-picture .line-edge { stroke: rgb(0 0 0 / .38); stroke-width: .8; stroke-linejoin: round; }

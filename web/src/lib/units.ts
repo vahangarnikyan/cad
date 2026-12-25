@@ -11,6 +11,8 @@ export const fromUnit = (value: number, unit: Unit) => value / PER_METER[unit];
 /** exact: whether the floor's scale is known. */
 export const lengthText = (meters: number, unit: Unit, exact = true) => `${exact ? '' : '≈ '}${unit === 'm' ? meters.toFixed(2) : toUnit(meters, unit)} ${unit}`;
 /** What was typed into a field, in meters; null when it is empty or no number. */
+/** For what is only a few centimeters, where meters would say too little. */
+export const smallText = (meters: number, unit: Unit) => lengthText(meters, unit === 'm' ? 'cm' : unit);
 export function parseLength(text: string, unit: Unit): number | null {
   const raw = text.trim().replace(',', '.');
   const value = Number(raw);

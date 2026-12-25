@@ -16,6 +16,8 @@ import { placement } from '../lib/risers';
 import { lengthText, parseLength, toUnit } from '../lib/units';
 import { surroundings } from '../lib/routing';
 import { beamShapes, beamsAsWalls, columnGuides, columnOutline, columnsAsWalls, snapColumn } from '../lib/structure';
+import { aroundMiddle, pullStair, snapStair, stairHandles, stairHeight, stairShape, type StairHandle, type StairShape } from '../lib/stairs';
+import { ringsOf } from '../lib/regions';
 import { attachEnds } from '../lib/ports';
 import { groupOf, switchRole } from '../lib/switches';
 import { buildJoints, wallOutlines } from '../lib/walls/joints';
@@ -28,7 +30,7 @@ import { DIRECT_SOCKET_COLOR, byId, cableColor, cableCut, cableType, cableWidth,
 import { shapeOf, textPlace } from '../lib/symbols';
 import { levelsOf } from '../lib/ceilings';
 import { useEditor, type Mode, type SeparatorKind, type Tool } from '../stores/editor';
-import type { Dimension, El, ElKind, Pt, Wire } from '../types';
+import type { Dimension, El, ElKind, Pt, Stair, Wire } from '../types';
 import ElementSymbol from './ElementSymbol.vue';
 
 import OpeningSymbol from './OpeningSymbol.vue';
@@ -56,7 +58,7 @@ function wholeFloor() {
   if (!f || !size.w) return null;
   let b = { x: 0, y: 0, w: 2000, h: 1400 };
   // Everything drawn, and the plan image while it is shown.
-  const pts: Pt[] = [...f.design.elements, ...f.design.rooms, ...(f.design.separators ?? []).flatMap((s) => s.points), ...(f.design.columns ?? []).flatMap(columnOutline), ...beamShapes(f.design.beams).flatMap((b) => b.region.outline)];
+  const pts: Pt[] = [...f.design.elements, ...f.design.rooms, ...(f.design.separators ?? []).flatMap((s) => s.points), ...(f.design.columns ?? []).flatMap(columnOutline), ...(ed.stairways.get(f.id)?.own ?? []).flatMap((s) => s.shape.steps.flatMap((x) => x.outline.map((p) => ({ x: p.x / effectiveScale(f), y: p.y / effectiveScale(f) })))), ...beamShapes(f.design.beams).flatMap((b) => b.region.outline)];
   for (const d of ed.view.dimensions ? f.design.dimensions ?? [] : []) {
     const { from, to } = layoutDimension(d);
     pts.push(d.a, d.b, from, to);
@@ -160,6 +162,48 @@ const wallShapes = computed(() =>
 );
 const pathOf = (points: Pt[]) => points.map((p) => p.x + ',' + p.y).join(' ');
 const columns = computed(() => (design.value.columns ?? []).map((c) => ({ id: c.id, points: pathOf(columnOutline(c)) })));
+/** Cut through at this height, as plans are: what is above that is drawn with dashes. In meters. */
+const CUT = 1.2;
+const lineOf = (points: Pt[]) => 'M' + points.map((p) => p.x + ' ' + p.y).join('L');
+/** A stair as it is drawn: its steps, a line where it is cut, and an arrow that goes up. */
+function drawStair(shape: StairShape) {
+  const on = (p: Pt): Pt => ({ x: p.x / scale.value, y: p.y / scale.value });
+  const { steps, way, start } = shape;
+  const cut = steps.findIndex((s) => s.top > CUT);
+  const [low, high] = cut < 0 ? [steps, []] : [steps.slice(0, cut), steps.slice(cut)];
+  const front = (list: typeof steps) => list.map((s) => lineOf([s.left[0], s.right[0]].map(on))).join('');
+  const sides = (list: typeof steps) => list.map((s) => lineOf(s.left.map(on)) + lineOf(s.right.map(on))).join('');
+  const points = way.map(on);
+  const [from, end] = points.slice(-2);
+  const long = dist(from, end) || 1;
+  const u = { x: (end.x - from.x) / long, y: (end.y - from.y) / long };
+  const tip = 11 * upp.value;
+  const back = { x: end.x - u.x * tip, y: end.y - u.y * tip };
+  let zigzag = '';
+  if (cut > 0) {
+    const [a, b] = [steps[cut].left[0], steps[cut].right[0]].map(on);
+    const [w, s] = [{ x: b.x - a.x, y: b.y - a.y }, 6 * upp.value];
+    const n = { x: (-w.y / (Math.hypot(w.x, w.y) || 1)) * s, y: (w.x / (Math.hypot(w.x, w.y) || 1)) * s };
+    zigzag = lineOf([[-0.08, 0], [0.42, 0], [0.47, 1], [0.53, -1], [0.58, 0], [1.08, 0]].map(([t, k]) => ({ x: a.x + w.x * t + n.x * k, y: a.y + w.y * t + n.y * k })));
+  }
+  return {
+    outlines: steps.map((s) => pathOf(s.outline.map(on))),
+    low: front(low), high: front(high), lowSides: sides(low), highSides: sides(high) + lineOf(shape.end.map(on)),
+    cut: zigzag,
+    way: lineOf([...points.slice(0, -1), back]),
+    dot: { x: (on(start[0]).x + on(start[1]).x) / 2, y: (on(start[0]).y + on(start[1]).y) / 2 },
+    tip: pathOf([end, { x: back.x - u.y * tip * 0.45, y: back.y + u.x * tip * 0.45 }, { x: back.x + u.y * tip * 0.45, y: back.y - u.x * tip * 0.45 }]),
+  };
+}
+const stairs = computed(() => (ed.stairways.get(floor.value.id)?.own ?? []).map(({ stair, shape }) => ({ id: stair.id, ...drawStair(shape) })));
+/** The openings of the stairs that come up to this floor. */
+const arrivals = computed(() => (ed.stairways.get(floor.value.id)?.arriving ?? []).map((a) => ({
+  id: a.placed.stair.id,
+  from: a.from.name,
+  gap: ringsOf(a.opening).map((ring) => lineOf(ring) + 'Z').join(''),
+  steps: a.steps.map((ring) => lineOf(ring) + 'Z').join(''),
+  end: a.end,
+})));
 const beams = computed(() => beamShapes(design.value.beams).map(({ beam, region }) => ({ id: beam.id, points: pathOf(region.outline) })));
 const openings = computed(() => placeOpenings(design.value.openings, design.value.walls));
 const selectedOpening = computed(() => (ed.selection?.type === 'opening' ? openings.value.find((o) => o.opening.id === ed.selection!.id) : undefined));
@@ -297,6 +341,8 @@ type Drag =
   | { type: 'separator'; kind: SeparatorKind }
   | { type: 'beam' }
   | { type: 'column'; id: string; sx: number; sy: number; dx: number; dy: number; started: boolean }
+  | { type: 'stair'; id: string; sx: number; sy: number; dx: number; dy: number; started: boolean }
+  | { type: 'stairSide'; handle: StairHandle; was: Stair; dx: number; dy: number; started: boolean }
   | { type: 'dimension' }
   | { type: 'waypoint'; id: string; idx: number; started: boolean };
 let drag: Drag | null = null;
@@ -342,6 +388,30 @@ const columnLines = computed(() => {
   const moving = placedColumn.value ?? all.find((c) => c.id === draggedColumn.value);
   return moving && !altDown.value ? columnGuides(moving, all.filter((c) => c.id !== draggedColumn.value)) : [];
 });
+// ---- stairs
+const stairSetting = computed(() => ({ height: stairHeight(ed.project!, floor.value), scale: scale.value }));
+/** Where the stair of the tool goes: along the nearest wall, turned from there by as much as was chosen. */
+const placedStair = computed(() => {
+  if (ed.tool !== 'stair' || !hover.value) return null;
+  const { stair } = ed.toolOpts;
+  return { ...stair, ...snapStair(hover.value, stair, design.value.walls, altDown.value ? 0 : snapR.value, stairSetting.value, stair.rot / 90) };
+});
+const stairGhost = computed(() => placedStair.value && drawStair(stairShape(placedStair.value, stairSetting.value.height, scale.value)));
+const stairGrips = computed(() => (ed.selectedStair && ed.mode === 'plan' && ed.view.structure && !ed.readOnly ? stairHandles(ed.selectedStair.stair, ed.selectedStair.shape).map(({ handle, at }) => ({ handle, x: at.x / scale.value, y: at.y / scale.value })) : []));
+/** Turned by a quarter, or mirrored: the one of the tool, or the one that is selected. */
+function turnStair(key: string) {
+  if (ed.readOnly || drag) return;
+  const chosen = ed.selectedStair?.stair;
+  const { rot, flip } = chosen ?? ed.toolOpts.stair;
+  const patch = key === 'x' ? { flip: !flip || undefined } : { rot: rot > 90 ? rot - 270 : rot + 90 };
+  if (ed.tool === 'stair') Object.assign(ed.toolOpts.stair, patch);
+  else if (chosen) ed.changeStair(chosen.id, aroundMiddle(chosen, patch, stairSetting.value));
+}
+function onStairGripDown(e: PointerEvent, handle: StairHandle, at: Pt) {
+  const was = ed.selectedStair?.stair;
+  const p = toWorld(e);
+  if (was) onHandleDown(e, { type: 'stairSide', handle, was: { ...was }, dx: at.x - p.x, dy: at.y - p.y, started: false });
+}
 const separatorTool = useWallTool({ tool: 'separator', snapTo: (p, from, reach) => snapSeparator(p, design.value.walls, design.value.separators ?? [], from ? [from] : [], reach), add: ed.addSeparatorPiece, hover, shiftDown, upp, reach: snapR });
 /** Where levels change in a room is often along a beam or a column. */
 const structureWalls = () => [...columnsAsWalls(design.value.columns), ...beamsAsWalls(design.value.beams)];
@@ -488,6 +558,10 @@ function onDown(e: PointerEvent) {
   if (ed.tool === 'wall') return wallTool.click(p);
   if (ed.tool === 'beam') return beamTool.click(p);
   if (ed.tool === 'column') return ed.addColumn(columnAt(p, toolColumn.value, true));
+  if (ed.tool === 'stair') {
+    const { stair } = ed.toolOpts;
+    return ed.addStair(snapStair(p, stair, design.value.walls, altDown.value ? 0 : snapR.value, stairSetting.value, stair.rot / 90));
+  }
   if (ed.tool === 'separator') return separatorTool.click(p);
   if (ed.tool === 'ceilingSeparator') return ceilingTool.click(p);
   if (ed.tool === 'dimension') return dimensionTool.click(p);
@@ -518,7 +592,7 @@ function onDown(e: PointerEvent) {
   startPan(e);
 }
 
-function onItemDown(e: PointerEvent, type: 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator' | 'ceilingSeparator' | 'ceiling' | 'hatch' | 'column' | 'beam' | 'dimension', id: string, seg?: number) {
+function onItemDown(e: PointerEvent, type: 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator' | 'ceilingSeparator' | 'ceiling' | 'hatch' | 'column' | 'beam' | 'stair' | 'dimension', id: string, seg?: number) {
   if (e.button !== 0 || spaceDown.value) return;
   if (type === 'element') {
     const el = byId(design.value, id)!;
@@ -552,6 +626,10 @@ function onItemDown(e: PointerEvent, type: 'element' | 'wall' | 'wire' | 'openin
     const c = design.value.columns!.find((x) => x.id === id)!;
     const p = toWorld(e);
     drag = { type: 'column', id, sx: e.clientX, sy: e.clientY, dx: c.x - p.x, dy: c.y - p.y, started: false };
+  } else if (type === 'stair' && ed.selectedStair) {
+    const { middle } = ed.selectedStair.shape;
+    const p = toWorld(e);
+    drag = { type: 'stair', id, sx: e.clientX, sy: e.clientY, dx: middle.x / scale.value - p.x, dy: middle.y / scale.value - p.y, started: false };
   } else if (type === 'dimension' && dimensionDrag.start(id, toWorld(e), e)) drag = { type: 'dimension' };
 }
 
@@ -631,6 +709,15 @@ function onMove(e: PointerEvent) {
     draggedColumn.value = id;
     // With its own direction: it was turned that way for a reason.
     design.value.columns = design.value.columns?.map((c) => (c.id === id ? { ...c, ...columnAt({ x: p.x + dx, y: p.y + dy }, c, false, id) } : c));
+  } else if (drag.type === 'stair') {
+    if (!drag.started && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return;
+    begin(drag);
+    const { id, dx, dy } = drag;
+    design.value.stairs = design.value.stairs?.map((s) => (s.id === id ? { ...s, ...snapStair({ x: p.x + dx, y: p.y + dy }, s, design.value.walls, altDown.value ? 0 : snapR.value, stairSetting.value) } : s));
+  } else if (drag.type === 'stairSide') {
+    begin(drag);
+    const { was, handle, dx, dy } = drag;
+    design.value.stairs = design.value.stairs?.map((s) => (s.id === was.id ? { ...was, ...pullStair(was, handle, { x: p.x + dx, y: p.y + dy }, stairSetting.value) } : s));
   } else if (drag.type === 'separator') {
     separatorDrags[drag.kind].move(p, e);
   } else if (drag.type === 'dimension') {
@@ -717,7 +804,7 @@ watch(
 
 // ---- keyboard
 const SHORTCUTS: Record<Mode, Record<string, Tool>> = {
-  plan: { v: 'select', w: 'wall', s: 'separator', k: 'column', b: 'beam', d: 'door', n: 'window', o: 'roller', t: 'room', c: 'calibrate', r: 'ruler', l: 'dimension', m: 'anchor' },
+  plan: { v: 'select', w: 'wall', s: 'separator', k: 'column', b: 'beam', u: 'stair', d: 'door', n: 'window', o: 'roller', t: 'room', c: 'calibrate', r: 'ruler', l: 'dimension', m: 'anchor' },
   ceiling: { v: 'select', s: 'ceilingSeparator', b: 'beam', r: 'ruler' },
   wiring: { v: 'select', e: 'power_entry', m: 'main_box', b: 'local_box', s: 'socket', l: 'light', a: 'fan', k: 'switch', c: 'connect', r: 'ruler', u: 'riser' },
 };
@@ -774,6 +861,7 @@ function onKeyDown(e: KeyboardEvent) {
   else if (key === 'a' && ed.mode === 'plan') {
     if (!e.repeat) toggleAlign();
   }
+  else if ((key === 'e' || key === 'x') && ed.mode === 'plan' && (ed.tool === 'stair' || ed.selectedStair)) turnStair(key);
   else if (SHORTCUTS[ed.mode][key]) {
     const tool = SHORTCUTS[ed.mode][key];
     if ((tool !== 'riser' && tool !== 'anchor') || ed.project!.floors.length > 1) ed.setTool(tool);
@@ -800,6 +888,7 @@ const hint = computed(() => {
   if (ed.tool === 'connect') return ed.connectFromId ? 'Now click what should feed it' : 'Click the element to re-feed';
   if (ed.tool === 'wall') return wallTool.start.value ? 'Click to add a point · click an existing point or wall to finish · Esc to stop · Shift for free angle' : 'Click to start a wall';
   if (ed.tool === 'column') return 'Click to place a column · snaps to walls, beams and in line with other columns · hold Alt to place freely · Esc when done';
+  if (ed.tool === 'stair') return 'Click to place the stairs · E turns, X mirrors · snaps to walls · hold Alt to place freely';
   if (ed.tool === 'beam') return beamTool.start.value ? 'Click to add a point · click a wall, column or beam to finish · Esc to stop · Shift for free angle' : 'Click the wall or column where the beam starts';
   if (ed.tool === 'separator') return separatorTool.start.value ? 'Click to add a bend · click a wall or another separator to finish · Esc to stop · Shift for free angle' : 'Click a wall where one area ends and the next begins';
   if (ed.tool === 'ceilingSeparator') return ceilingTool.start.value ? 'Click to add a bend · click a wall, beam or separator to finish · Esc to stop · Shift for free angle' : 'Click a wall where the ceiling changes its height';
@@ -899,6 +988,21 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
           :points="l.points"
           @pointerdown="ed.mode === 'plan' && onItemDown($event, 'wall', l.seg.wall.id, l.seg.index)"
         />
+      </g>
+
+      <g v-if="ed.view.structure">
+        <g v-for="a in arrivals" :key="a.id" class="stair arriving" @pointerdown="ed.tool === 'select' && ed.mode === 'plan' && $event.button === 0 && ed.flash(`These stairs come up from ${a.from}: change them there.`)">
+          <path class="gap" :d="a.gap" fill-rule="evenodd" />
+          <path class="steps" :d="a.steps" />
+          <line class="arrival" :x1="a.end[0].x" :y1="a.end[0].y" :x2="a.end[1].x" :y2="a.end[1].y" />
+        </g>
+        <g v-for="s in stairs" :key="s.id" class="stair" :class="{ selected: isSel('stair', s.id), editable: ed.mode === 'plan' && ed.tool === 'select' }" @pointerdown="ed.mode === 'plan' && onItemDown($event, 'stair', s.id)">
+          <polygon v-for="(points, i) in s.outlines" :key="i" class="area-of" :points="points" />
+          <path class="steps" :d="s.low" /><path class="steps over" :d="s.high" />
+          <path class="edge" :d="s.lowSides" /><path class="edge over" :d="s.highSides" />
+          <path v-if="s.cut" class="break" :d="s.cut" />
+          <path class="way" :d="s.way" /><circle class="head" :cx="s.dot.x" :cy="s.dot.y" :r="3 * upp" /><polygon class="head" :points="s.tip" />
+        </g>
       </g>
 
       <g v-if="ed.view.structure">
@@ -1030,6 +1134,10 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
           <circle class="handle" :cx="selectedBeam[end].x" :cy="selectedBeam[end].y" :r="5 * upp" />
         </g>
       </g>
+      <g v-for="g in stairGrips" :key="g.handle" @pointerdown="onStairGripDown($event, g.handle, g)">
+        <circle class="handle-hit" :cx="g.x" :cy="g.y" :r="8 * upp" />
+        <circle class="handle" :cx="g.x" :cy="g.y" :r="5 * upp" />
+      </g>
       <g v-if="selectedDimension && ed.mode === 'plan' && ed.view.dimensions && !ed.readOnly">
         <g v-for="end in (['a', 'b'] as const)" :key="end" @pointerdown="onDimensionPointDown($event, selectedDimension.id, end)">
           <circle class="handle-hit" :cx="selectedDimension[end].x" :cy="selectedDimension[end].y" :r="8 * upp" />
@@ -1068,6 +1176,11 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
         <circle :cx="draftStart.x" :cy="draftStart.y" :r="4 * upp" />
       </g>
       <polygon v-if="columnGhost" class="column ghost" :points="columnGhost" />
+      <g v-if="stairGhost" class="stair ghost">
+        <polygon v-for="(points, i) in stairGhost.outlines" :key="i" class="area-of" :points="points" />
+        <path class="steps" :d="stairGhost.low + stairGhost.high" /><path class="edge" :d="stairGhost.lowSides + stairGhost.highSides" />
+        <path class="way" :d="stairGhost.way" /><circle class="head" :cx="stairGhost.dot.x" :cy="stairGhost.dot.y" :r="3 * upp" /><polygon class="head" :points="stairGhost.tip" />
+      </g>
       <g v-if="beamStart" class="draft">
         <line v-if="beamEnd" :x1="beamStart.x" :y1="beamStart.y" :x2="beamEnd.x" :y2="beamEnd.y" :stroke-width="ed.toolOpts.beam.width / scale" />
         <circle :cx="beamStart.x" :cy="beamStart.y" :r="4 * upp" />

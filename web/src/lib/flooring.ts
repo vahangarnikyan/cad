@@ -3,7 +3,7 @@ import type { Floor, Flooring, Look, Pt, Shaft } from '../types';
 import { areaAt, type Area, type AreaShape } from './areas';
 import { dist, uid } from './geometry';
 import type { Rect } from './patterns';
-import { STEPS, fromSteps, isInside, pathsOf, regionsOf, ringsOf, toSteps, type Region } from './regions';
+import { STEPS, fromSteps, isInside, pathsOf, regionsOf, ringsOf, toSteps, without, type Region } from './regions';
 import { SAME } from './walls/model';
 import { placeOpenings } from './walls/openings';
 import { effectiveScale } from './wiring';
@@ -67,8 +67,8 @@ export const fromBelow = ({ right, from, ...f }: Frame): Frame => ({ ...f, right
 /** Where a point of the plan is in a frame: to the right and up from its lower left corner, in meters. */
 export const inFrame = ({ scale, right, up, from }: Frame, p: Pt): Pt => ({ x: dot(p, right) * scale - from.x, y: dot(p, up) * scale - from.y });
 
-/** The floors of all areas. areas: those of the floor. */
-export function groundsOf(floor: Floor, areas: Area[]): Ground[] {
+/** The floors of all areas. areas: those of the floor. gaps: the openings for stairs in it, on the plan. */
+export function groundsOf(floor: Floor, areas: Area[], gaps: Region[] = []): Ground[] {
   const scale = effectiveScale(floor);
   const doorways = new Map<Area, Path64[]>();
   for (const { opening, seg, a, b, mid } of placeOpenings(floor.design.openings, floor.design.walls)) {
@@ -84,7 +84,7 @@ export function groundsOf(floor: Floor, areas: Area[]): Ground[] {
     }
   }
   return areas.map((area) => {
-    const regions = regionsOf(ClipType.Union, [...pathsOf(area), ...(doorways.get(area) ?? [])], null);
+    const regions = without(regionsOf(ClipType.Union, [...pathsOf(area), ...(doorways.get(area) ?? [])], null), gaps);
     const size = areaPaths(regions.flatMap(pathsOf)) * (scale / STEPS) ** 2;
     return { area, regions, size, frame: frameOf(area, scale) };
   });

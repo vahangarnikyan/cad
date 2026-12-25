@@ -4,8 +4,9 @@ import { api } from '../api';
 import { ApiError } from '../http';
 import { useSession } from './session';
 import { wallFaces, type Face } from '../lib/walls/faces';
-import { areaOfElement, areaShapes, findAreas, nameAreas, withShaft, type Area, type AreaShape } from '../lib/areas';
-import { copyOutline, floorBelow } from '../lib/floors';
+import { areaOfElement, areaShapes, findAreas, nameAreas, withGaps, withShaft, type Area, type AreaShape } from '../lib/areas';
+import { copyOutline, floorAbove, floorBelow } from '../lib/floors';
+import { STAIR_DEFAULT, arrivalsOn, stairsOf } from '../lib/stairs';
 import { THICKNESS_RANGE, carryCeilings, ceilingShapes, ceilingSheets, sidesOf, withCeiling, type CeilingSheet, type CeilingStep } from '../lib/ceilings';
 import { carrySides, withSides, type Sides } from '../lib/ceilingSides';
 import { hatchesOf as hatchesIn, type Hatch } from '../lib/hatches';
@@ -47,12 +48,12 @@ import { effectiveScale,
   supplyWire,
   wireLength,
 } from '../lib/wiring';
-import type { BoxType, CircuitSetup, DetectionResult, Beam, Column, Dimension, DoorType, El, ElKind, Floor, FloorDesign, LoadedProject, Look, Opening, PanelSetup, Pt, Texture, TileSetup, Wall, WindowType, WiringSettings } from '../types';
+import type { BoxType, CircuitSetup, DetectionResult, Beam, Column, Dimension, DoorType, El, ElKind, Floor, FloorDesign, LoadedProject, Look, Opening, PanelSetup, Pt, Stair, Texture, TileSetup, Wall, WindowType, WiringSettings } from '../types';
 
 /** How far a light may be from the wall that it moves to, in meters. */
 const WALL_REACH = 1;
 
-export type Tool = 'select' | 'wall' | Opening['type'] | 'calibrate' | 'ruler' | 'anchor' | 'room' | 'separator' | 'column' | 'beam' | 'ceilingSeparator' | 'dimension' | 'connect' | ElKind;
+export type Tool = 'select' | 'wall' | Opening['type'] | 'calibrate' | 'ruler' | 'anchor' | 'room' | 'separator' | 'column' | 'beam' | 'stair' | 'ceilingSeparator' | 'dimension' | 'connect' | ElKind;
 export type Mode = 'plan' | 'ceiling' | 'wiring';
 /** The lists of separators in a design, by what selects and draws them. */
 export const SEPARATORS = { separator: 'separators', ceilingSeparator: 'ceilingSeparators' } as const;
@@ -60,7 +61,7 @@ export type SeparatorKind = keyof typeof SEPARATORS;
 /** For a wall: seg is the segment that was clicked, point a selected point of the polyline. For an area, a part of the ceiling or a face (one side of a wall, in 3D): id is its key. */
 /** Those that also work in 3D. */
 const OPENING_TOOLS: Tool[] = ['door', 'window', 'roller'];
-export type Selection = { type: 'face' | 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator' | 'column' | 'beam' | 'ceiling' | 'ceilingSide' | 'hatch' | 'ceilingSeparator' | 'dimension'; id: string; seg?: number; point?: number } | null;
+export type Selection = { type: 'face' | 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator' | 'column' | 'beam' | 'stair' | 'ceiling' | 'ceilingSide' | 'hatch' | 'ceilingSeparator' | 'dimension'; id: string; seg?: number; point?: number } | null;
 
 /** A panel in the sidebar that can be closed. id: the element it is about. */
 export interface SidePanelTab {
@@ -160,7 +161,7 @@ function normalize(d: Partial<FloorDesign> | null | undefined): FloorDesign {
   const walls = wallEdit.applyEdit(normalizeWalls(d?.walls), isLegacyWalls(d?.walls) ? wallEdit.mergeWalls() : wallEdit.tidy);
   // Openings saved as two points on the plan go into the wall they lie on.
   const openings = (d?.openings ?? []).flatMap((o) => (isLoose(o) ? attachOpenings([o], walls) : [o]));
-  return { walls, openings, rooms: d?.rooms ?? [], separators: d?.separators ?? [], columns: d?.columns ?? [], beams: d?.beams ?? [], ceilingSeparators: d?.ceilingSeparators ?? [], ceilings: (d?.ceilings ?? []).map((c) => (d?.ceilingThickness != null && c.thickness == null ? { ...c, thickness: d.ceilingThickness } : c)), ceilingSides: d?.ceilingSides ?? [], dimensions: d?.dimensions ?? [], finishes: d?.finishes ?? [], flooring: d?.flooring ?? [], shafts: d?.shafts ?? [], elements: reseatElements(d?.elements ?? [], walls), wires: d?.wires ?? [], ...(d?.anchor && { anchor: d.anchor }) };
+  return { walls, openings, rooms: d?.rooms ?? [], separators: d?.separators ?? [], columns: d?.columns ?? [], beams: d?.beams ?? [], ceilingSeparators: d?.ceilingSeparators ?? [], ceilings: (d?.ceilings ?? []).map((c) => (d?.ceilingThickness != null && c.thickness == null ? { ...c, thickness: d.ceilingThickness } : c)), ceilingSides: d?.ceilingSides ?? [], dimensions: d?.dimensions ?? [], finishes: d?.finishes ?? [], flooring: d?.flooring ?? [], shafts: d?.shafts ?? [], stairs: d?.stairs ?? [], elements: reseatElements(d?.elements ?? [], walls), wires: d?.wires ?? [], ...(d?.anchor && { anchor: d.anchor }) };
 }
 
 export const useEditor = defineStore('editor', () => {
@@ -178,7 +179,7 @@ export const useEditor = defineStore('editor', () => {
   const spaceFloorId = ref<string | null>(null);
   const mode = ref<Mode>('plan');
   const tool = ref<Tool>('select');
-  const toolOpts = reactive({ boxType: 'sockets' as BoxType, direct: false, height: null as number | null, count: 1, wireOut: { socket: false, light: false }, column: { ...COLUMN_DEFAULT, rot: 0 }, beam: { ...BEAM_DEFAULT } });
+  const toolOpts = reactive({ boxType: 'sockets' as BoxType, direct: false, height: null as number | null, count: 1, wireOut: { socket: false, light: false }, column: { ...COLUMN_DEFAULT, rot: 0 }, beam: { ...BEAM_DEFAULT }, stair: { ...STAIR_DEFAULT } });
   const selection = ref<Selection>(null);
   const linkingSwitchId = ref<string | null>(null);
   const connectFromId = ref<string | null>(null);
@@ -244,14 +245,24 @@ export const useEditor = defineStore('editor', () => {
   }
   const shapes = computed(() => (floor.value ? areaShapes(floor.value.design, effectiveScale(floor.value)) : []));
   /** The enclosed areas of the active floor. The shapes are kept apart, so that they stay while only labels change. */
-  const areas = computed(() => nameAreas(shapes.value, design.value?.rooms ?? [], design.value?.shafts));
+  const areas = computed(() => {
+    const all = nameAreas(shapes.value, design.value?.rooms ?? [], design.value?.shafts);
+    return floor.value ? withGaps(all, gapsIn(floor.value), effectiveScale(floor.value)) : all;
+  });
+  /** The stairs that start on each floor, and those that arrive there. */
+  const stairways = computed(() => new Map((project.value?.floors ?? []).map((f) => [f.id, { own: stairsOf(project.value!, f), arriving: arrivalsOn(project.value!, f) }])));
+  /** The openings for stairs in the floor itself, and those in its ceiling. */
+  const gapsIn = (f: Floor) => stairways.value.get(f.id)?.arriving.flatMap((a) => a.opening) ?? [];
+  const gapsOver = (f: Floor) => stairways.value.get(f.id)?.own.flatMap((s) => s.opening) ?? [];
+  const selectedStair = computed(() => (selection.value?.type === 'stair' && floor.value ? stairways.value.get(floor.value.id)?.own.find((s) => s.stair.id === selection.value!.id) ?? null : null));
   /** The other floors keep their areas until their walls, separators, labels, shafts or scale change. */
   const knownAreas = new Map<string, { key: string; areas: Area[] }>();
   function areasOf(f: Floor): Area[] {
     if (f.id === activeFloorId.value) return areas.value;
-    const key = JSON.stringify([f.design.walls, f.design.columns, f.design.separators, f.design.rooms, f.design.shafts, effectiveScale(f)]);
+    const gaps = gapsIn(f);
+    const key = JSON.stringify([f.design.walls, f.design.columns, f.design.separators, f.design.rooms, f.design.shafts, effectiveScale(f), gaps]);
     let known = knownAreas.get(f.id);
-    if (known?.key !== key) knownAreas.set(f.id, (known = { key, areas: findAreas(f.design, effectiveScale(f)) }));
+    if (known?.key !== key) knownAreas.set(f.id, (known = { key, areas: withGaps(findAreas(f.design, effectiveScale(f)), gaps, effectiveScale(f)) }));
     return known!.areas;
   }
   /** The wall faces of a floor. They are only needed in 3D, and kept until its walls, openings or areas change. */
@@ -265,19 +276,21 @@ export const useEditor = defineStore('editor', () => {
   /** The floors of its areas, with their doorways: kept in the same way. */
   const knownGrounds = new Map<string, { key: string; grounds: Ground[] }>();
   function groundsIn(f: Floor): Ground[] {
-    const key = JSON.stringify([f.design.walls, f.design.columns, f.design.openings, f.design.separators, f.design.rooms, f.design.shafts, effectiveScale(f)]);
+    const gaps = gapsIn(f);
+    const key = JSON.stringify([f.design.walls, f.design.columns, f.design.openings, f.design.separators, f.design.rooms, f.design.shafts, effectiveScale(f), gaps]);
     let known = knownGrounds.get(f.id);
-    if (known?.key !== key) knownGrounds.set(f.id, (known = { key, grounds: groundsOf(f, areasOf(f)) }));
+    if (known?.key !== key) knownGrounds.set(f.id, (known = { key, grounds: groundsOf(f, areasOf(f), gaps) }));
     return known!.grounds;
   }
   /** The parts of its ceiling, as they are built, and the access doors in it. */
   const knownCeilings = new Map<string, { key: string; ceilings: CeilingSheet[]; hatches: Hatch[] }>();
   function overheadOf(f: Floor) {
-    const key = JSON.stringify([wiring.value.boxCeilingOffset, wiring.value.hatchJoin, f.design.elements.filter((e) => e.kind === 'local_box').map((e) => [e.id, e.x, e.y, e.rot, e.height, e.hatch, e.hatchColor]), f.design.walls, f.design.columns, f.design.beams, f.design.ceilings, f.design.ceilingSides, f.design.ceilingSeparators, f.design.separators, f.design.rooms, f.design.shafts, effectiveScale(f), f.ceiling_height]);
+    const gaps = gapsOver(f);
+    const key = JSON.stringify([gaps, wiring.value.boxCeilingOffset, wiring.value.hatchJoin, f.design.elements.filter((e) => e.kind === 'local_box').map((e) => [e.id, e.x, e.y, e.rot, e.height, e.hatch, e.hatchColor]), f.design.walls, f.design.columns, f.design.beams, f.design.ceilings, f.design.ceilingSides, f.design.ceilingSeparators, f.design.separators, f.design.rooms, f.design.shafts, effectiveScale(f), f.ceiling_height]);
     let known = knownCeilings.get(f.id);
     if (known?.key !== key) {
       const hatches = hatchesIn(f, wiring.value);
-      knownCeilings.set(f.id, (known = { key, hatches, ceilings: ceilingSheets(f, areasOf(f), hatches) }));
+      knownCeilings.set(f.id, (known = { key, hatches, ceilings: ceilingSheets(f, areasOf(f), hatches, gaps) }));
     }
     return known!;
   }
@@ -363,6 +376,7 @@ export const useEditor = defineStore('editor', () => {
       const used = [...(d.finishes ?? []), ...(d.flooring ?? []), ...(d.ceilings ?? []), ...(d.ceilingSides ?? [])].map((x) => x.color);
       for (const color of [...used, ...(d.elements ?? []).map((x) => x.hatchColor)]) if (color) count.set(color, (count.get(color) ?? 0) + 1);
     }
+    for (const { design: d } of project.value?.floors ?? []) for (const s of d.stairs ?? []) for (const color of new Set([s.color, s.bodyColor, s.railColor])) count.set(color, (count.get(color) ?? 0) + 1);
     for (const t of [...windowTypes.value, ...doorTypes.value]) for (const color of new Set('frameInside' in t ? [t.inside, t.outside, t.frameInside, t.frameOutside] : [t.inside, t.outside])) count.set(color, (count.get(color) ?? 0) + 1);
     return [...count].sort((a, b) => b[1] - a[1]).map(([color]) => color).slice(0, 12);
   });
@@ -588,7 +602,7 @@ export const useEditor = defineStore('editor', () => {
     touch();
   }
   /** A window or door that is there: its options are tried out with undo, too. */
-  const hasType = (sel: Selection) => sel?.type === 'opening' && !!design.value?.openings.some((o) => o.id === sel.id && (kindOf(o) || space.value));
+  const hasType = (sel: Selection) => (sel?.type === 'opening' && !!design.value?.openings.some((o) => o.id === sel.id && (kindOf(o) || space.value))) || !!selectedStair.value;
   const undo = () => activeFloorId.value && !gestureFloor && restore(stacks().undo, stacks().redo);
   const redo = () => activeFloorId.value && !gestureFloor && restore(stacks().redo, stacks().undo);
 
@@ -624,7 +638,7 @@ export const useEditor = defineStore('editor', () => {
   const shapesToKeep = (): Shapes => ({
     areas: design.value?.flooring?.length || design.value?.shafts?.length ? shapes.value : null,
     ceilings: design.value?.ceilings?.length ? ceilingShapesNow() : null,
-    sides: design.value?.ceilingSides?.length ? sidesOf(floor.value!) : null,
+    sides: design.value?.ceilingSides?.length ? sidesOf(floor.value!, gapsOver(floor.value!)) : null,
   });
   /** Puts the finishes of floors, shafts, and ceilings in the areas that came in place of those before. */
   function keepInAreas(before: Shapes) {
@@ -633,7 +647,7 @@ export const useEditor = defineStore('editor', () => {
     if (before.areas && d.shafts?.length) d.shafts = carryShafts(d.shafts, before.areas, shapes.value);
     if (before.ceilings && d.ceilings?.length) d.ceilings = carryCeilings(d.ceilings, before.ceilings, ceilingShapesNow());
     // These follow from the levels, so they come last.
-    if (before.sides && d.ceilingSides?.length) d.ceilingSides = carrySides(d.ceilingSides, before.sides, sidesOf(floor.value!));
+    if (before.sides && d.ceilingSides?.length) d.ceilingSides = carrySides(d.ceilingSides, before.sides, sidesOf(floor.value!, gapsOver(floor.value!)));
   }
   /**
    * For drags: one undoable change made of many small ones. Between beginGesture and endGesture the
@@ -775,6 +789,7 @@ export const useEditor = defineStore('editor', () => {
   }
   function setTool(t: Tool) {
     if (readOnly.value && t !== 'select' && t !== 'ruler') return;
+    if (t === 'stair' && !(floor.value && floorAbove(project.value!, floor.value))) return flash('Stairs lead to the floor above, and there is none yet: add it first, with + beside the floors.', 'error');
     // Tools work on the plan; doors and windows can be placed in 3D as well.
     if (t !== 'select' && !(space.value && OPENING_TOOLS.includes(t))) space.value = false;
     tool.value = t;
@@ -788,14 +803,14 @@ export const useEditor = defineStore('editor', () => {
     setTool('select');
     if (on) selection.value = null;
     // Doors and windows are changed in 1 · Plan there.
-    if (!on && selection.value?.type === 'opening' && mode.value !== 'plan') selection.value = null;
+    if (!on && (selection.value?.type === 'opening' || selection.value?.type === 'stair') && mode.value !== 'plan') selection.value = null;
     if (!on && (selection.value?.type === 'face' || selection.value?.type === 'ceilingSide')) selection.value = null;
     space.value = on;
   }
-  /** Selects a wall face, the floor of an area, a part of the ceiling, an upright face of it, an access door, or a door or window in 3D, on whichever floor it is; what is shown there stays. Null for none. */
-  function selectSurface(at: { type: 'face' | 'area' | 'ceiling' | 'ceilingSide' | 'hatch' | 'opening'; floor: string; key: string } | null) {
+  /** Selects a wall face, the floor of an area, a part of the ceiling, an upright face of it, an access door, a stair, or a door or window in 3D, on whichever floor it is; what is shown there stays. Null for none. */
+  function selectSurface(at: { type: 'face' | 'area' | 'ceiling' | 'ceilingSide' | 'hatch' | 'opening' | 'stair'; floor: string; key: string } | null) {
     if (!at) {
-      if (selection.value?.type === 'face' || selection.value?.type === 'opening' || selectedArea.value || selectedCeiling.value || selectedSide.value || selectedHatch.value) selection.value = null;
+      if (selection.value?.type === 'face' || selection.value?.type === 'opening' || selection.value?.type === 'stair' || selectedArea.value || selectedCeiling.value || selectedSide.value || selectedHatch.value) selection.value = null;
       return;
     }
     const shown = spaceFloorId.value;
@@ -813,10 +828,10 @@ export const useEditor = defineStore('editor', () => {
     setMode('plan');
     selection.value = design.value!.columns?.some((c) => c.id === seg.wall.id) ? { type: 'column', id: seg.wall.id } : { type: 'wall', id: seg.wall.id, seg: seg.index };
   }
-  /** Goes to the plan with the selected door or window still selected. */
+  /** Goes to the plan with the selected door, window or stair still selected. */
   function showOpeningOnPlan() {
     const at = selection.value;
-    if (at?.type !== 'opening') return;
+    if (at?.type !== 'opening' && at?.type !== 'stair') return;
     setSpace(false);
     setMode('plan');
     selection.value = at;
@@ -843,8 +858,8 @@ export const useEditor = defineStore('editor', () => {
     mode.value = m;
     front.value = null;
     setTool('select');
-    // In 3D, wall faces, areas, ceilings, doors and windows are there in all of them.
-    if (selection.value?.type !== 'face' && !(space.value && (selection.value?.type === 'opening' ||selectedArea.value || selectedCeiling.value || selectedSide.value || selectedHatch.value))) selection.value = null;
+    // In 3D, wall faces, areas, ceilings, stairs, doors and windows are there in all of them.
+    if (selection.value?.type !== 'face' && !(space.value && (selection.value?.type === 'opening' || selectedStair.value || selectedArea.value || selectedCeiling.value || selectedSide.value || selectedHatch.value))) selection.value = null;
   }
 
   // ---- wiring edits
@@ -1017,6 +1032,7 @@ export const useEditor = defineStore('editor', () => {
         d.columns = d.columns?.filter((c) => c.id !== sel.id);
         d.finishes = d.finishes?.filter((f) => f.wall !== sel.id);
       } else if (sel.type === 'beam') d.beams = d.beams?.filter((b) => b.id !== sel.id);
+      else if (sel.type === 'stair') d.stairs = d.stairs?.filter((s) => s.id !== sel.id);
       else if (sel.type === 'dimension') d.dimensions = d.dimensions?.filter((x) => x.id !== sel.id);
       else if (sel.type === 'wire') d.wires = d.wires.filter((w) => w.id !== sel.id);
     });
@@ -1119,6 +1135,27 @@ export const useEditor = defineStore('editor', () => {
   }
   const changeColumn = (id: string, patch: Partial<Column>) => mutate((d) => (d.columns = d.columns?.map((c) => (c.id === id ? { ...c, ...patch } : c))));
   const changeBeam = (id: string, patch: Partial<Beam>) => mutate((d) => (d.beams = d.beams?.map((b) => (b.id === id ? { ...b, ...patch } : b))));
+
+  // ---- stairs
+  /** Where a stair goes; the rest is what was chosen for the tool. The rot there is how far it is turned from the wall that it goes along. */
+  function addStair(at: Pick<Stair, 'x' | 'y' | 'rot'>) {
+    if (!floor.value || readOnly.value) return;
+    const id = uid();
+    mutate((d) => (d.stairs = [...(d.stairs ?? []), { ...toolOpts.stair, ...at, id }]));
+    view.structure = true;
+    // There is rarely more than one: on to its settings.
+    setTool('select');
+    selection.value = { type: 'stair', id };
+  }
+  /** What is set to undefined is left to what is usual. */
+  function changeStair(id: string, patch: Partial<Stair>) {
+    mutate((d) => (d.stairs = d.stairs?.map((s) => (s.id === id ? (JSON.parse(JSON.stringify({ ...s, ...patch })) as Stair) : s))));
+    // The next one starts out the same.
+    const next = design.value?.stairs?.find((s) => s.id === id);
+    if (!next || readOnly.value) return;
+    const { id: _, x: _x, y: _y, rot: _rot, count: _count, before: _before, ...look } = next;
+    toolOpts.stair = { ...look, rot: toolOpts.stair.rot };
+  }
 
   // ---- dimensions
   function addDimension(dimension: Omit<Dimension, 'id'>) {
@@ -1392,6 +1429,7 @@ export const useEditor = defineStore('editor', () => {
         d.finishes = [];
         d.flooring = [];
         d.shafts = [];
+        d.stairs = [];
         d.rooms = [];
       }
     });
@@ -1516,7 +1554,7 @@ export const useEditor = defineStore('editor', () => {
     project, readOnly, activeFloorId, showPlot, space, spaceFloorId, mode, tool, toolOpts, selection, linkingSwitchId, connectFromId, twinOfId, openPanels, frontPanel, frontBox, circuitId, groupId, notice, saveState, canUndo, canRedo, view, prefs,
     floor, design, areas, areasOf, facesOf, groundsIn, ceilings, ceilingsOf, hatchesOf, selectedArea, selectedFace, selectedCeiling, selectedSide, setSideLook, selectedHatch, setHatchColor, colors, setCeilingDrop, setCeilingThickness, below, wired, wiring, routes, routesOf, floorSummaries, throughRiser, selectedElement,
     showPanel, openPanel, closePanel, pickInBox, flash, load, flush, setFloor, setTool, setMode, setSpace, showOpeningOnPlan, placeInSpace, doorsOpen, isDoorOpen, openDoors, toggleDoor, selectSurface, showFaceOnPlan, library, loadLibrary, textures, uploadTexture, changeTexture, removeTexture, finishesOf, setFinish, flooringOf, setFlooring, ceilingLooksOf, setCeilingLook, setShaft, setTiles, undo, redo, mutate, beginGesture, endGesture,
-    placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setWireOut, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addSeparatorPiece, finishSeparatorDrag, addColumn, addBeam, changeColumn, changeBeam, addDimension, setDimensionLength, facingIn, setOpeningType, addOpening, updateOpening, setOpeningWidth, windowTypes, doorTypes, typesOf, typeOf, nextType, usesOf, changeType, setType, separateType, unusedTypes, removeUnusedTypes, addRoom, clearFloor, updateWiring,
+    placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setWireOut, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addSeparatorPiece, finishSeparatorDrag, addColumn, addBeam, changeColumn, changeBeam, stairways, gapsIn, selectedStair, addStair, changeStair, addDimension, setDimensionLength, facingIn, setOpeningType, addOpening, updateOpening, setOpeningWidth, windowTypes, doorTypes, typesOf, typeOf, nextType, usesOf, changeType, setType, separateType, unusedTypes, removeUnusedTypes, addRoom, clearFloor, updateWiring,
     setAnchor, addFloor, deleteFloor, patchFloor, uploadPlan, uploadPlot, applyDetection, supplyWire,
   };
 });

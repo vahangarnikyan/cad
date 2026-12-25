@@ -1,7 +1,7 @@
 import { ClipType, EndType, FillRule, JoinType, PolyTree64, area as signedArea, booleanOpWithPolyTree, inflatePaths, type Path64, type PolyPath64 } from 'clipper2-ts';
 import type { El, Floor, FloorDesign, Pt, Room, Separator, Shaft, WallSeg } from '../types';
 import { projectOnSegment, uid } from './geometry';
-import { STEPS, crossings, edgesOf, fromSteps, isInside, toSteps } from './regions';
+import { STEPS, common, crossings, edgesOf, fromSteps, isInside, sizeOf, toSteps, type Region } from './regions';
 import { columnOutline } from './structure';
 import { buildJoints, wallOutlines } from './walls/joints';
 import { SAME, wallSegments } from './walls/model';
@@ -142,6 +142,10 @@ export function nameAreas(shapes: AreaShape[], rooms: Room[], shafts: Shaft[] = 
     return { ...shape, key: own[0]?.id ?? `area-${++unnamed}`, name, labels: own, shaft };
   });
 }
+
+/** Without the openings for stairs in their floors: those count for their size only. gaps: on the plan. */
+export const withGaps = (areas: Area[], gaps: Region[], scale: number): Area[] =>
+  gaps.length ? areas.map((a) => ({ ...a, size: Math.max(0, a.size - sizeOf(common([{ outline: a.outline, holes: a.holes }], gaps)) * scale ** 2) })) : areas;
 
 export const findAreas = (design: Outlines & Pick<FloorDesign, 'rooms' | 'shafts'>, scale: number) => nameAreas(areaShapes(design, scale), design.rooms, design.shafts);
 

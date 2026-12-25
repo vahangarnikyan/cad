@@ -16,6 +16,10 @@ export function floorElevation(project: Project, floor: Floor) {
 export const floorBelow = (project: Project, floor: Floor) =>
   project.floors.reduce<Floor | null>((best, f) => (f.idx < floor.idx && (!best || f.idx > best.idx) ? f : best), null);
 
+/** The next floor up; null for the highest one. */
+export const floorAbove = (project: Project, floor: Floor) =>
+  project.floors.reduce<Floor | null>((best, f) => (f.idx > floor.idx && (!best || f.idx < best.idx) ? f : best), null);
+
 /** The shafts with walls all around: separators are not copied, and without them another one could take up a whole room. */
 function walledShafts({ walls, separators, columns, shafts = [] }: FloorDesign, scale: number) {
   if (!shafts.length) return [];
@@ -27,7 +31,7 @@ function walledShafts({ walls, separators, columns, shafts = [] }: FloorDesign, 
   });
 }
 
-/** The walls, doors, windows, columns, beams and shafts of a floor, as a start for another one. scale: meters per plan unit. */
+/** The walls, doors, windows, columns, beams and shafts of a floor, as a start for another one. Not its stairs: those are drawn on one floor only. scale: meters per plan unit. */
 export function copyOutline(design: FloorDesign, scale: number): FloorDesign {
   const shafts = walledShafts(design, scale);
   const ids = new Map(design.walls.map((w) => [w.id, uid()]));

@@ -41,7 +41,7 @@ export function placement(from: Floor, to: Floor) {
   return { k, x: b.x - a.x * k, y: b.y - a.y * k };
 }
 /** Turns a point of one floor into the same place on another. */
-function between(from: Floor, to: Floor) {
+export function between(from: Floor, to: Floor) {
   const { k, x, y } = placement(from, to);
   return (p: Pt): Pt => ({ x: x + p.x * k, y: y + p.y * k });
 }

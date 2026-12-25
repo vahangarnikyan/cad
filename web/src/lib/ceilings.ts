@@ -196,17 +196,17 @@ function straightened(pieces: Piece[]): Piece[] {
   }
   return out;
 }
-/** The steps of all parts of a floor. */
-export function sidesOf(floor: Floor): Sides {
-  const parts = ceilingParts(floor);
+/** The steps of all parts of a floor. gaps: the openings for stairs above it, on the plan. */
+export function sidesOf(floor: Floor, gaps: Region[] = []): Sides {
+  const parts = gaps.length ? ceilingParts(floor).map((p) => ({ ...p, regions: without(p.regions, gaps) })) : ceilingParts(floor);
   const solid = parts.some((p) => p.drop) ? [...wallOutlines(buildJoints(floor.design.walls)).map((w) => region(w.points)), ...columnRegions(floor.design.columns)] : [];
   return { parts, steps: parts.flatMap((part) => stepsOf(part, parts, solid, floor.ceiling_height)) };
 }
 
 /** All parts as they are built. areas: those of the floor. doors: the access doors in it, see lib/hatches. */
-export function ceilingSheets(floor: Floor, areas: Area[], doors: Pick<Hatch, 'region' | 'leaf' | 'part' | 'color'>[] = []): CeilingSheet[] {
+export function ceilingSheets(floor: Floor, areas: Area[], doors: Pick<Hatch, 'region' | 'leaf' | 'part' | 'color'>[] = [], gaps: Region[] = []): CeilingSheet[] {
   const scale = effectiveScale(floor);
-  const { parts, steps } = sidesOf(floor);
+  const { parts, steps } = sidesOf(floor, gaps);
   const worn = sidesOn(steps, floor.design.ceilingSides ?? []);
   const beams = beamShapes(floor.design.beams);
   const over = parts.map((p) => areaAt(areas, p.at)?.name ?? 'Ceiling');

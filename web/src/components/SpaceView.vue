@@ -5,7 +5,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { hitGround, inFrame, reachOf, rimOf, withinRect, type Ground, type Laid } from '../lib/flooring';
 import type { Hatch } from '../lib/hatches';
-import type { Region } from '../lib/regions';
+import { isInside, ringsOf, type Region } from '../lib/regions';
+import { DEFAULT_SLAB, floorAbove } from '../lib/floors';
 import { hitCeiling, stepPanel, type CeilingSheet, type CeilingStep } from '../lib/ceilings';
 import { groundFloor, linedUp, wiredDesign } from '../lib/risers';
 import { spaceCables, type SpaceCable } from '../lib/space/cables';
@@ -25,10 +26,12 @@ import { canCount, tileGrid } from '../lib/patterns';
 import { JOINT_COLOR, tileSize } from '../lib/tiles';
 import { effectiveScale } from '../lib/wiring';
 import { areaAt, footprint, type Area } from '../lib/areas';
-import { EYE, beforeDoor, doorsNear, freeNear, walkBy, walkWorld, wayOf, widestView } from '../lib/space/walk';
+import { EYE, beforeDoor, doorsNear, freeNear, gapBarriers, levelAt, shifted, stairWay, walkBy, walkWorld, wayOf, widestView, type Storey, type WalkWorld } from '../lib/space/walk';
+import { guardPieces, stairPieces, trianglesOf, type Slant } from '../lib/space/stairs';
+import { guardEdges, openEdges } from '../lib/stairs';
 import type { Face } from '../lib/walls/faces';
 import { useEditor, type Tool } from '../stores/editor';
-import type { Look, Pt, Pt3, TileSetup } from '../types';
+import type { Floor, Look, Pt, Pt3, TileSetup } from '../types';
 import { cutWalls, roomPoints, wallKey, wallsInFront, type Eye } from '../lib/space/cutaway';
 import { SIDES, turnView, viewBetween, type Axes, type SideId, type View } from '../lib/view';
 import SpaceCube from './SpaceCube.vue';
@@ -102,7 +105,20 @@ interface Part {
   /** Windows with a type. */
   plates: Plate[];
   doors: DoorParts[];
+  /** Those that start here. */
+  stairs: { id: string; pieces: Slant[] }[];
+  /** Around the openings of those that arrive here. */
+  guards: Slant[];
   cables: SpaceCable[];
+}
+/** The openings for stairs in the floor, in meters. */
+const gapRings = (f: Floor) => ringsOf(ed.gapsIn(f)).map((ring) => ring.map((p) => toMeters(p, effectiveScale(f))));
+function guardsOf(f: Floor): Slant[] {
+  const arriving = ed.stairways.get(f.id)?.arriving ?? [];
+  if (!arriving.length) return [];
+  const scale = effectiveScale(f);
+  const rings = gapRings(f);
+  return arriving.flatMap((a) => guardPieces(guardEdges(f, [a]).map(([p, q]) => [toMeters(p, scale), toMeters(q, scale)] as const), (p) => isInside(rings, p), a.placed.stair.railColor));
 }
 const buildings = computed<Part[]>(() =>
   floors.value.map((f) => ({
@@ -110,7 +126,7 @@ const buildings = computed<Part[]>(() =>
     floor: f.id,
     prisms: [
       { kind: 'wall', list: wallPrisms(f) },
-      { kind: 'slab', list: slabPrisms(ed.project!, f) },
+      { kind: 'slab', list: slabPrisms(ed.project!, f, ed.gapsIn(f)) },
       { kind: 'column', list: columnPrisms(f) },
       { kind: 'beam', list: beamPrisms(f) },
     ],
@@ -119,6 +135,8 @@ const buildings = computed<Part[]>(() =>
     arches: wallArches(f),
     plates: windowPlates(f, ed.windowTypes),
     doors: doorParts(f, ed.doorTypes),
+    stairs: (ed.stairways.get(f.id)?.own ?? []).map(({ stair, shape }) => ({ id: stair.id, pieces: stairPieces(stair, shape) })),
+    guards: guardsOf(f),
     cables: [],
   })),
 );
@@ -134,6 +152,8 @@ const wirings = computed<Part[]>(() => {
       arches: [],
       plates: [],
       doors: [],
+      stairs: [],
+      guards: [],
       solids: elementSolids(f, design, ed.wiring, view.value.symbolScale, ed.project!.settings.slabThickness),
       cables: spaceCables(f, design, ed.wiring, ed.routesOf(f, design)),
     };
@@ -260,6 +280,35 @@ function plateMeshes(list: Plate[]) {
   });
 }
 
+function slantGeometry(pieces: Slant[]) {
+  const at: number[] = [];
+  const normals: number[] = [];
+  const colors: number[] = [];
+  const [u, v] = [new THREE.Vector3(), new THREE.Vector3()];
+  for (const piece of pieces) {
+    const { r, g, b } = new THREE.Color(piece.color);
+    for (const corners of trianglesOf(piece)) {
+      const [p, q, s] = corners.map(({ x, y, z }) => new THREE.Vector3(x, z, y));
+      const n = u.subVectors(q, p).cross(v.subVectors(s, p)).normalize();
+      for (const c of [p, q, s]) {
+        at.push(c.x, c.y, c.z);
+        normals.push(n.x, n.y, n.z);
+        colors.push(r, g, b);
+      }
+    }
+  }
+  return new THREE.BufferGeometry()
+    .setAttribute('position', new THREE.Float32BufferAttribute(at, 3))
+    .setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3))
+    .setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+}
+/** stair: its floor and id, for those that can be selected. */
+function slantMesh(pieces: Slant[], stair?: { floor: string; id: string }) {
+  const mesh = new THREE.Mesh(slantGeometry(pieces), materials.window);
+  mesh.userData = { layer: 'structure', own: true, stair };
+  return mesh;
+}
+
 /** A leaf of a door that can move. */
 interface Leaf {
   opening: string;
@@ -357,7 +406,7 @@ function cableMeshes(cables: SpaceCable[]) {
 
 // ---- wall faces and floors: pointing at one lights it up, a click selects it
 interface Spot {
-  type: 'face' | 'area' | 'ceiling' | 'ceilingSide' | 'hatch' | 'opening';
+  type: 'face' | 'area' | 'ceiling' | 'ceilingSide' | 'hatch' | 'opening' | 'stair';
   floor: string;
   key: string;
 }
@@ -712,6 +761,8 @@ function faceAt(e: PointerEvent): Spot | null {
   }
   // Through a wall that one sees through, what is in it or behind it comes first.
   if (opening && (there < nearest || (seeThrough.value && best?.type === 'face')) && !(first && first.distance < there - 0.05)) return opening;
+  const stair = first?.object.userData.stair as { floor: string; id: string } | undefined;
+  if (stair && first!.distance < nearest) return { type: 'stair', floor: stair.floor, key: stair.id };
   // The wall that the face is on counts as well, and may be a hair in front of it.
   return first && first.distance < nearest - 0.05 ? null : best;
 }
@@ -910,6 +961,15 @@ function mark() {
       if (found) markOpening({ floor: spot.floor, spot: found }, !selected, selected);
       return;
     }
+    if (spot.type === 'stair') {
+      const pieces = buildings.value.find((p) => p.floor === spot.floor)?.stairs.find((s) => s.id === spot.key)?.pieces;
+      if (!on || !pieces || !view.value.structure) return;
+      const mesh = new THREE.Mesh(slantGeometry(pieces), selected ? markMaterials.selected : markMaterials.hover);
+      mesh.position.set(on.at.x, on.at.z, on.at.y);
+      mesh.renderOrder = 1;
+      marks.add(mesh);
+      return;
+    }
     const ground = spot.type === 'area' && on?.grounds.find((g: Ground) => g.area.key === spot.key);
     if (on && ground) {
       const lay = (regions: Region[], material: THREE.Material) => {
@@ -987,6 +1047,8 @@ function mark() {
   };
   const chosen: Omit<Spot, 'floor'> | null = ed.selection?.type === 'opening' && !dragging.value
     ? { type: 'opening', key: ed.selection.id }
+    : ed.selectedStair
+    ? { type: 'stair', key: ed.selectedStair.stair.id }
     : ed.selectedFace
     ? { type: 'face', key: ed.selectedFace.key }
     : ed.selectedHatch
@@ -1091,7 +1153,7 @@ function update() {
     drawn.delete(key);
   }
   for (const part of parts) {
-    const made = JSON.stringify([part.prisms, part.ceilings, part.solids, part.arches, part.plates, part.doors, part.cables]);
+    const made = JSON.stringify([part.prisms, part.ceilings, part.solids, part.arches, part.plates, part.doors, part.stairs, part.guards, part.cables]);
     let known = drawn.get(part.key);
     if (known?.made !== made) {
       if (known) {
@@ -1125,6 +1187,8 @@ function update() {
       }
       const leaves = [...part.doors.flatMap((d) => leavesOf(d, wallOf.get(d.opening))), ...part.solids.filter((s) => s.curtain).map((s) => curtainOf(s, wallOf.get(s.opening!)!))];
       if (leaves.length) group.add(...leaves.map((l) => l.group));
+      for (const s of part.stairs) group.add(slantMesh(s.pieces, { floor: part.floor, id: s.id }));
+      if (part.guards.length) group.add(slantMesh(part.guards));
       if (part.ceilings.list.length) group.add(ceilingMesh(part.ceilings));
       if (part.cables.length) group.add(...cableMeshes(part.cables));
       building.add(group);
@@ -1379,36 +1443,79 @@ const WIDE = 62;
 const SPEED = { walk: 1.4, run: 3.5, glide: 3 };
 const GROUND = 500;
 /** What is around the house, for those who go out or look through a window. */
-const earth = new THREE.Mesh(new THREE.CircleGeometry(GROUND, 64).rotateX(-Math.PI / 2), new THREE.MeshBasicMaterial({ color: '#87947f' }));
+const earth = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: '#87947f' }));
+/** With an opening where stairs go down from the ground floor. */
+function digUp(gaps: Pt[][]) {
+  const shape = new THREE.Shape().absarc(0, 0, GROUND, 0, Math.PI * 2);
+  shape.holes.push(...gaps.map((ring) => new THREE.Path(ring.map((p) => new THREE.Vector2(p.x, -p.y)))));
+  earth.geometry.dispose();
+  earth.geometry = new THREE.ShapeGeometry(shape, 64).rotateX(-Math.PI / 2);
+}
 earth.position.y = -0.02;
 earth.visible = false;
 scene.add(earth);
 const sky = new THREE.Color('#c9d9e0');
-/** Where one stands, in meters as seen from the floor, and where one looks. */
-let me: { floor: string; at: Pt; heading: number; pitch: number } | null = null;
+/** Where one stands, in meters as seen from the floor, and where one looks. z: higher or lower than the floor, on stairs; eyes: the same for what one sees, which moves evenly from step to step. */
+let me: { floor: string; at: Pt; z: number; eyes: number; heading: number; pitch: number } | null = null;
 /** Where to go back to. */
 let outside: { camera: Camera; view: View; floor: string | null; /** Where one went in; null once one went to another floor. */ start: string | null } | null = null;
 /** The floor that is shown again after that: no reason to look at all of it. */
 let restored: string | null = null;
 /** Has not gone anywhere yet, and may want to know how. */
 const fresh = ref(true);
-const world = computed(() => {
-  const f = walking.value ? floors.value.find((x) => x.id === ed.spaceFloorId) : undefined;
-  const part = f && buildings.value.find((p) => p.floor === f.id);
-  if (!f || !part) return null;
+function worldOf(f: Floor): WalkWorld | null {
+  const part = buildings.value.find((p) => p.floor === f.id);
+  if (!part) return null;
   const scale = effectiveScale(f);
   // One can go out of the house where there is ground, not from higher up.
   const bounds = f.id === groundFloor(ed.project!)?.id ? null : footprint({ walls: f.design.walls }).map((ring) => ring.map((p) => toMeters(p, scale)));
   return walkWorld(part.prisms.filter((p) => p.kind === 'wall' || p.kind === 'column').flatMap((p) => p.list), openingSpots(f), part.doors, bounds);
+}
+/** The floors that one gets to by the stairs of the one where one is. */
+const beside = computed(() => {
+  const f = floors.value.find((x) => x.id === ed.spaceFloorId);
+  const ways = f && ed.stairways.get(f.id);
+  return { above: f && ways?.own.length ? floorAbove(ed.project!, f) : null, below: ways?.arriving[0]?.from ?? null };
+});
+const world = computed((): WalkWorld | null => {
+  const f = walking.value ? floors.value.find((x) => x.id === ed.spaceFloorId) : undefined;
+  const own = f && worldOf(f);
+  if (!f || !own) return null;
+  const { own: up, arriving: down } = ed.stairways.get(f.id) ?? { own: [], arriving: [] };
+  if (!up.length && !down.length) return own;
+  const o = offsets.value.get(f.id)!;
+  const { above, below } = beside.value;
+  const slab = ed.project!.settings.slabThickness ?? DEFAULT_SLAB;
+  const ways: NonNullable<WalkWorld['stairs']> = { storeys: [], steps: [], barriers: [], climb: 0 };
+  for (const g of [below, f, above]) {
+    const at = g && offsets.value.get(g.id);
+    const on: Storey | null = g && (g === f ? own : worldOf(g));
+    if (!g || !at || !on) continue;
+    const by = { x: at.x - o.x, y: at.y - o.y };
+    const z = at.z - o.z;
+    const move = (p: Pt) => ({ x: p.x + by.x, y: p.y + by.y });
+    const scale = effectiveScale(g);
+    ways.storeys.push({ ...(g === f ? own : shifted(on, by)), z, height: g.ceiling_height, gaps: gapRings(g).map((ring) => ring.map(move)) });
+    for (const a of ed.stairways.get(g.id)?.arriving ?? []) ways.barriers.push(...gapBarriers(openEdges(a.opening, a.end, 0.02 / scale).map(([p, q]) => [move(toMeters(p, scale)), move(toMeters(q, scale))] as const), z, slab));
+    // Those of the floor above go on to one that is not here.
+    if (g === above) continue;
+    for (const { shape } of ed.stairways.get(g.id)?.own ?? []) {
+      const { steps: treads, barriers, climb } = stairWay(shape, z, by, g !== f || !!above);
+      ways.steps.push(...treads);
+      ways.barriers.push(...barriers);
+      ways.climb = Math.max(ways.climb, climb);
+    }
+  }
+  return { ...own, stairs: ways };
 });
 function widen(angle: number) {
   perspective.fov = angle;
   perspective.updateProjectionMatrix();
 }
-function viewInside({ floor, at, heading, pitch }: NonNullable<typeof me>): View {
+function viewInside({ floor, at, eyes, heading, pitch }: NonNullable<typeof me>): View {
   const f = floors.value.find((x) => x.id === floor)!;
   const o = offsets.value.get(floor)!;
-  const position = new THREE.Vector3(o.x + at.x, o.z + Math.min(EYE, f.ceiling_height * 0.85), o.y + at.y);
+  const position = new THREE.Vector3(o.x + at.x, o.z + eyes + Math.min(EYE, f.ceiling_height * 0.85), o.y + at.y);
   const way = wayOf(heading);
   return { position, target: position.clone().add(new THREE.Vector3(way.x * Math.cos(pitch), Math.sin(pitch), way.y * Math.cos(pitch))), zoom: 1 };
 }
@@ -1429,12 +1536,12 @@ function startIn(floor: string, area?: Area): typeof me {
   const rooms = area ? [area] : [...ed.areasOf(f)].filter((a) => !a.shaft).sort((a, b) => b.size - a.size);
   for (const { at } of rooms) {
     const free = freeNear(world.value, toMeters(at, scale), 1.5);
-    if (free) return { floor, at: free, heading: widestView(world.value, free), pitch: 0 };
+    if (free) return { floor, at: free, z: 0, eyes: 0, heading: widestView(world.value, free), pitch: 0 };
   }
   // Without any room, somewhere beside the first wall.
   const wall = f.design.walls[0]?.points[0];
   const free = freeNear(world.value, wall ? toMeters(wall, scale) : { x: 0, y: 0 }, 5);
-  return free && { floor, at: free, heading: widestView(world.value, free), pitch: 0 };
+  return free && { floor, at: free, z: 0, eyes: 0, heading: widestView(world.value, free), pitch: 0 };
 }
 function goIn(was: Camera) {
   if (!controls) return;
@@ -1465,7 +1572,7 @@ function goIn(was: Camera) {
       return { n, best: Number(!!areaAt(areas, { x: p.x / scale, y: p.y / scale })) * 2 + Number(facing) };
     });
     const start = beforeDoor(world.value, spot.opening.id, sides.sort((a, b) => b.best - a.best).map((s) => s.n));
-    me = start && { floor, ...start, pitch: 0 };
+    me = start && { floor, ...start, z: 0, eyes: 0, pitch: 0 };
   } else me = null;
   const key = own ?? seen?.key;
   const area = areas.find((a) => a.key === key && !a.shaft);
@@ -1534,7 +1641,7 @@ function changeFloor(id: string | null) {
   const free = near && areaAt(areas, { x: near.x / scale, y: near.y / scale }) ? near : null;
   const off = (a: Area) => Math.hypot(a.at.x * scale - at.x, a.at.y * scale - at.y);
   const closest = [...areas].sort((a, b) => off(a) - off(b))[0];
-  const next = free ? { ...me, floor: f.id, at: free } : startIn(f.id, closest);
+  const next = free ? { ...me, floor: f.id, at: free, z: 0, eyes: 0 } : startIn(f.id, closest);
   if (!next) {
     camera.value = 'perspective';
     return;
@@ -1571,8 +1678,32 @@ let glide: Pt | null = null;
 let push = 0;
 let stepping = 0;
 let stepped = 0;
+/** Up or down the stairs one comes to another floor: from here on, that is where one is. */
+function arrive() {
+  const w = world.value;
+  if (!me || !w?.stairs) return;
+  const { above, below } = beside.value;
+  const to = [above, below].find((f) => f && Math.abs(offsets.value.get(f.id)!.z - offsets.value.get(me!.floor)!.z - me!.z) < 1e-3);
+  if (!to || Math.abs(me.z) < 1e-3) return;
+  const [was, now] = [offsets.value.get(me.floor)!, offsets.value.get(to.id)!];
+  me = { ...me, floor: to.id, at: { x: me.at.x + was.x - now.x, y: me.at.y + was.y - now.y }, z: 0, eyes: me.eyes + was.z - now.z };
+  if (glide) glide = { x: glide.x + was.x - now.x, y: glide.y + was.y - now.y };
+  if (outside) outside.start = null;
+  earth.visible = now.z > -0.01;
+  nearby.value = new Set();
+  ed.setFloor(to.id);
+}
 /** Goes on for this long, in seconds. False when there is nowhere to go. */
 function advance(time: number): boolean {
+  if (!me) return false;
+  const going = stepOn(time);
+  arrive();
+  const off = me.z - me.eyes;
+  if (Math.abs(off) < 0.002) me.eyes = me.z;
+  else me.eyes += off * Math.min(1, time * 9);
+  return going || me.eyes !== me.z;
+}
+function stepOn(time: number): boolean {
   if (!me || !world.value) return false;
   const way = wayOf(me.heading);
   const [ahead, right] = [...steps].reduce(([a, r], code) => [a + STEPS[code][0], r + STEPS[code][1]], [0, 0]);
@@ -1592,10 +1723,11 @@ function advance(time: number): boolean {
     push -= far;
     by = { x: way.x * far, y: way.y * far };
   } else return false;
-  const at = walkBy(world.value, me.at, by);
+  const { z, ...at } = walkBy(world.value, { ...me.at, z: me.z }, by);
   // Something is in the way.
   if (glide && Math.hypot(at.x - me.at.x, at.y - me.at.y) < Math.hypot(by.x, by.y) * 0.3) glide = null;
   me.at = at;
+  me.z = z;
   return true;
 }
 function walkOn(now: number) {
@@ -1615,6 +1747,7 @@ function setOff() {
   stepped = performance.now();
   stepping = requestAnimationFrame(walkOn);
 }
+const hasStairs = computed(() => ed.project!.floors.some((f) => f.design.stairs?.length));
 const levels = computed(() => ed.project!.floors.filter((f) => f.design.walls.length).map((f) => ({ value: f.id, label: f.name })));
 async function toFloor(id: string | null) {
   if (id) ed.setFloor(id);
@@ -1627,7 +1760,11 @@ function onDouble(e: MouseEvent) {
   if (!walking.value || !me || work.tool.value) return;
   const at = offsets.value.get(me.floor)!;
   const point = seenAt(e);
-  if (!point || Math.abs(point.y - at.z) > 0.05) return;
+  if (!point || !world.value) return;
+  // The floor, or a step.
+  const high = point.y - at.z;
+  const level = levelAt(world.value, { x: point.x - at.x, y: point.z - at.y }, high);
+  if (level === null || Math.abs(level - high) > 0.05) return;
   const { selection, floor } = chosen.was;
   if (floor === ed.activeFloorId) ed.selection = selection;
   glide = { x: point.x - at.x, y: point.z - at.y };
@@ -1688,7 +1825,7 @@ function onKeyDown(e: KeyboardEvent) {
   } else if (e.code === 'KeyG' && !empty.value) return void (camera.value = 'walk');
   if (key === 'escape') ed.tool === 'select' ? ed.selectSurface(null) : ed.setTool('select');
   else if (key === 'delete' || key === 'backspace') {
-    if (ed.selection?.type === 'opening') ed.removeSelection();
+    if (ed.selection?.type === 'opening' || ed.selection?.type === 'stair') ed.removeSelection();
   } else if (key === 'f') zoomIn();
   else if (key === 'l') faceIt();
   else if (ed.mode === 'plan' && KEYS[key]) ed.setTool(KEYS[key]);
@@ -1710,10 +1847,14 @@ onMounted(() => {
   controls.addEventListener('change', redraw);
   canvas.value!.addEventListener('webglcontextrestored', redraw);
   watch([buildings, wirings, offsets], update, { immediate: true });
+  watch(() => {
+    const ground = groundFloor(ed.project!);
+    return ground ? gapRings(ground) : [];
+  }, (now, was) => JSON.stringify(now) !== JSON.stringify(was) && digUp(now), { immediate: true });
   watch([() => ({ ...view.value }), wallLook], () => (dress(), dressCoats()));
   const finishes = () => JSON.stringify(floors.value.map((f) => [f.design.finishes, f.design.flooring, f.design.ceilings, f.design.ceilingSides]));
   watch([faces, finishes, () => ed.textures, () => JSON.stringify(ed.project?.settings.tiles)], coat, { immediate: true });
-  watch([faces, finishes, hover, () => ed.selectedFace, () => ed.selectedArea, () => ed.selectedCeiling, () => ed.selectedSide, () => ed.selectedHatch, () => view.value.walls, () => view.value.ceilings, () => view.value.openings, () => ed.selection, work.draft, dragging, () => ed.doorTypes], mark, { immediate: true });
+  watch([faces, finishes, hover, () => ed.selectedFace, () => ed.selectedArea, () => ed.selectedCeiling, () => ed.selectedSide, () => ed.selectedHatch, () => view.value.walls, () => view.value.ceilings, () => view.value.openings, () => view.value.structure, () => ed.selectedStair, () => ed.selection, work.draft, dragging, () => ed.doorTypes], mark, { immediate: true });
   watch(work.tool, () => (work.point(null), setHover(null), redraw()));
   watch([() => ed.doorsOpen, () => floors.value.map((f) => f.design.openings.map((o) => isOpen(o.id)).join()).join()], swingDoors);
   watch(
@@ -1731,7 +1872,13 @@ onMounted(() => {
   // Walls may have come where one stands.
   watch(world, (on) => {
     if (!on || !me || me.floor !== ed.spaceFloorId) return;
-    me.at = freeNear(on, me.at, 3) ?? me.at;
+    let at = freeNear(on, me.at, me.z ? 0.3 : 3, me.z);
+    if (!at && me.z) {
+      // The stairs were changed under one's feet.
+      at = freeNear(on, me.at, 3);
+      if (at) me.z = me.eyes = 0;
+    }
+    me.at = at ?? me.at;
     if (!flight) stand();
   }, { flush: 'post' });
   observer = new ResizeObserver(([entry]) => {
@@ -1791,7 +1938,7 @@ onBeforeUnmount(() => {
       <div v-if="dragging" class="hint-bar floating" role="status">Hold Shift to move it freely · Esc to put it back</div>
       <div v-else-if="work.tool.value && !empty" class="hint-bar floating" role="status">Click a wall to put {{ TOOL_NAME[work.tool.value] }} there · Esc when done</div>
       <div v-else-if="empty" class="hint-bar floating" role="status">Nothing to show yet: draw walls in 2D first</div>
-      <div v-else-if="walking && fresh" class="hint-bar floating" role="status">Drag to look around · W A S D to walk, faster with Shift · Double-click the floor to go there · Esc to leave</div>
+      <div v-else-if="walking && fresh" class="hint-bar floating" role="status">Drag to look around · W A S D to walk, faster with Shift · Double-click the floor to go there{{ hasStairs ? ' · Stairs take you to other floors' : '' }} · Esc to leave</div>
       <div v-else-if="loose.length && !walking" class="hint-bar floating" role="status">The place of {{ loose.join(', ') }} is a guess: line up the floors in 1 · Plan</div>
       <div class="views">
         <ChoiceGroup v-model="camera" class="floating" label="Camera" :options="empty ? CAMERAS.slice(0, 3) : CAMERAS" />

@@ -10,7 +10,8 @@ import { HATCH_SIZE, isBoxInBeam, isBoxTight } from '../lib/hatches';
 import { dimensionProblem, type DimensionEnd } from '../lib/dimensionEdit';
 import { layoutDimension } from '../lib/dimensions';
 import { lengthText } from '../lib/units';
-import { DEFAULT_SLAB, floorElevation } from '../lib/floors';
+import { DEFAULT_SLAB, floorAbove, floorElevation } from '../lib/floors';
+import { aroundMiddle, stairHeight, stairProblems, withWidth } from '../lib/stairs';
 import { groundFloor, linedUp, risersOf, sourceThrough, supplyFloor } from '../lib/risers';
 import { ROLE_LABEL, cableCores, groupOf, switchRole } from '../lib/switches';
 import DeleteFloorDialog from './DeleteFloorDialog.vue';
@@ -20,6 +21,7 @@ import HatchPanel from './HatchPanel.vue';
 import LengthInput from './LengthInput.vue';
 import MaterialsPanel from './MaterialsPanel.vue';
 import DoorPanel from './DoorPanel.vue';
+import StairPanel from './StairPanel.vue';
 import WindowPanel from './WindowPanel.vue';
 import AppAlert from './ui/AppAlert.vue';
 import AppIcon from './ui/AppIcon.vue';
@@ -60,7 +62,7 @@ import { structureAt } from '../lib/structure';
 import { elementsOn, faceSize } from '../lib/walls/faces';
 import { wallSegments } from '../lib/walls/model';
 import { useEditor, type Mode } from '../stores/editor';
-import type { BoxType, El, ElKind, Floor, Opening, Wall, WireKind, WiringSettings } from '../types';
+import type { BoxType, El, ElKind, Floor, Opening, Stair, Wall, WireKind, WiringSettings } from '../types';
 
 const ed = useEditor();
 const floor = computed(() => ed.floor!);
@@ -84,7 +86,7 @@ const TABS: Record<typeof ed.mode, [Tab, string][]> = {
 };
 const side = ref<HTMLElement>();
 const TOOLS_WITH_OPTIONS = ['socket', 'light', 'fan', 'local_box'];
-const hasToolOptions = computed(() => ed.tool === 'column' || ed.tool === 'beam' || (ed.mode === 'wiring' && TOOLS_WITH_OPTIONS.includes(ed.tool)));
+const hasToolOptions = computed(() => ed.tool === 'column' || ed.tool === 'beam' || ed.tool === 'stair' || (ed.mode === 'wiring' && TOOLS_WITH_OPTIONS.includes(ed.tool)));
 /** What the Item tab is about; null for nothing. */
 const itemKey = computed(() => (ed.selection ? `${ed.selection.type} ${ed.selection.id}` : hasToolOptions.value ? ed.tool : null));
 const onItem = ref(!!itemKey.value);
@@ -155,7 +157,7 @@ function setSlab(v: number | null) {
 const clearArmed = ref(false);
 let clearTimer = 0;
 const hasWiring = computed(() => design.value.elements.some((e) => e.kind !== 'riser' && e.kind !== 'roller_motor') || design.value.wires.length > 0);
-const hasDrawing = computed(() => hasWiring.value || design.value.walls.length + design.value.openings.length + design.value.rooms.length + (design.value.separators?.length ?? 0) + (design.value.columns?.length ?? 0) + (design.value.beams?.length ?? 0) + (design.value.dimensions?.length ?? 0) > 0);
+const hasDrawing = computed(() => hasWiring.value || design.value.walls.length + design.value.openings.length + design.value.rooms.length + (design.value.separators?.length ?? 0) + (design.value.columns?.length ?? 0) + (design.value.beams?.length ?? 0) + (design.value.stairs?.length ?? 0) + (design.value.dimensions?.length ?? 0) > 0);
 function clearClick(scope: 'all' | 'wiring') {
   clearTimeout(clearTimer);
   if (!clearArmed.value) {
@@ -243,6 +245,16 @@ const separatorLength = computed(() => (selSeparator.value?.points ?? selCeiling
 const COLUMN_SHAPES = [{ value: 'rect' as const, label: 'Rectangular' }, { value: 'round' as const, label: 'Round' }];
 const selColumn = computed(() => (ed.selection?.type === 'column' ? design.value.columns?.find((c) => c.id === ed.selection!.id) : undefined));
 const selBeam = computed(() => (ed.selection?.type === 'beam' ? design.value.beams?.find((b) => b.id === ed.selection!.id) : undefined));
+// ---- stairs
+const stairAbove = computed(() => floorAbove(ed.project!, floor.value));
+const stairSetting = computed(() => ({ height: stairHeight(ed.project!, floor.value), scale: scale.value }));
+const stairIssues = computed(() => (ed.selectedStair ? stairProblems(ed.project!, floor.value, ed.selectedStair, ed.prefs.units, [...ed.routes.values()]) : []));
+/** Another width leaves it against its wall; to turn to the other side, it stays in its place. */
+function changeStair(patch: Partial<Stair>) {
+  const { stair } = ed.selectedStair!;
+  ed.changeStair(stair.id, patch.width !== undefined ? withWidth(stair, patch.width, design.value.walls, stairSetting.value) : 'flip' in patch ? aroundMiddle(stair, patch, stairSetting.value) : patch);
+}
+const turnStair = (rot: number) => ed.changeStair(ed.selectedStair!.stair.id, aroundMiddle(ed.selectedStair!.stair, { rot: rot - 360 * Math.ceil((rot - 180) / 360) }, stairSetting.value));
 const inRange = (m: number | null, from: number, to: number): m is number => m !== null && m >= from && m <= to;
 /** Room to stand up straight is left under every beam. */
 const deepest = computed(() => floor.value.ceiling_height - 1);
@@ -403,7 +415,7 @@ const COLORS: [WireKind, string][] = [
 ];
 const LAYERS: [keyof typeof ed.view, string][] = [
   ['walls', 'Walls'],
-  ['structure', 'Columns & beams'],
+  ['structure', 'Columns, beams & stairs'],
   ['ceilings', 'Ceilings'],
   ['openings', 'Doors & windows'],
   ['rooms', 'Room names'],
@@ -607,6 +619,24 @@ const LAYERS: [keyof typeof ed.view, string][] = [
       <div class="buttons"><button type="button" class="btn small quiet danger" @click="ed.removeSelection()">Delete</button></div>
     </section>
 
+    <section v-else-if="ed.selectedStair" class="panel">
+      <h3>Stairs</h3>
+      <AppAlert v-if="!stairAbove" tone="warning">There is no floor above them yet.</AppAlert>
+      <AppAlert v-else-if="stairAbove.design.walls.length && !linedUp(floor, stairAbove)" tone="warning">Where they arrive is a guess: line up the floors in 1 · Plan.</AppAlert>
+      <StairPanel :key="ed.selectedStair.stair.id" :stair="ed.selectedStair.stair" :problems="stairIssues" @change="changeStair" />
+      <template v-if="!ed.readOnly">
+        <h3>On the plan</h3>
+        <TextField label="Turned" type="number" unit="°" min="-180" max="180" step="5" :value="+ed.selectedStair.stair.rot.toFixed(1)" @change="(e: Event) => turnStair(num(e) || 0)" />
+        <div class="buttons">
+          <button type="button" class="btn small" title="E" @click="turnStair(ed.selectedStair.stair.rot + 90)">Turn by 90°</button>
+          <button type="button" class="btn small" title="X" @click="changeStair({ flip: !ed.selectedStair.stair.flip || undefined })">Mirror</button>
+          <button v-if="ed.space" type="button" class="btn small" @click="ed.showOpeningOnPlan()">Show on plan</button>
+        </div>
+        <p class="hint how">{{ stairAbove ? `They lead to ${stairAbove.name}, with an opening in its floor.` : 'They lead to the next floor up.' }} Drag them on the plan to move them, or a side to change their size; hold Alt to place them freely.</p>
+        <div class="buttons"><button type="button" class="btn small quiet danger" @click="ed.removeSelection()">Delete</button></div>
+      </template>
+    </section>
+
     <section v-else-if="selCeiling" class="panel">
       <h3>Ceiling · {{ selCeiling.name }}</h3>
       <div class="two">
@@ -707,7 +737,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
     </section>
 
     <section v-if="hasToolOptions" class="panel">
-      <h3>{{ ed.tool === 'column' ? 'Column' : ed.tool === 'beam' ? 'Beam' : KIND_LABEL[ed.tool as ElKind] }} tool</h3>
+      <h3>{{ ed.tool === 'column' ? 'Column' : ed.tool === 'beam' ? 'Beam' : ed.tool === 'stair' ? 'Stairs' : KIND_LABEL[ed.tool as ElKind] }} tool</h3>
       <template v-if="ed.tool === 'column'">
         <ChoiceGroup v-model="ed.toolOpts.column.shape" label="Shape" :options="COLUMN_SHAPES" />
         <div class="two">
@@ -715,6 +745,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
           <LengthInput v-if="ed.toolOpts.column.shape === 'rect'" label="Depth" :value="ed.toolOpts.column.depth" :min="0.05" :max="5" :step="0.05" @change="(m) => { if (inRange(m, 0.05, 5)) ed.toolOpts.column.depth = m; }" />
         </div>
       </template>
+      <StairPanel v-else-if="ed.tool === 'stair'" :stair="ed.toolOpts.stair" @change="(patch) => Object.assign(ed.toolOpts.stair, patch)" />
       <div v-else-if="ed.tool === 'beam'" class="two">
         <LengthInput label="Width" :value="ed.toolOpts.beam.width" :min="0.05" :max="3" :step="0.05" @change="(m) => { if (inRange(m, 0.05, 3)) ed.toolOpts.beam.width = m; }" />
         <LengthInput label="Depth" title="Down from the slab" :value="ed.toolOpts.beam.depth" :min="0.05" :max="deepest" :step="0.05" @change="(m) => { if (inRange(m, 0.05, deepest)) ed.toolOpts.beam.depth = m; }" />
@@ -732,7 +763,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
     </section>
     <section v-if="!itemKey" class="panel">
       <h3>Nothing selected</h3>
-      <p class="muted">{{ ed.mode === 'plan' ? 'Click a wall, separator, column, beam, dimension, door, window, area or room name on the plan to see and change it here.' : ed.mode === 'ceiling' ? 'Click a part of the ceiling to lower it, or a separator, beam or access door to change it.' : 'Click a socket, light, switch, box or cable on the plan to see and change it here.' }}</p>
+      <p class="muted">{{ ed.mode === 'plan' ? 'Click a wall, separator, column, beam, stair, dimension, door, window, area or room name on the plan to see and change it here.' : ed.mode === 'ceiling' ? 'Click a part of the ceiling to lower it, or a separator, beam or access door to change it.' : 'Click a socket, light, switch, box or cable on the plan to see and change it here.' }}</p>
     </section>
     </fieldset>
     <!-- Ways to other places stay when nothing can be changed. -->
@@ -755,7 +786,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         </div>
         <dl class="values"><div><dt>Floor level</dt><dd>{{ elevation < 0 ? '−' : '+' }}{{ len(Math.abs(elevation)) }}</dd></div></dl>
         <div class="buttons">
-          <button type="button" class="btn small danger" :class="{ quiet: !clearArmed }" :disabled="!hasDrawing" title="Removes walls, columns, beams, openings, separators, dimensions, room labels and wiring. The plan image and scale stay." @click="clearClick('all')">{{ clearArmed ? 'Click again to clear' : 'Clear floor' }}</button>
+          <button type="button" class="btn small danger" :class="{ quiet: !clearArmed }" :disabled="!hasDrawing" title="Removes walls, columns, beams, stairs, openings, separators, dimensions, room labels and wiring. The plan image and scale stay." @click="clearClick('all')">{{ clearArmed ? 'Click again to clear' : 'Clear floor' }}</button>
           <button type="button" class="btn small quiet danger" :disabled="(ed.project?.floors.length ?? 0) < 2" :title="(ed.project?.floors.length ?? 0) < 2 ? 'The last floor of a project cannot be deleted.' : 'Removes the whole floor from the project.'" @click="deletingFloor = true">Delete floor…</button>
         </div>
         <DeleteFloorDialog v-if="deletingFloor" :floor="floor" @close="deletingFloor = false" />

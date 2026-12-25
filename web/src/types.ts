@@ -386,6 +386,38 @@ export interface Finish extends Look {
   pos: number;
 }
 
+/**
+ * Stairs, drawn on the floor where they start; they lead to the next one up. x and y, in plan units, are the middle of
+ * the edge of the first step, or the pole of a spiral. All sizes are in meters.
+ */
+export interface Stair {
+  id: string;
+  x: number;
+  y: number;
+  /** Degrees: the way that the first step goes. */
+  rot: number;
+  /** corner and winder make one turn, with a landing or with steps in it; half goes back beside itself. */
+  shape: 'straight' | 'corner' | 'winder' | 'half' | 'spiral';
+  /** Turns to the left instead of to the right. */
+  flip?: boolean;
+  width: number;
+  /** Depth of a step where one walks. */
+  going: number;
+  /** How many times one goes up, the last one onto the floor above. Without it, as many as are comfortable. */
+  count?: number;
+  /** Steps before the turn; without it, half of them. */
+  before?: number;
+  /** solid: of concrete. beams: steps between two beams. */
+  build: 'solid' | 'beams';
+  /** Without boards between the steps; only with beams. */
+  open?: boolean;
+  /** As seen when going up. */
+  railing: 'none' | 'left' | 'right' | 'both';
+  color: string;
+  bodyColor: string;
+  railColor: string;
+}
+
 export interface FloorDesign {
   walls: Wall[];
   openings: Opening[];
@@ -404,6 +436,7 @@ export interface FloorDesign {
   finishes?: Finish[];
   flooring?: Flooring[];
   shafts?: Shaft[];
+  stairs?: Stair[];
   elements: El[];
   wires: Wire[];
   /** A point that every floor has in the same place, such as a corner of the house; lines the floors up. */

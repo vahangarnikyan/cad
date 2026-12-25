@@ -51,6 +51,7 @@ const TOOLS: Record<Mode, { id: Tool; label: string; key: string; icon: IconName
     [
       { id: 'column', label: 'Column', key: 'K', icon: 'column' },
       { id: 'beam', label: 'Beam', key: 'B', icon: 'beam' },
+      { id: 'stair', label: 'Stairs', key: 'U', icon: 'stairs' },
     ],
     [
       { id: 'door', label: 'Door', key: 'D', icon: 'door' },

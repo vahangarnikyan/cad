@@ -1,26 +1,46 @@
-import type { Pt } from '../../types';
+import type { Pt, Pt3 } from '../../types';
 import { projectOnSegment, segmentsCross } from '../geometry';
 import { edgesOf, isInside } from '../regions';
+import { WAIST, type StairShape } from '../stairs';
 import type { OpeningSpot } from './openings';
 import type { Prism } from './place';
+import { RAIL as GUARD } from './stairs';
 import type { DoorParts } from './walls';
 
-/** Walking through a floor: what one bumps into, where one starts, and which doors open. In meters, as seen from that floor. */
-export interface WalkWorld {
+/** What is on one floor. */
+export interface Storey {
   /** Each with its holes. */
   solids: Pt[][][];
   edges: (readonly [Pt, Pt])[];
+  /** Where there is a floor to stand on; null when that is everywhere. */
+  bounds: Pt[][] | null;
+}
+/** Walking through a floor: what one bumps into, where one starts, and which doors open. In meters, as seen from that floor. */
+export interface WalkWorld extends Storey {
   /** From one side of the opening to the other, in the middle of the wall. */
   doors: { id: string; a: Pt; b: Pt; depth: number }[];
   windows: (readonly [Pt, Pt])[];
-  /** Where there is a floor to stand on; null when that is everywhere. */
-  bounds: Pt[][] | null;
+  /** With stairs from or to this floor. */
+  stairs?: StairWays;
+}
+/** The ways to the floors above and below. */
+export interface StairWays {
+  /** This floor and those that its stairs lead to: how high each is, and where it has an opening. */
+  storeys: (Storey & { z: number; height: number; gaps: Pt[][] })[];
+  /** outline: what one stands on, at z. under: how high its underside is. */
+  steps: { outline: Pt[]; z: number; under: number }[];
+  /** What one cannot pass at these heights: the sides of stairs, and the edges of openings. */
+  barriers: { a: Pt; b: Pt; from: number; to: number }[];
+  /** How much higher or lower one can step. */
+  climb: number;
 }
 /** Half of how wide one is. */
 export const BODY = 0.18;
 export const EYE = 1.6;
 /** One steps over what is lower, and does not mind what is higher. */
 const [STEP, HIGH] = [0.3, 1];
+/** Under stairs, one minds one's head as well. */
+const TALL = 1.7;
 /** Doors open from this close, and close again from a little farther away. */
 const [OPENS, CLOSES] = [1.3, 1.7];
 /** Narrower than this, one squeezes through past the frame. */
@@ -51,8 +71,50 @@ export function walkWorld(prisms: Prism[], openings: OpeningSpot[], doors: Pick<
   return { solids, edges: [...solids.flatMap(edgesOf), ...edgesOf(bounds ?? [])], doors: out, windows, bounds };
 }
 
+/** Moves a floor to where it is as seen from another one. */
+export const shifted = ({ solids, edges, bounds }: Storey, by: Pt): Storey => {
+  const on = (p: Pt) => ({ x: p.x + by.x, y: p.y + by.y });
+  return { solids: solids.map((s) => s.map((ring) => ring.map(on))), edges: edges.map(([a, b]) => [on(a), on(b)] as const), bounds: bounds && bounds.map((ring) => ring.map(on)) };
+};
+/** The part of the ways that one stair is. base: how high the floor is where it starts; at: moves it on the plan. leads: whether there is a floor at its end. */
+export function stairWay(shape: StairShape, base: number, at: Pt, leads: boolean): Pick<StairWays, 'steps' | 'barriers' | 'climb'> {
+  const on = (p: Pt) => ({ x: p.x + at.x, y: p.y + at.y });
+  const steps: StairWays['steps'] = [];
+  const barriers: StairWays['barriers'] = [];
+  const add = (a: Pt, b: Pt, from: number, to: number) => a !== b && Math.hypot(a.x - b.x, a.y - b.y) > 0.01 && barriers.push({ a: on(a), b: on(b), from: base + from, to: base + to });
+  shape.steps.forEach((s, i) => {
+    const under = Math.max(0, i * shape.rise - WAIST);
+    steps.push({ outline: s.outline.map(on), z: base + s.top, under: base + under });
+    for (const side of [s.left, s.right]) side.slice(1).forEach((b, k) => add(side[k], b, under, s.top + GUARD));
+    // From below one does not get onto it, or through it.
+    if (i) add(s.left[0], s.right[0], under, s.top);
+  });
+  add(...shape.end, Math.max(0, shape.height - shape.rise - WAIST), shape.height + (leads ? 0 : GUARD));
+  return { steps, barriers, climb: Math.max(STEP, shape.rise * 2.2) };
+}
+/** The edges of an opening, from under its slab to its railing. */
+export const gapBarriers = (edges: (readonly [Pt, Pt])[], z: number, slab: number): StairWays['barriers'] => edges.map(([a, b]) => ({ a, b, from: z - slab, to: z + GUARD }));
+
+/** What is in the way of somebody whose feet are this high. */
+function edgesAt(world: WalkWorld, z: number): (readonly [Pt, Pt])[] {
+  const ways = world.stairs;
+  if (!ways) return world.edges;
+  const out = ways.storeys.filter((s) => z > s.z - HIGH && z < s.z + s.height - STEP).flatMap((s) => s.edges);
+  for (const { a, b, from, to } of ways.barriers) if (from < z + TALL && to > z + ways.climb) out.push([a, b]);
+  return out;
+}
+/** How high one stands at p, coming from this height; null when there is nothing to stand on. */
+export function levelAt({ stairs, bounds }: WalkWorld, p: Pt, z: number): number | null {
+  if (!stairs) return !bounds || isInside(bounds, p) ? 0 : null;
+  const levels = [
+    ...stairs.storeys.filter((s) => (!s.bounds || isInside(s.bounds, p)) && !isInside(s.gaps, p)).map((s) => s.z),
+    ...stairs.steps.filter((s) => isInside([s.outline], p)).map((s) => s.z),
+  ].filter((x) => Math.abs(x - z) <= stairs.climb);
+  return levels.length ? Math.max(...levels) : null;
+}
+
 /** Out of everything that is closer than one is wide; null when there is no room. */
-function settle({ edges }: WalkWorld, p: Pt): Pt | null {
+function settle(edges: (readonly [Pt, Pt])[], p: Pt): Pt | null {
   for (let i = 0; i < 8; i++) {
     let least = BODY - 1e-6;
     let at: Pt | null = null;
@@ -66,25 +128,42 @@ function settle({ edges }: WalkWorld, p: Pt): Pt | null {
   }
   return null;
 }
-/** Where one ends up on the way: along what is in the way, and never through it. */
-export function walkBy(world: WalkWorld, from: Pt, by: Pt): Pt {
+/** Where one ends up on the way: along what is in the way, and never through it. Up and down stairs, as well. */
+export function walkBy(world: WalkWorld, from: Pt & { z?: number }, by: Pt): Pt3 {
   const steps = Math.ceil(Math.hypot(by.x, by.y) / 0.05);
-  let p = from;
-  for (let i = 0; i < steps; i++) p = settle(world, { x: p.x + by.x / steps, y: p.y + by.y / steps }) ?? p;
+  let p = { x: from.x, y: from.y, z: from.z ?? 0 };
+  let edges = edgesAt(world, p.z);
+  for (let i = 0; i < steps; i++) {
+    const next = settle(edges, { x: p.x + by.x / steps, y: p.y + by.y / steps });
+    if (!next) continue;
+    if (!world.stairs) {
+      p = { ...next, z: 0 };
+      continue;
+    }
+    const z = levelAt(world, next, p.z);
+    if (z === null) continue;
+    if (z !== p.z) edges = edgesAt(world, z);
+    p = { ...next, z };
+  }
   return p;
 }
-export function isFree({ solids, edges, bounds }: WalkWorld, p: Pt): boolean {
-  if (bounds && !isInside(bounds, p)) return false;
-  return !solids.some((rings) => isInside(rings, p)) && edges.every(([a, b]) => projectOnSegment(p, a, b).d >= BODY - 1e-3);
+export function isFree(world: WalkWorld, p: Pt, z = 0): boolean {
+  const { stairs } = world;
+  const level = levelAt(world, p, z);
+  if (level === null || Math.abs(level - z) > 1e-3) return false;
+  const inside = (list: Storey[]) => list.some((s) => s.solids.some((rings) => isInside(rings, p)));
+  if (inside(stairs ? stairs.storeys.filter((s) => z > s.z - HIGH && z < s.z + s.height - STEP) : [world])) return false;
+  if (stairs?.steps.some((s) => s.under < z + TALL && s.z > z + 1e-3 && isInside([s.outline], p))) return false;
+  return edgesAt(world, z).every(([a, b]) => projectOnSegment(p, a, b).d >= BODY - 1e-3);
 }
 /** The nearest place to stand, not farther away than this. */
-export function freeNear(world: WalkWorld, p: Pt, most: number): Pt | null {
-  if (isFree(world, p)) return p;
+export function freeNear(world: WalkWorld, p: Pt, most: number, z = 0): Pt | null {
+  if (isFree(world, p, z)) return p;
   for (let r = 0.1; r <= most; r += 0.1) {
     const count = Math.max(8, Math.ceil(r * 20));
     for (let i = 0; i < count; i++) {
       const q = { x: p.x + Math.cos((i / count) * 2 * Math.PI) * r, y: p.y + Math.sin((i / count) * 2 * Math.PI) * r };
-      if (isFree(world, q)) return q;
+      if (isFree(world, q, z)) return q;
     }
   }
   return null;
@@ -94,7 +173,9 @@ export function freeNear(world: WalkWorld, p: Pt, most: number): Pt | null {
 export const headingOf = (from: Pt, to: Pt) => Math.atan2(to.x - from.x, from.y - to.y);
 export const wayOf = (heading: number): Pt => ({ x: Math.sin(heading), y: -Math.cos(heading) });
 /** The way in which there is most to see, with the doors closed: far, and rather a door or a window than a bare wall. */
-export function widestView({ edges, doors, windows }: WalkWorld, p: Pt): number {
+export function widestView(world: WalkWorld, p: Pt): number {
+  const { doors, windows } = world;
+  const edges = edgesAt(world, 0);
   const openings = [...windows, ...doors.map((d) => [d.a, d.b] as const)];
   const reach = (way: Pt, lines: (readonly [Pt, Pt])[]) => {
     let far = 50;
@@ -128,7 +209,7 @@ export function beforeDoor(world: WalkWorld, id: string, sides: Pt[]): { at: Pt;
     const off = (d: number) => ({ x: mid.x + n.x * d, y: mid.y + n.y * d });
     for (const away of [2.2, 1.8, 1.4, 1, 0.7]) {
       const at = off(away);
-      if (isFree(world, at) && !world.edges.some(([a, b]) => segmentsCross(at, off(door.depth / 2 + 0.01), a, b))) return { at, heading: headingOf(at, mid) };
+      if (isFree(world, at) && !edgesAt(world, 0).some(([a, b]) => segmentsCross(at, off(door.depth / 2 + 0.01), a, b))) return { at, heading: headingOf(at, mid) };
     }
   }
   return null;
