@@ -177,6 +177,8 @@ export interface DoorParts {
   plates: Plate[];
   /** By leaf, how it opens; null for a fixed one. */
   moves: (LeafMove | null)[];
+  /** Where one can walk through once it is open, along it, in meters. */
+  way: [number, number];
 }
 export const doorPlates = (floor: Floor, types: DoorType[] | undefined): Plate[] => doorParts(floor, types).flatMap((d) => d.plates);
 /** All doors; one without a type as plain as it always was. */
@@ -232,7 +234,10 @@ export function doorParts(floor: Floor, types: DoorType[] | undefined): DoorPart
         plate('#8f989c', boxPoints(l.handle), mid - (l.hinge ? grip : flat), mid - from);
       }
     }
-    return [{ opening: o.opening.id, at, plates: out, moves }];
+    const { x1, x2 } = shape.zone;
+    // Of two panels that glide past each other, one stays.
+    const free: [number, number] = type.opens === 'patio' ? [x1, (x1 + x2) / 2] : [x1, x2];
+    return [{ opening: o.opening.id, at, plates: out, moves, way: mirrored ? [width - free[1], width - free[0]] : free }];
   });
 }
 
@@ -281,5 +286,5 @@ function fill({ opening, seg, mid, width: drawn }: PlacedOpening, scale: number,
   const roll = Math.min(ROLL, width / 4);
   const side = opening.flipSide ? -1 : 1;
   // The rolled-up curtain hangs above the opening, or against the ceiling where there is no room for that.
-  return [part(0, 0, z, [width, LEAF, height]), part(0, (side * (depth + roll)) / 2, Math.min(to + roll / 2, ceiling - roll / 2), [width, roll, roll])];
+  return [{ ...part(0, 0, z, [width, LEAF, height]), curtain: true }, part(0, (side * (depth + roll)) / 2, Math.min(to + roll / 2, ceiling - roll / 2), [width, roll, roll])];
 }

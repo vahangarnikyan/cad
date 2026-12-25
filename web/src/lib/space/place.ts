@@ -36,6 +36,8 @@ export interface Solid {
   glass?: boolean;
   /** The id of the opening that it is part of. */
   opening?: string;
+  /** The curtain of a roller door, which rolls up. */
+  curtain?: boolean;
 }
 
 /**
