@@ -689,8 +689,9 @@ code { padding: 1px 5px; border-radius: var(--r-check); background: var(--well);
 .space-handles .pivot { pointer-events: none; }
 .space-handles .pivot circle { fill: none; stroke: #fff; stroke-width: 1.5; filter: drop-shadow(0 0 1.5px #000); }
 .space-handles .pivot circle + circle { fill: var(--accent); stroke: none; }
-.drawing > .space-cube { inset: 10px 10px auto auto; width: 96px; height: 96px; }
-.space-cube g { cursor: pointer; outline: none; }
+.drawing > .space-cube { inset: 10px 10px auto auto; width: 96px; height: 96px; cursor: grab; touch-action: none; user-select: none; }
+.space-cube g { outline: none; }
+.drawing > .space-cube.dragging { cursor: grabbing; }
 .space-cube polygon { fill: var(--menu); stroke: var(--muted); stroke-width: 1; stroke-linejoin: round; }
 .space-cube g:hover polygon { fill: var(--soft); }
 .space-cube g:focus-visible polygon { stroke: var(--focus); stroke-width: 2.5; }

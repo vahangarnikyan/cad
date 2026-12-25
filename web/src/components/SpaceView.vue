@@ -1313,6 +1313,11 @@ function reachFor(e: { clientX: number; clientY: number }, least: number) {
 }
 /** What to turn around where nothing is pointed at. */
 const middle = () => chosenBox?.getCenter(new THREE.Vector3()) ?? whole.center.clone();
+/** What is in the middle of the screen. */
+function inMiddle() {
+  const r = canvas.value!.getBoundingClientRect();
+  return seenAt({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }) ?? middle();
+}
 function turn(e: PointerEvent) {
   if (!grabbed || !controls) return;
   if (walking.value) return lookAround(e);
@@ -1333,6 +1338,35 @@ function stopTurning() {
   if (!turning) return;
   turning = null;
   redraw();
+}
+/** Dragging the cube across its width, in pixels, is half a turn. */
+const CUBE = 96;
+let cubeHeld = false;
+async function grabCube() {
+  cubeHeld = true;
+  flight = null;
+  setHover(null);
+  if (work.tool.value) work.point(null);
+  const above = camera.value === 'top';
+  await leaveTop();
+  if (!cubeHeld || !controls || walking.value) return;
+  if (above) {
+    // From above it goes on from above, with the front at the lower edge.
+    const { position, target, zoom } = viewNow();
+    const away = position.distanceTo(target);
+    show({ position: target.clone().add(new THREE.Vector3(0, 1, 2e-3).setLength(away)), target, zoom });
+    turning = target.clone();
+  } else turning = inMiddle();
+  isTurning.value = true;
+}
+function turnCube(x: number, y: number) {
+  if (!cubeHeld || !turning || !controls || walking.value || camera.value === 'top') return;
+  const step = Math.PI / CUBE;
+  show(turnView(viewNow(), turning, -x * step, -y * step));
+}
+function dropCube() {
+  cubeHeld = false;
+  stopTurning();
 }
 const viewNow = (): View => ({ position: cameraOf().position.clone(), target: controls!.target.clone(), zoom: parallel.zoom });
 function show({ position, target, zoom }: View) {
@@ -1379,9 +1413,8 @@ async function lookFrom(side: SideId) {
   if (side === 'top' && camera.value === 'top') return;
   await leaveTop();
   if (!controls) return;
-  const r = canvas.value!.getBoundingClientRect();
   // What is in the middle now stays there, as large as it is.
-  const target = seenAt({ clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 }) ?? middle();
+  const target = inMiddle();
   const away = hasDepth() ? target.distanceTo(perspective.position) * Math.tan(HALF) : reach / parallel.zoom;
   const from = new THREE.Vector3(...SIDES.find((s) => s.id === side)!.n);
   // Not quite straight up or down, so that the front stays at one edge.
@@ -1934,7 +1967,7 @@ onBeforeUnmount(() => {
     <template v-else>
       <canvas ref="canvas" class="space" tabindex="-1" :class="{ pointing: hover, placing: work.tool.value, own: hover?.type === 'opening' && hover.key === ed.selection?.id && !ed.readOnly, dragging, free: spaceDown, turning: isTurning }" role="img" aria-label="The building in 3D" @wheel="onWheel" @dblclick="onDouble" @contextmenu.prevent @mousedown.middle.prevent @pointerdown="onDown" @pointermove="onMove" @pointerup="onUp" @pointercancel="onLeave" @pointerleave="onLeave"></canvas>
       <SpaceHandles v-if="overlay" :overlay="overlay" @grab="hold" />
-      <SpaceCube v-if="axes && !empty && !walking" :axes="axes" @look="lookFrom" />
+      <SpaceCube v-if="axes && !empty && !walking" :axes="axes" @look="lookFrom" @start="grabCube" @turn="turnCube" @stop="dropCube" />
       <div v-if="dragging" class="hint-bar floating" role="status">Hold Shift to move it freely · Esc to put it back</div>
       <div v-else-if="work.tool.value && !empty" class="hint-bar floating" role="status">Click a wall to put {{ TOOL_NAME[work.tool.value] }} there · Esc when done</div>
       <div v-else-if="empty" class="hint-bar floating" role="status">Nothing to show yet: draw walls in 2D first</div>
