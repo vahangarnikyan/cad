@@ -10,28 +10,19 @@ import LengthInput from './LengthInput.vue';
 import AppAlert from './ui/AppAlert.vue';
 import ChoiceGroup from './ui/ChoiceGroup.vue';
 import SelectField from './ui/SelectField.vue';
-import TextField from './ui/TextField.vue';
+import TypeName from './TypeName.vue';
+import TypePicker from './TypePicker.vue';
 import WindowPicture from './WindowPicture.vue';
 
 /** What a window looks like: its type, seen from the front, and all that can be chosen for it. */
 const props = defineProps<{ window: Opening }>();
 const ed = useEditor();
 const type = computed(() => typeOf(props.window, ed.windowTypes));
-const others = computed(() => (type.value ? ed.windowsOf(type.value.id).length - 1 : 0));
+
 const width = computed(() => type.value?.width ?? props.window.width * effectiveScale(ed.floor!));
 const height = computed(() => openingHeight(props.window));
 const rise = computed(() => openingArch(props.window, width.value, height.value));
-const change = (patch: Partial<Omit<WindowType, 'id'>>, sill?: number) => ed.changeWindow(props.window.id, patch, sill);
-
-// ---- types
-const types = computed(() => ed.windowTypes.map((t) => ({ value: t.id, label: t.name, detail: `${t.width.toFixed(2)} × ${t.height.toFixed(2)}, ${ed.windowsOf(t.id).length} used` })));
-function rename(e: Event) {
-  const field = e.target as HTMLInputElement;
-  const name = field.value.trim().slice(0, 40);
-  if (name && !ed.windowTypes.some((t) => t.name === name && t !== type.value)) change({ name });
-  else if (name && name !== type.value?.name) ed.flash('There is another type with this name.', 'error');
-  field.value = type.value?.name ?? '';
-}
+const change = (patch: Partial<Omit<WindowType, 'id'>>, sill?: number) => ed.changeType(props.window.id, patch, sill);
 
 // ---- the picture. A bar that is being dragged is only drawn until it is let go of.
 const side = ref<'inside' | 'outside'>('inside');
@@ -116,15 +107,7 @@ watch(layout, () => (draft.value = null));
 </script>
 
 <template>
-  <template v-if="ed.windowTypes.length && !ed.readOnly">
-    <SelectField label="Window type" :options="types" :model-value="type?.id ?? ''" empty="None yet" @update:model-value="ed.setWindowType(window.id, $event)" />
-    <p v-if="others" class="hint">{{ others }} other {{ others === 1 ? 'window has' : 'windows have' }} this type and {{ others === 1 ? 'changes' : 'change' }} along with this one.</p>
-    <div v-if="others || ed.unusedWindowTypes.length" class="buttons">
-      <button v-if="others" type="button" class="btn small" @click="ed.separateWindow(window.id)">Make this one separate</button>
-      <button v-if="ed.unusedWindowTypes.length" type="button" class="btn small quiet" @click="ed.removeUnusedWindowTypes()">Remove unused types ({{ ed.unusedWindowTypes.length }})</button>
-    </div>
-  </template>
-  <p v-if="!type && !ed.readOnly" class="hint">A plain window. It gets a type of its own with the first change here{{ ed.windowTypes.length ? ', or choose one above' : '' }}.</p>
+  <TypePicker v-if="!ed.readOnly" kind="window" :opening="window" />
 
   <div v-if="!ed.readOnly" class="presets" role="group" aria-label="Layouts to start from">
     <button v-for="p in PRESETS" :key="p.id" type="button" :title="p.label" :aria-label="p.label" :aria-pressed="same(p.layout, layout)" @click="choose(p)">
@@ -157,7 +140,7 @@ watch(layout, () => (draft.value = null));
     </div>
 
     <h3>Whole window</h3>
-    <TextField v-if="type" label="Name" :value="type.name" maxlength="40" @change="rename" />
+    <TypeName v-if="type" kind="window" :opening="window.id" :type="type" />
     <div class="two">
       <LengthInput label="Width" :value="width" :min="WINDOW_RANGE.width[0]" :max="WINDOW_RANGE.width[1]" :step="0.05" @change="setSizeOf('width', $event)" />
       <LengthInput label="Height" :value="height" :min="WINDOW_RANGE.height[0]" :max="WINDOW_RANGE.height[1]" :step="0.05" @change="setSizeOf('height', $event)" />

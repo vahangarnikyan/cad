@@ -30,7 +30,7 @@ import { levelsOf } from '../lib/ceilings';
 import { useEditor, type Mode, type SeparatorKind, type Tool } from '../stores/editor';
 import type { Dimension, El, ElKind, Pt, Wire } from '../types';
 import ElementSymbol from './ElementSymbol.vue';
-import { typeOf } from '../lib/windows';
+
 import OpeningSymbol from './OpeningSymbol.vue';
 import IconButton from './ui/IconButton.vue';
 import TextField from './ui/TextField.vue';
@@ -919,12 +919,12 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
           :key="o.opening.id"
           :at="o"
           :scale="scale"
-          :type="typeOf(o.opening, ed.windowTypes)"
+          :type="ed.typeOf(o.opening)"
           :grab="14 * upp"
           :class="{ selected: isSel('opening', o.opening.id), editable: ed.mode === 'plan' && ed.tool === 'select' }"
           @pointerdown="ed.mode === 'plan' && onItemDown($event, 'opening', o.opening.id)"
         />
-        <OpeningSymbol v-if="openingPreview" :at="openingPreview" :scale="scale" :type="openingPreview.opening.type === 'window' ? ed.nextWindowType ?? undefined : undefined" :grab="0" class="ghost" />
+        <OpeningSymbol v-if="openingPreview" :at="openingPreview" :scale="scale" :type="openingPreview.opening.type === 'roller' ? undefined : ed.nextType(openingPreview.opening.type) ?? undefined" :grab="0" class="ghost" />
       </g>
 
       <polygon v-for="h in hatches" :key="h.id" class="hatch" :class="{ bad: !h.fits, selected: ed.selectedHatch?.boxes[0] === h.id, editable: ed.mode === 'ceiling' && ed.tool === 'select' }" :points="h.points" @pointerdown="ed.mode === 'ceiling' && onItemDown($event, 'hatch', h.id)" />

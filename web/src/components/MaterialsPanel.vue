@@ -4,11 +4,14 @@ import { materialsOf, type FinishedSurface, type Material } from '../lib/tiles';
 import { lengthText } from '../lib/units';
 import { openingHeight } from '../lib/walls/openings';
 import { effectiveScale } from '../lib/wiring';
+import { DOOR_MATERIALS, DOOR_OPENS, PLAIN_DOOR, doorTypeOf, handText, isHanded, isMirrored } from '../lib/doors';
+import { lookFrom } from '../lib/openingTypes';
 import { MATERIALS, PLAIN, archOf, glassSize, typeOf } from '../lib/windows';
 import { useEditor } from '../stores/editor';
-import type { WindowType } from '../types';
+import type { DoorType, WindowType } from '../types';
 import AppAlert from './ui/AppAlert.vue';
 import ChoiceGroup from './ui/ChoiceGroup.vue';
+import DoorPicture from './DoorPicture.vue';
 import WindowPicture from './WindowPicture.vue';
 
 /** What the finishes of all walls, floors and ceilings take: tiles to buy, and surfaces. */
@@ -28,6 +31,24 @@ const surfaces = computed(() =>
     ];
   }),
 );
+/** Doors by type, with left and right apart where that makes another door; those without a type by size. */
+const roomDoors = computed(() => {
+  const found = new Map<string, { key: string; type?: DoorType; look: Omit<DoorType, 'id' | 'name' | 'width' | 'height' | 'arch'>; width: number; height: number; mirrored: boolean; hand: string; n: number; rough: boolean }>();
+  for (const f of floors.value) for (const o of f.design.openings) {
+    if (o.type !== 'door') continue;
+    const type = doorTypeOf(o, ed.doorTypes);
+    const [width, height] = type ? [type.width, type.height] : [o.width * effectiveScale(f), openingHeight(o)];
+    const look = type ?? ({ ...lookFrom(o, width), ...PLAIN_DOOR } as DoorType);
+    const handed = isHanded(look);
+    const mirrored = handed && isMirrored(o);
+    const key = `${type?.id ?? `${width.toFixed(2)} ${height.toFixed(2)} ${!f.scale}`} ${mirrored}`;
+    const known = found.get(key);
+    if (known) known.n++;
+    else found.set(key, { key, type, look, width, height, mirrored, hand: handed ? handText(look, mirrored) : '', n: 1, rough: !type && !f.scale });
+  }
+  const names = new Intl.Collator(undefined, { numeric: true });
+  return [...found.values()].sort((a, b) => Number(!!b.type) - Number(!!a.type) || names.compare(a.type?.name ?? '', b.type?.name ?? '') || Number(a.mirrored) - Number(b.mirrored) || b.n - a.n);
+});
 /** Access doors in the ceilings, by size and color. */
 const doors = computed(() => {
   const count = new Map<string, { size: string; color?: string; n: number }>();
@@ -107,6 +128,18 @@ const len = (m: number) => lengthText(m, ed.prefs.units);
   <section v-if="doors.length" class="panel">
     <h3>Access doors in ceilings</h3>
     <dl class="values"><div v-for="{ size, color, n } in doors" :key="`${size} ${color}`"><dt>{{ size }}<template v-if="color"> <i class="swatch" :style="{ '--c': color }"></i>{{ color }}</template></dt><dd>{{ n }}</dd></div></dl>
+  </section>
+  <section v-if="roomDoors.length" class="panel">
+    <h3>Doors</h3>
+    <div v-for="x in roomDoors" :key="x.key" class="window-row">
+      <span class="thumb"><DoorPicture :look="x.look" :width="x.width" :height="x.height" :arch="x.type && archOf(x.type)" :mirrored="x.mirrored" :room="[50, 50]" /></span>
+      <span>
+        <strong>{{ x.type?.name ?? 'No type yet' }}</strong> · {{ x.n }} {{ x.n === 1 ? 'piece' : 'pieces' }}<template v-if="x.hand">, {{ x.hand }}</template><br />
+        {{ x.rough ? '≈ ' : '' }}{{ len(x.width) }} × {{ len(x.height) }}<br />
+        <span v-if="x.type" class="hint">{{ DOOR_OPENS[x.type.opens] }}, {{ DOOR_MATERIALS[x.type.material].label.toLowerCase() }}</span>
+      </span>
+    </div>
+    <p class="hint">Left and right are as seen from the side that a door opens to. Sizes are those of the opening in the wall.</p>
   </section>
   <section v-if="windows.length" class="panel">
     <h3>Windows</h3>

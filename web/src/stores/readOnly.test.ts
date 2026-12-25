@@ -53,9 +53,9 @@ describe('a read-only project', () => {
     ed.addOpening({ type: 'door', wall: 'w', seg: 0, pos: 100, width: 80 });
     ed.addOpening({ type: 'window', wall: 'w', seg: 0, pos: 100, width: 80 });
     ed.project!.floors[0].design.openings.push({ id: 'n', type: 'window', wall: 'w', seg: 0, pos: 100, width: 80 });
-    ed.changeWindow('n', { inside: '#ff0000' });
-    ed.separateWindow('n');
-    ed.removeUnusedWindowTypes();
+    ed.changeType('n', { inside: '#ff0000' });
+    ed.separateType('n');
+    ed.removeUnusedTypes('window');
     ed.project!.floors[0].design.openings.pop();
     ed.addDimension({ a: { x: 0, y: 0 }, b: { x: 9, y: 9 }, dir: 'x', off: 0 });
     ed.addSeparatorPiece({ x: 0, y: 0 }, { x: 9, y: 9 });

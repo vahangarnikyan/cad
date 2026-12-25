@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { nextName } from './openingTypes';
 import type { WindowPart, WindowSplit } from '../types';
 import { archAt, outlineSize, underArch } from './arch';
-import { PRESETS, changeSection, equalParts, glassSize, moveBar, newWindow, nextName, openingMarks, planOf, removeSection, sectionAt, sectionProblem, sizedBy, splitSection, windowShape } from './windows';
+import { PRESETS, changeSection, equalParts, glassSize, moveBar, newWindow, openingMarks, planOf, removeSection, sectionAt, sectionProblem, sizedBy, splitSection, windowShape } from './windows';
 
 const layoutOf = (id: string) => PRESETS.find((p) => p.id === id)!.layout;
 const widths = (l: WindowPart, w: number, h: number) => windowShape({ layout: l, profile: 0.06 }, w, h).sections.map((s) => [s.box.x2 - s.box.x1, s.box.y2 - s.box.y1].map((v) => +v.toFixed(3)));
@@ -78,7 +79,7 @@ describe('the shape of a window', () => {
     expect(at(1.5, 1.4, 'slideLeft', 0.3)).toMatch(/arch/);
   });
   it('gets the first name that is free', () => {
-    expect(nextName(['W1', 'W3'].map((name) => ({ ...newWindow(), id: name, name })))).toBe('W2');
+    expect(nextName('window', ['W1', 'W3'].map((name) => ({ ...newWindow(), id: name, name })))).toBe('W2');
   });
 });
 

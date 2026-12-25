@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import { doorTypeOf } from '../lib/doors';
 import { buildJoints, wallOutlines } from '../lib/walls/joints';
 import { normalizeWalls } from '../lib/walls/model';
 import { isLoose, placeOpenings } from '../lib/walls/openings';
@@ -28,7 +29,7 @@ const drawing = computed(() => {
 <template>
   <svg v-if="drawing" class="plan" :viewBox="drawing.box" aria-hidden="true">
     <polygon v-for="(points, i) in drawing.walls" :key="i" class="wall" :points="points" />
-    <OpeningSymbol v-for="o in drawing.openings" :key="o.opening.id" :at="o" :scale="scale" :grab="0" />
+    <OpeningSymbol v-for="o in drawing.openings" :key="o.opening.id" :at="o" :scale="scale" :grab="0" :type="doorTypeOf(o.opening, floor.doors)" />
   </svg>
   <span v-else>No plan yet</span>
 </template>

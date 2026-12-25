@@ -42,9 +42,9 @@ const FloorCreate = z.object({
 });
 const Id = z.object({ id: z.uuid() });
 
-/** What the small picture of project p shows: the walls and openings of its ground floor, or else of the lowest floor with walls. */
+/** What the small picture of project p shows: the walls and openings (and the types of doors) of its ground floor, or else of the lowest floor with walls. */
 const PREVIEW = `(
-  select jsonb_build_object('scale', f.scale, 'plan_width', f.plan_width, 'plan_height', f.plan_height, 'walls', f.design->'walls', 'openings', coalesce(f.design->'openings', '[]'))
+  select jsonb_build_object('scale', f.scale, 'plan_width', f.plan_width, 'plan_height', f.plan_height, 'walls', f.design->'walls', 'openings', coalesce(f.design->'openings', '[]'), 'doors', coalesce(p.settings->'doors', '[]'))
   from floors f where f.project_id = p.id and f.design #> '{walls,0}' is not null
   order by coalesce(f.id::text = p.settings->>'groundFloor', false) desc, f.idx limit 1)`;
 

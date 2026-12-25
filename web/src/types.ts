@@ -44,7 +44,9 @@ export interface Opening {
   frame?: number | null;
   /** Windows: id of a WindowType in the project's settings; its width, height and arch are kept here as well. Without it, a plain window. */
   windowType?: string;
-  /** Windows: how much higher the middle of the top is than its ends, in meters. */
+  /** Doors: the same, with the id of a DoorType. Its frame is kept here as well. */
+  doorType?: string;
+  /** Windows and doors with a type: how much higher the middle of the top is than its ends, in meters. */
   arch?: number;
   /** Doors: opens to the other side of the wall / is hinged at the other edge. Roller doors: the same for where the motor is. Windows: the inside is on the other side. */
   flipSide?: boolean;
@@ -91,6 +93,45 @@ export interface WindowType {
   /** A board on the sill inside, and a ledge outside. */
   board?: boolean;
   ledge?: boolean;
+}
+/**
+ * How a door opens. double: two equal leaves; uneven: a wide one and a narrow one. slide: in front of the wall; pocket: into
+ * it; patio: two panels, one of which glides past the other. fold2, fold4: panels that fold. passage: nothing in it.
+ */
+export type DoorOpens = 'hinged' | 'double' | 'uneven' | 'slide' | 'pocket' | 'patio' | 'fold2' | 'fold4' | 'passage';
+/** panels2..4: raised or sunk panels. bars: glass with bars. half: glass above a panel. glass: all of it. */
+export type LeafStyle = 'flat' | 'panels2' | 'panels3' | 'panels4' | 'bars' | 'half' | 'glass';
+export type DoorMaterial = 'painted' | 'wood' | 'pvc' | 'aluminium' | 'steel' | 'glass';
+export type DoorHandle = 'lever' | 'bar' | 'knob' | 'none';
+/**
+ * What doors that are the same have in common. It is described as seen from the side that it opens to, hinged at the left;
+ * each door says for itself which side that is and whether it is mirrored. Lengths in meters.
+ */
+export interface DoorType {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  arch?: number;
+  opens: DoorOpens;
+  style: LeafStyle;
+  glass: Exclude<WindowGlass, 'panel'>;
+  material: DoorMaterial;
+  /** On the side that it opens to, and on the other one. */
+  inside: string;
+  outside: string;
+  frameInside: string;
+  frameOutside: string;
+  /** Width of the frame, 0 for none. */
+  frame: number;
+  /** Width of the trim on the wall around it. */
+  trim?: number;
+  threshold?: boolean;
+  handle: DoorHandle;
+  /** Widths of fixed panels beside the leaves, and the height of a light above. */
+  hingeSide?: number;
+  handleSide?: number;
+  top?: number;
 }
 /** A line that divides an open space into areas. It is no part of the building: only areas know about it. */
 export interface Separator {
@@ -420,7 +461,7 @@ export interface Project {
   id: string;
   name: string;
   type: ProjectType;
-  settings: { wiring?: Partial<WiringSettings>; slabThickness?: number; /** The floor at level 0; without it, the lowest one. */ groundFloor?: string; /** Textures that are tiles, by the id of the texture. */ tiles?: Record<string, TileSetup>; windows?: WindowType[] };
+  settings: { wiring?: Partial<WiringSettings>; slabThickness?: number; /** The floor at level 0; without it, the lowest one. */ groundFloor?: string; /** Textures that are tiles, by the id of the texture. */ tiles?: Record<string, TileSetup>; windows?: WindowType[]; doors?: DoorType[] };
   plot_file: string | null;
   plot_width: number | null;
   plot_height: number | null;
@@ -443,8 +484,8 @@ export interface ProjectSummary {
   type: ProjectType;
   floor_count: number;
   updated_at: string;
-  /** Walls, doors and windows of one floor, for the picture. null: nothing is drawn yet. */
-  preview: (Pick<Floor, 'scale' | 'plan_width' | 'plan_height'> & Pick<FloorDesign, 'walls' | 'openings'>) | null;
+  /** Walls, doors and windows of one floor, and the types of doors, for the picture. null: nothing is drawn yet. */
+  preview: (Pick<Floor, 'scale' | 'plan_width' | 'plan_height'> & Pick<FloorDesign, 'walls' | 'openings'> & { doors?: DoorType[] }) | null;
 }
 
 

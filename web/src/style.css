@@ -730,7 +730,8 @@ code { padding: 1px 5px; border-radius: var(--r-check); background: var(--well);
 .plan .opening.window .bar { fill: var(--window); }
 .plan .opening.window.selected .bar { fill: var(--soft-text); }
 .plan .opening .sash { stroke-width: .9; opacity: .75; }
-.plan .opening :is(.leaf, .roll, .motor, .curtain, .bar, .sash) { pointer-events: none; }
+.plan .opening .hint-line { stroke-width: 1; stroke-dasharray: 5 4; opacity: .75; }
+.plan .opening :is(.leaf, .roll, .motor, .curtain, .bar, .sash, .hint-line) { pointer-events: none; }
 .plan .opening.editable { cursor: move; }
 .plan .opening.selected { stroke: var(--soft-text); stroke-width: 2.2; }
 .plan .opening.selected .motor { fill: var(--soft-text); }
@@ -833,6 +834,9 @@ code { padding: 1px 5px; border-radius: var(--r-check); background: var(--well);
 .window-picture .bar.x { cursor: ew-resize; }
 .window-picture .bar.y { cursor: ns-resize; }
 .presets { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; }
+.window-picture .marks.light { stroke: #dfe5e6; }
+.presets.doors { grid-template-columns: repeat(7, 1fr); gap: 5px; }
+.presets.doors button { height: 48px; padding: 3px; }
 .presets button { display: grid; place-items: center; height: 44px; padding: 5px; border: 0; border-radius: var(--r-control); background: var(--raised); cursor: pointer; }
 .presets button:hover { background: var(--raised-hover); }
 .presets button[aria-pressed=true] { background: var(--soft); box-shadow: inset 0 0 0 1px var(--accent); }

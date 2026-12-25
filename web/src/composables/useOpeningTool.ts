@@ -17,7 +17,7 @@ export function useOpeningTool(o: { hover: Ref<Pt | null>; scale: Ref<number>; r
     if (!type.value || !d) return null;
     const on = snapToBody(p, d.walls, o.reach.value);
     if (!on) return null;
-    const width = ((type.value === 'window' && ed.nextWindowType?.width) || OPENING_DEFAULTS[type.value].width) / o.scale.value;
+    const width = ((type.value !== 'roller' && ed.nextType(type.value)?.width) || OPENING_DEFAULTS[type.value].width) / o.scale.value;
     const pos = findRoom(on.seg, d.walls, d.openings, positionOn(on.seg, p), width);
     return pos === null ? null : ed.facingIn({ type: type.value, wall: on.seg.wall.id, seg: on.seg.index, pos, width });
   }
@@ -32,7 +32,7 @@ export function useOpeningTool(o: { hover: Ref<Pt | null>; scale: Ref<number>; r
     if (at) {
       const id = ed.addOpening(at);
       // Its options are in the sidebar right away, and the next click places another one.
-      if (at.type === 'window') ed.selection = { type: 'opening', id };
+      if (at.type !== 'roller') ed.selection = { type: 'opening', id };
     }
     else if (snapToBody(p, ed.design!.walls, o.reach.value)) ed.flash('There is not enough free wall here.', 'error');
     else ed.flash('Click on a wall.', 'error');

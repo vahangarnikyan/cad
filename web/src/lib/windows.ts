@@ -52,10 +52,7 @@ export const PRESETS: Preset[] = [
   { id: 'balcony', label: 'Balcony door and window', layout: split('x', [0.42, 0.58], section('turnLeft'), split('y', [0.6, 0.4], section(), section('fixed', 'panel'))), size: { width: 2, height: 2.2 } },
 ];
 export const newWindow = (): Omit<WindowType, 'id' | 'name'> => ({ width: 1.2, height: 1.4, layout: PRESETS[1].layout, material: 'pvc', inside: MATERIALS.pvc.color, outside: MATERIALS.pvc.color, profile: MATERIALS.pvc.profile, panes: 2, board: true, ledge: true });
-/** The first of W1, W2, ... that is not taken. */
-export function nextName(types: WindowType[]): string {
-  for (let n = 1; ; n++) if (!types.some((t) => t.name === `W${n}`)) return `W${n}`;
-}
+
 
 /** Where a section or a split is: the number of the part to go to, from the outside in. */
 export type Path = number[];

@@ -13,7 +13,7 @@ export const OPENING_DEFAULTS = {
 export const openingHeight = (o: Opening) => o.height ?? OPENING_DEFAULTS[o.type].height;
 export const openingSill = (o: Opening) => (o.type !== 'window' ? 0 : o.sill ?? OPENING_DEFAULTS.window.sill);
 /** How much higher the middle of its top is than the ends, in meters. width, height: as drawn, if that differs. */
-export const openingArch = (o: Opening, width: number, height = openingHeight(o)) => (o.type === 'window' && o.arch ? Math.max(0, Math.min(o.arch, width / 2, height - 0.05)) : 0);
+export const openingArch = (o: Opening, width: number, height = openingHeight(o)) => (o.type !== 'roller' && o.arch ? Math.max(0, Math.min(o.arch, width / 2, height - 0.05)) : 0);
 /**
  * Width of the frame at each side of a door, in plan units; at most a quarter of the opening, so that a leaf is left.
  * scale: meters per plan unit. width: the opening as drawn, if that differs.

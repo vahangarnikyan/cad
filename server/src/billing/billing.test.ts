@@ -24,11 +24,13 @@ it('sends the walls of one floor with the list, for the pictures', async () => {
   const walls = (name: string) => JSON.stringify({ walls: [{ id: name }], elements: [{ id: 'e' }] });
   // Only the upper floor has walls: that one. Once the ground floor has some: the ground floor.
   await t.db.query('update floors set design = $1, scale = 0.02 where id = $2', [walls('up'), upper]);
-  expect(await preview()).toEqual({ scale: 0.02, plan_width: null, plan_height: null, walls: [{ id: 'up' }], openings: [] });
+  expect(await preview()).toEqual({ scale: 0.02, plan_width: null, plan_height: null, walls: [{ id: 'up' }], openings: [], doors: [] });
   await t.db.query('update floors set design = $1 where id = $2', [walls('ground'), floors[0].id]);
   expect((await preview()).walls).toEqual([{ id: 'ground' }]);
   await t.db.query("update projects set settings = jsonb_build_object('groundFloor', $1::text) where id = $2", [upper, id]);
   expect((await preview()).walls).toEqual([{ id: 'up' }]);
+  await t.db.query(`update projects set settings = '{"doors":[{"id":"d"}]}' where id = $1`, [id]);
+  expect((await preview()).doors).toEqual([{ id: 'd' }]);
 });
 
 describe('who may do what', () => {

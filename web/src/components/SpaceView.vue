@@ -14,7 +14,7 @@ import { floorOffset, toMeters, type Plate, type Prism, type Solid, type SpaceLa
 import { panelPoints, rimPanels, rowPanels, startsLeft, texturePoint, withJoints, type Side } from '../lib/space/coats';
 import { facePanels, footOf, heightOf, hitFace, type Panel } from '../lib/space/faces';
 import { slabPrisms } from '../lib/space/slabs';
-import { beamPrisms, columnPrisms, openingSolids, wallArches, wallPrisms, windowPlates } from '../lib/space/walls';
+import { beamPrisms, columnPrisms, doorPlates, openingSolids, wallArches, wallPrisms, windowPlates } from '../lib/space/walls';
 import { canCount, tileGrid } from '../lib/patterns';
 import { JOINT_COLOR, tileSize } from '../lib/tiles';
 import { effectiveScale } from '../lib/wiring';
@@ -67,7 +67,8 @@ interface Part {
   ceilings: { scale: number; list: (Pick<CeilingSheet, 'level' | 'thickness' | 'regions'> & { steps: Upright[] })[]; doors: Pick<Hatch, 'leaf' | 'level' | 'thickness'>[] };
   solids: Solid[];
   arches: Omit<Plate, 'color'>[];
-  windows: Plate[];
+  /** Windows and doors with a type. */
+  plates: Plate[];
   cables: SpaceCable[];
 }
 const buildings = computed<Part[]>(() =>
@@ -83,7 +84,7 @@ const buildings = computed<Part[]>(() =>
     ceilings: { scale: effectiveScale(f), list: ed.ceilingsOf(f).filter((c) => !c.shaft).map(({ level, thickness, laid, steps }) => ({ level: thickness ? level : level - UNDER, thickness, regions: laid.regions, steps: steps.map(({ a, b, normal, bottom, top }) => ({ a, b, normal, bottom, top })) })), doors: ed.hatchesOf(f).map(({ leaf, level, thickness }) => ({ leaf, level, thickness })) },
     solids: openingSolids(f),
     arches: wallArches(f),
-    windows: windowPlates(f, ed.windowTypes),
+    plates: [...windowPlates(f, ed.windowTypes), ...doorPlates(f, ed.doorTypes)],
     cables: [],
   })),
 );
@@ -97,7 +98,7 @@ const wirings = computed<Part[]>(() => {
       prisms: [],
       ceilings: { scale: 1, list: [], doors: [] },
       arches: [],
-      windows: [],
+      plates: [],
       solids: elementSolids(f, design, ed.wiring, ed.view.symbolScale, ed.project!.settings.slabThickness),
       cables: spaceCables(f, design, ed.wiring, ed.routesOf(f, design)),
     };
@@ -128,7 +129,7 @@ const materials = {
   clearLowered: new THREE.MeshLambertMaterial({ color: '#d3dadc', transparent: true, opacity: 0.2, depthWrite: false, side: THREE.DoubleSide }),
   solid: new THREE.MeshLambertMaterial(),
   glass: new THREE.MeshLambertMaterial({ transparent: true, opacity: 0.35, depthWrite: false }),
-  /** Windows have all their parts in one shape, with the colors in its points. */
+  /** Windows and doors have all their parts in one shape, with the colors in its points. */
   window: new THREE.MeshLambertMaterial({ vertexColors: true }),
   pane: new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, depthWrite: false }),
 };
@@ -203,7 +204,7 @@ function plateGeometry({ x, y, z, angle, outline, holes = [], from, to }: Omit<P
   shape.holes.push(...holes.map((h) => new THREE.Path(pathOf(h))));
   return new THREE.ExtrudeGeometry(shape, { depth: to - from, bevelEnabled: false }).translate(0, 0, from).rotateY(-angle).translate(x, z, y);
 }
-function windowMeshes(list: Plate[]) {
+function plateMeshes(list: Plate[]) {
   return [list.filter((p) => !p.opacity), list.filter((p) => p.opacity)].flatMap((plates, i) => {
     if (!plates.length) return [];
     const parts = plates.map((p) => {
@@ -685,7 +686,7 @@ function update() {
     drawn.delete(key);
   }
   for (const part of parts) {
-    const made = JSON.stringify([part.prisms, part.ceilings, part.solids, part.arches, part.windows, part.cables]);
+    const made = JSON.stringify([part.prisms, part.ceilings, part.solids, part.arches, part.plates, part.cables]);
     let known = drawn.get(part.key);
     if (known?.made !== made) {
       if (known) {
@@ -699,7 +700,7 @@ function update() {
         mesh.userData.own = true;
         walls.find((g) => g.userData.kind === 'wall')!.add(mesh);
       }
-      group.add(...walls, ...solidMeshes(part.solids), ...windowMeshes(part.windows));
+      group.add(...walls, ...solidMeshes(part.solids), ...plateMeshes(part.plates));
       if (part.ceilings.list.length) group.add(ceilingMesh(part.ceilings));
       if (part.cables.length) group.add(...cableMeshes(part.cables));
       building.add(group);

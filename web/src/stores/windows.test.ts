@@ -33,9 +33,9 @@ const names = (ed: Editor) => all(ed).map((o) => ed.windowTypes.find((t) => t.id
 /** Windows 1 and 3, on two floors, become W1. */
 async function shared() {
   const ed = await open();
-  ed.changeWindow('1', { inside: '#ff0000' });
+  ed.changeType('1', { inside: '#ff0000' });
   ed.setFloor('b');
-  ed.setWindowType('3', ed.windowTypes[0].id);
+  ed.setType('3', ed.windowTypes[0].id);
   ed.setFloor('a');
   return ed;
 }
@@ -44,7 +44,7 @@ describe('types of windows', () => {
   it('come with the first change to a window, which keeps its size', async () => {
     const ed = await open();
     expect(names(ed)).toEqual([undefined, undefined, undefined]);
-    ed.changeWindow('1', { inside: '#ff0000' });
+    ed.changeType('1', { inside: '#ff0000' });
     expect(names(ed)).toEqual(['W1', undefined, undefined]);
     expect(ed.windowTypes[0]).toMatchObject({ width: 1, height: 1.4, inside: '#ff0000' });
     // Its inside is the side with the room.
@@ -56,7 +56,7 @@ describe('types of windows', () => {
   });
   it('change all their windows, on every floor, and back in one step', async () => {
     const ed = await shared();
-    ed.changeWindow('1', { width: 1.5, height: 1.6 });
+    ed.changeType('1', { width: 1.5, height: 1.6 });
     expect(all(ed).map((o) => [o.width, o.height])).toEqual([[150, 1.6], [100, undefined], [150, 1.6]]);
     ed.undo();
     expect([ed.windowTypes[0].width, all(ed).map((o) => o.width)]).toEqual([1, [100, 100, 100]]);
@@ -68,7 +68,7 @@ describe('types of windows', () => {
   it('move windows to make room, and put them back where they were', async () => {
     const ed = await shared();
     const before = all(ed).map((o) => o.pos);
-    ed.changeWindow('1', { width: 2.6 });
+    ed.changeType('1', { width: 2.6 });
     expect(all(ed)[0].pos).toBeGreaterThan(before[0]);
     ed.undo();
     expect(all(ed).map((o) => o.pos)).toEqual(before);
@@ -76,16 +76,16 @@ describe('types of windows', () => {
   it('refuse a size that has no room somewhere, and change nothing', async () => {
     const ed = await shared();
     const before = JSON.stringify(ed.project);
-    expect(ed.changeWindow('1', { width: 5 })).toBe(false);
-    expect(ed.changeWindow('1', { height: 2.5 })).toBe(false);
+    expect(ed.changeType('1', { width: 5 })).toBe(false);
+    expect(ed.changeType('1', { height: 2.5 })).toBe(false);
     expect(ed.notice?.kind).toBe('error');
     expect(JSON.stringify(ed.project)).toBe(before);
   });
   it('are split when one window is made separate or resized on the plan', async () => {
     const ed = await shared();
-    ed.separateWindow('1');
+    ed.separateType('1');
     expect(names(ed)).toEqual(['W2', undefined, 'W1']);
-    ed.changeWindow('1', { inside: '#00ff00' });
+    ed.changeType('1', { inside: '#00ff00' });
     expect(ed.windowTypes.map((t) => t.inside)).toEqual(['#ff0000', '#00ff00']);
     ed.undo();
     ed.undo();
@@ -108,7 +108,7 @@ describe('types of windows', () => {
     ed.setFloor('b');
     ed.addRoom('Hall', { x: 50, y: 50 });
     ed.setFloor('a');
-    ed.changeWindow('1', { width: 1.5 });
+    ed.changeType('1', { width: 1.5 });
     ed.setFloor('b');
     ed.undo();
     expect([ed.design!.rooms.length, ed.design!.openings[0].width, ed.windowTypes[0].width]).toEqual([0, 150, 1.5]);
@@ -130,11 +130,11 @@ describe('types of windows', () => {
   });
   it('are removed when nothing uses them', async () => {
     const ed = await open();
-    ed.changeWindow('1', { inside: '#ff0000' });
+    ed.changeType('1', { inside: '#ff0000' });
     ed.selection = { type: 'opening', id: '1' };
     ed.removeSelection();
-    expect(ed.unusedWindowTypes).toHaveLength(1);
-    ed.removeUnusedWindowTypes();
+    expect(ed.unusedTypes('window')).toHaveLength(1);
+    ed.removeUnusedTypes('window');
     expect(ed.windowTypes).toEqual([]);
     ed.undo();
     ed.undo();

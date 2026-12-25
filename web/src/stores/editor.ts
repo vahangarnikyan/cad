@@ -20,7 +20,7 @@ import { isClosed, isLegacyWalls, normalizeWalls, wallSegments, type Vertex } fr
 import { carryElements, reseatElements } from '../lib/walls/mounts';
 import { motorInside, syncMotors } from '../lib/walls/motors';
 import { attachOpenings, carryOpenings, findRoom, isLoose, openingHeight, openingSill, placeOpenings } from '../lib/walls/openings';
-import { archOf, newWindow, nextName, typeOf } from '../lib/windows';
+import { TYPE_KINDS, freshLook, kindOf, lookFrom, nextName, sizeFrom, typeIdOf, untyped, type AnyLook, type AnyType, type TypeKind } from '../lib/openingTypes';
 import { carryFlooring, carryShafts, flooringOn, groundsOf, withFlooring, type Ground } from '../lib/flooring';
 import { carryFinishes, finishesOn, withFinish } from '../lib/walls/finishes';
 import { carryDimensions } from '../lib/dimensions';
@@ -47,7 +47,7 @@ import { effectiveScale,
   supplyWire,
   wireLength,
 } from '../lib/wiring';
-import type { BoxType, CircuitSetup, DetectionResult, Beam, Column, Dimension, El, ElKind, Floor, FloorDesign, LoadedProject, Look, Opening, PanelSetup, Pt, Texture, TileSetup, Wall, WindowType, WiringSettings } from '../types';
+import type { BoxType, CircuitSetup, DetectionResult, Beam, Column, Dimension, DoorType, El, ElKind, Floor, FloorDesign, LoadedProject, Look, Opening, PanelSetup, Pt, Texture, TileSetup, Wall, WindowType, WiringSettings } from '../types';
 
 /** How far a light may be from the wall that it moves to, in meters. */
 const WALL_REACH = 1;
@@ -361,7 +361,7 @@ export const useEditor = defineStore('editor', () => {
       const used = [...(d.finishes ?? []), ...(d.flooring ?? []), ...(d.ceilings ?? []), ...(d.ceilingSides ?? [])].map((x) => x.color);
       for (const color of [...used, ...(d.elements ?? []).map((x) => x.hatchColor)]) if (color) count.set(color, (count.get(color) ?? 0) + 1);
     }
-    for (const t of windowTypes.value) for (const color of new Set([t.inside, t.outside])) count.set(color, (count.get(color) ?? 0) + 1);
+    for (const t of [...windowTypes.value, ...doorTypes.value]) for (const color of new Set('frameInside' in t ? [t.inside, t.outside, t.frameInside, t.frameOutside] : [t.inside, t.outside])) count.set(color, (count.get(color) ?? 0) + 1);
     return [...count].sort((a, b) => b[1] - a[1]).map(([color]) => color).slice(0, 12);
   });
   /** From now on its texture belongs to the project as well, also when it leaves the library. */
@@ -538,16 +538,16 @@ export const useEditor = defineStore('editor', () => {
 
   // ---- undo / redo (per floor, snapshots of the design)
   /**
-   * A design as it was before a change, or after one that was undone. Window types belong to the whole project: those
-   * that the change touched are kept with it (null: there was none), and so are windows on other floors that it moved.
+   * A design as it was before a change, or after one that was undone. Types of windows and doors belong to the whole project:
+   * those that the change touched are kept with it (null: there was none), and so is what it moved on other floors.
    */
   interface Step {
     design: string;
-    types?: Record<string, WindowType | null>;
-    others?: Record<string, Record<string, WindowPlace>>;
+    types?: Record<string, { kind: TypeKind; type: AnyType | null }>;
+    others?: Record<string, Record<string, OpeningPlace>>;
   }
-  type WindowPlace = Pick<Opening, 'pos' | 'width' | 'height' | 'sill' | 'arch' | 'windowType'>;
-  const placeOf = ({ pos, width, height, sill, arch, windowType }: Opening): WindowPlace => ({ pos, width, height, sill, arch, windowType });
+  type OpeningPlace = Pick<Opening, 'type' | 'pos' | 'width' | 'height' | 'sill' | 'arch' | 'frame' | 'windowType' | 'doorType'>;
+  const placeOf = ({ type, pos, width, height, sill, arch, frame, windowType, doorType }: Opening): OpeningPlace => ({ type, pos, width, height, sill, arch, frame, windowType, doorType });
   const history = new Map<string, { undo: Step[]; redo: Step[] }>();
   function stacks() {
     const id = activeFloorId.value!;
@@ -575,18 +575,18 @@ export const useEditor = defineStore('editor', () => {
     const back: Step = { design: JSON.stringify(floor.value.design) };
     to.push(back);
     floor.value.design = JSON.parse(step.design);
-    restoreWindows(step, back);
+    restoreTypes(step, back);
     if (JSON.stringify(floor.value.design.anchor) !== anchor) lineUp(floor.value);
     else shareRisers(risers);
     // A wall face or an area stays selected if it is still there: colors and textures are tried out with undo.
-    if (selection.value?.type !== 'face' && !selectedArea.value && !selectedCeiling.value && !selectedSide.value && !selectedHatch.value && !isWindow(selection.value)) selection.value = null;
+    if (selection.value?.type !== 'face' && !selectedArea.value && !selectedCeiling.value && !selectedSide.value && !selectedHatch.value && !hasType(selection.value)) selection.value = null;
     linkingSwitchId.value = null;
     connectFromId.value = null;
     syncHistory();
     touch();
   }
-  /** A window that is there: its options are tried out with undo, too. */
-  const isWindow = (sel: Selection) => sel?.type === 'opening' && !!design.value?.openings.some((o) => o.id === sel.id && o.type === 'window');
+  /** A window or door that is there: its options are tried out with undo, too. */
+  const hasType = (sel: Selection) => sel?.type === 'opening' && !!design.value?.openings.some((o) => o.id === sel.id && kindOf(o));
   const undo = () => activeFloorId.value && !gestureFloor && restore(stacks().undo, stacks().redo);
   const redo = () => activeFloorId.value && !gestureFloor && restore(stacks().redo, stacks().undo);
 
@@ -606,7 +606,7 @@ export const useEditor = defineStore('editor', () => {
     const risers = riserKey();
     const before = shapesToKeep();
     fn(design.value);
-    settleWindows(floor.value!);
+    settleTypes(floor.value!);
     keepInAreas(before);
     shareRisers(risers);
     updateMotors(floor.value!);
@@ -651,7 +651,7 @@ export const useEditor = defineStore('editor', () => {
     if (!gestureFloor) return;
     touch(gestureFloor);
     if (gestureFloor === activeFloorId.value) {
-      settleWindows(floor.value!);
+      settleTypes(floor.value!);
       keepInAreas(gestureAreas);
       shareRisers(gestureRisers);
       updateMotors(floor.value!);
@@ -728,7 +728,7 @@ export const useEditor = defineStore('editor', () => {
     panels.value = [];
     front.value = null;
     history.clear();
-    lastWindowType.value = null;
+    lastTypes.window = lastTypes.door = null;
     planned.clear();
     const p = await api.getProject(id);
     const converted: string[] = [];
@@ -744,7 +744,7 @@ export const useEditor = defineStore('editor', () => {
     const ground = groundFloor(p);
     const ids = (f: Floor) => risersOf(f.design).map((r) => r.id).sort().join();
     for (const f of p.floors) if (ids(f) !== ids(ground) && putRisers(f.design, mapRisers(ground, f))) converted.push(f.id);
-    matchWindows();
+    matchTypes();
     const w = resolveWiring(p.settings.wiring);
     for (const f of project.value.floors) {
       const runs = () => f.design.wires.filter((x) => x.kind === 'switch').map((x) => x.id).join();
@@ -1116,14 +1116,15 @@ export const useEditor = defineStore('editor', () => {
     const o = design.value?.openings.find((x) => x.id === id);
     if (!o || o.type === type) return;
     const { flipSide } = facingIn({ ...o, type });
-    updateOpening(id, { type, flipSide, height: null, sill: null, arch: undefined, windowType: undefined });
+    updateOpening(id, { type, flipSide, height: null, sill: null, arch: undefined, frame: null, windowType: undefined, doorType: undefined });
   }
-  /** Returns its id. A window gets the type that was used last. */
+  /** Returns its id. A window or door gets the type that was used last. */
   function addOpening(opening: Omit<Opening, 'id'>) {
     const id = uid();
     mutate((d) => {
       const o: Opening = { id, ...opening };
-      if (o.type === 'window') Object.assign(o, sizeIn(newWindowType(), effectiveScale(floor.value!)));
+      const kind = kindOf(o);
+      if (kind) Object.assign(o, sizeFrom(kind, typeForNew(kind), effectiveScale(floor.value!)));
       d.openings.push(o);
     });
     return id;
@@ -1145,93 +1146,105 @@ export const useEditor = defineStore('editor', () => {
     updateOpening(id, { pos, width });
   }
 
-  // ---- types of windows: they belong to the project, and all windows of one are the same
+  // ---- types of windows and doors: they belong to the project, and all of one type are the same
   const windowTypes = computed(() => project.value?.settings.windows ?? []);
-  const lastWindowType = ref<string | null>(null);
-  /** For the next window: the type that was used last, or null when there is none yet. */
-  const nextWindowType = computed(() => windowTypes.value.find((t) => t.id === lastWindowType.value) ?? windowTypes.value[windowTypes.value.length - 1] ?? null);
-  /** What a window takes over from its type. scale: meters per plan unit. */
-  const sizeIn = (t: WindowType, scale: number) => ({ windowType: t.id, width: t.width / scale, height: t.height, arch: archOf(t) || undefined });
-  /** Every window of a type, on all floors. */
-  const windowsOf = (type: string) => (project.value?.floors ?? []).flatMap((f) => f.design.openings.filter((o) => o.type === 'window' && o.windowType === type).map((window) => ({ floor: f, window })));
+  const doorTypes = computed(() => project.value?.settings.doors ?? []);
+  const typesOf = (kind: TypeKind): AnyType[] => (kind === 'window' ? windowTypes.value : doorTypes.value);
+  function typeOf(o: Opening): AnyType | undefined {
+    const [kind, id] = [kindOf(o), typeIdOf(o)];
+    return kind && id ? typesOf(kind).find((t) => t.id === id) : undefined;
+  }
+  const lastTypes = reactive<Record<TypeKind, string | null>>({ window: null, door: null });
+  /** For the next one: the type that was used last, or null when there is none yet. */
+  const nextType = (kind: TypeKind): AnyType | null => typesOf(kind).find((t) => t.id === lastTypes[kind]) ?? typesOf(kind)[typesOf(kind).length - 1] ?? null;
+  interface Typed {
+    floor: Floor;
+    opening: Opening;
+  }
+  /** Every window or door of a type, on all floors. */
+  const usesOf = (type: string): Typed[] => (project.value?.floors ?? []).flatMap((f) => f.design.openings.filter((o) => typeIdOf(o) === type).map((opening) => ({ floor: f, opening })));
   /** Changes a type, adds it, or takes it away (null). step: of the undo list, that remembers how it was. */
-  function putWindowType(id: string, type: WindowType | null, step: Step | undefined = stacks().undo[stacks().undo.length - 1]) {
+  function putType(kind: TypeKind, id: string, type: AnyType | null, step: Step | undefined = stacks().undo[stacks().undo.length - 1]) {
     const p = project.value!;
-    const list = windowTypes.value;
-    if (step && !(id in (step.types ??= {}))) step.types[id] = JSON.parse(JSON.stringify(list.find((t) => t.id === id) ?? null));
-    const windows = !type ? list.filter((t) => t.id !== id) : list.some((t) => t.id === id) ? list.map((t) => (t.id === id ? type : t)) : [...list, type];
-    p.settings = { ...p.settings, windows };
+    const list = typesOf(kind);
+    if (step && !(id in (step.types ??= {}))) step.types[id] = { kind, type: copyOf(list.find((t) => t.id === id) ?? null) };
+    const types = !type ? list.filter((t) => t.id !== id) : list.some((t) => t.id === id) ? list.map((t) => (t.id === id ? type : t)) : [...list, type];
+    p.settings = { ...p.settings, [TYPE_KINDS[kind].key]: types };
     touchSettings();
   }
-  function newWindowType(from?: Omit<WindowType, 'id' | 'name'>): WindowType {
-    if (!from && nextWindowType.value) return nextWindowType.value;
-    const type = { ...JSON.parse(JSON.stringify(from ?? newWindow())), id: uid(), name: nextName(windowTypes.value) };
-    putWindowType(type.id, type);
-    lastWindowType.value = type.id;
+  const copyOf = <T>(x: T): T => JSON.parse(JSON.stringify(x));
+  const named = (kind: TypeKind, look: AnyLook) => ({ ...copyOf(look), id: uid(), name: nextName(kind, typesOf(kind)) }) as AnyType;
+  /** The type for one that is placed now. */
+  function typeForNew(kind: TypeKind): AnyType {
+    const known = nextType(kind);
+    if (known) return known;
+    const type = named(kind, freshLook(kind));
+    putType(kind, type.id, type);
+    lastTypes[kind] = type.id;
     return type;
   }
-  /** After a change to the plan: windows that got another width there. When all of a type did, it is the type that changes; else they get one of their own. */
-  function settleWindows(f: Floor, step?: Step) {
+  /** After a change to the plan: windows and doors that got another width there. When all of a type did, it is the type that changes; else they get one of their own. */
+  function settleTypes(f: Floor, step?: Step) {
     const scale = effectiveScale(f);
-    const changed = new Map<string, { type: WindowType; width: number; windows: Opening[] }>();
+    const changed = new Map<string, { kind: TypeKind; type: AnyType; width: number; openings: Opening[] }>();
     for (const o of f.design.openings) {
-      const type = typeOf(o, windowTypes.value);
-      if (!type || Math.abs(o.width * scale - type.width) < 5e-4) continue;
+      const [kind, type] = [kindOf(o), typeOf(o)];
+      if (!kind || !type || Math.abs(o.width * scale - type.width) < 5e-4) continue;
       const width = Math.round(o.width * scale * 1000) / 1000;
       const key = `${type.id} ${width}`;
       const known = changed.get(key);
-      if (known) known.windows.push(o);
-      else changed.set(key, { type, width, windows: [o] });
+      if (known) known.openings.push(o);
+      else changed.set(key, { kind, type, width, openings: [o] });
     }
-    for (const { type, width, windows } of changed.values()) {
-      if (windows.length === windowsOf(type.id).length) putWindowType(type.id, { ...type, width }, step);
-      else {
-        const own = { ...JSON.parse(JSON.stringify(type)), id: uid(), name: nextName(windowTypes.value), width };
-        putWindowType(own.id, own, step);
-        lastWindowType.value = own.id;
-        for (const o of windows) o.windowType = own.id;
-      }
-      for (const o of windows) o.arch = archOf({ ...type, width }) || undefined;
+    for (const { kind, type, width, openings } of changed.values()) {
+      const all = openings.length === usesOf(type.id).length;
+      const next = all ? { ...type, width } : { ...named(kind, type), width };
+      putType(kind, next.id, next, step);
+      if (!all) lastTypes[kind] = next.id;
+      // They keep the width that they have, to the last digit.
+      for (const o of openings) Object.assign(o, sizeFrom(kind, next, scale), { width: o.width });
     }
   }
-  /** Changes windows of a floor; the dimensions at them follow. */
+  /** Changes windows and doors of a floor; the dimensions at them follow. */
   function putOpenings(d: FloorDesign, openings: Opening[]) {
     const before = { ...d };
     d.openings = openings;
     if (d.dimensions) d.dimensions = carryDimensions(d.dimensions, before, d);
   }
-  /** Puts back the types and the windows on other floors that a step was about. back: remembers how they were until now. */
-  function restoreWindows(step: Step, back: Step) {
+  /** Puts back the types, and the windows and doors on other floors, that a step was about. back: remembers how they were until now. */
+  function restoreTypes(step: Step, back: Step) {
     const p = project.value!;
     for (const [id, places] of Object.entries(step.others ?? {})) {
       const f = p.floors.find((x) => x.id === id);
       if (!f) continue;
-      const was: Record<string, WindowPlace> = {};
+      const was: Record<string, OpeningPlace> = {};
       putOpenings(f.design, f.design.openings.map((o) => {
-        if (!places[o.id] || o.type !== 'window') return o;
+        const place = places[o.id];
+        if (!place || o.type !== place.type) return o;
         was[o.id] = placeOf(o);
-        return { ...o, ...places[o.id] };
+        return { ...o, ...place };
       }));
       (back.others ??= {})[id] = was;
       touch(id);
     }
-    for (const [id, type] of Object.entries(step.types ?? {})) {
-      const inUse = !type && windowsOf(id).length > 0;
-      putWindowType(id, inUse ? windowTypes.value.find((t) => t.id === id) ?? null : type, back);
+    for (const [id, { kind, type }] of Object.entries(step.types ?? {})) {
+      const inUse = !type && usesOf(id).length > 0;
+      putType(kind, id, inUse ? typesOf(kind).find((t) => t.id === id) ?? null : type, back);
     }
     // What is put back may be older than the last change to a type, made on another floor.
-    matchWindows();
+    matchTypes();
   }
-  /** Gives every window the size of its type, where that is not so. One whose type is gone becomes a plain one. */
-  function matchWindows() {
+  /** Gives every window and door the size of its type, where that is not so. One whose type is gone becomes a plain one. */
+  function matchTypes() {
     for (const f of project.value!.floors) {
       const scale = effectiveScale(f);
       let changed = false;
       const openings = f.design.openings.map((o) => {
-        if (o.type !== 'window' || !o.windowType) return o;
-        const type = typeOf(o, windowTypes.value);
-        const next = type ? sizeIn(type, scale) : { windowType: undefined, arch: undefined };
-        const same = type && Math.abs(o.width - type.width / scale) * scale < 5e-4 && openingHeight(o) === type.height && (o.arch || undefined) === (archOf(type) || undefined);
+        const kind = kindOf(o);
+        if (!kind || !typeIdOf(o)) return o;
+        const type = typeOf(o);
+        const next = type ? sizeFrom(kind, type, scale) : untyped(kind);
+        const same = type && Math.abs(o.width - next.width!) * scale < 5e-4 && openingHeight(o) === type.height && (o.arch || undefined) === next.arch && (kind !== 'door' || o.frame === next.frame);
         if (same) return o;
         changed = true;
         return { ...o, ...next };
@@ -1242,44 +1255,44 @@ export const useEditor = defineStore('editor', () => {
     }
   }
   /**
-   * Gives these windows this type, wherever they are, as one change on the active floor. Says so and changes nothing when
-   * one of them has no room for its size. sill: for all of them, in meters.
+   * Gives these windows or doors this type, wherever they are, as one change on the active floor. Says so and changes nothing
+   * when one of them has no room for its size. sill: for all of them, in meters. more: for each of them.
    */
-  function dressWindows(windows: { floor: Floor; window: Opening }[], type: WindowType, sill?: number): boolean {
+  function giveType(kind: TypeKind, uses: Typed[], type: AnyType, sill?: number, more?: Partial<Opening>): boolean {
     if (readOnly.value || !floor.value) return false;
+    const { one } = TYPE_KINDS[kind];
     const next = new Map<string, Opening[]>();
-    for (const { floor: f, window: o } of windows) {
+    for (const { floor: f, opening: o } of uses) {
       const scale = effectiveScale(f);
-      const size = sizeIn(type, scale);
+      const size = sizeFrom(kind, type, scale);
       const now = next.get(f.id) ?? f.design.openings;
       const at = placeOpenings([o], f.design.walls)[0];
       const where = f.id === activeFloorId.value ? '' : ` on ${f.name}`;
       const bottom = sill ?? openingSill(o);
       if (bottom + type.height > f.ceiling_height + 1e-6 && bottom + type.height > openingSill(o) + openingHeight(o) + 1e-6) {
-        flash(`A window${where} would be higher than the ceiling.`, 'error');
+        flash(`A ${one}${where} would be higher than the ceiling.`, 'error');
         return false;
       }
       let pos = o.pos;
       if (at && Math.abs(size.width - o.width) * scale > 5e-4) {
         const room = findRoom(at.seg, f.design.walls, now, (at.from + at.to) / 2, size.width, o.id);
         if (room === null) {
-          flash(`There is not enough free wall for that width around a window${where}.`, 'error');
+          flash(`There is not enough free wall for that width around a ${one}${where}.`, 'error');
           return false;
         }
         pos = room;
       }
-      next.set(f.id, now.map((x) => (x.id === o.id ? { ...x, ...size, pos, ...(sill !== undefined && { sill }) } : x)));
+      next.set(f.id, now.map((x) => (x.id === o.id ? { ...x, ...size, pos, ...(sill !== undefined && { sill }), ...more } : x)));
     }
     mutate((d) => {
       const step = stacks().undo[stacks().undo.length - 1];
-      putWindowType(type.id, type);
-      lastWindowType.value = type.id;
+      putType(kind, type.id, type);
+      lastTypes[kind] = type.id;
       for (const [id, openings] of next) {
         const own = id === activeFloorId.value;
-        const f = own ? floor.value! : project.value!.floors.find((x) => x.id === id)!;
-        const target = own ? d : f.design;
-        const changed = f.design.openings.filter((o, i) => JSON.stringify(placeOf(o)) !== JSON.stringify(placeOf(openings[i])));
-        if (!changed.length) continue;
+        const target = own ? d : project.value!.floors.find((x) => x.id === id)!.design;
+        const changed = target.openings.filter((o, i) => JSON.stringify(placeOf(o)) !== JSON.stringify(placeOf(openings[i])));
+        if (!changed.length && !(own && more)) continue;
         if (!own) (step.others ??= {})[id] = Object.fromEntries(changed.map((o) => [o.id, placeOf(o)]));
         putOpenings(target, openings);
         if (!own) touch(id);
@@ -1287,44 +1300,38 @@ export const useEditor = defineStore('editor', () => {
     });
     return true;
   }
-  const windowHere = (id: string) => design.value?.openings.find((o) => o.id === id && o.type === 'window');
-  /** What the type of a window starts from when it has none yet: its own size. */
-  const sizedLike = (o: Opening) => ({ ...newWindow(), layout: { opens: 'fixed' as const, glass: 'clear' as const }, width: Math.round(o.width * effectiveScale(floor.value!) * 1000) / 1000, height: openingHeight(o) });
-  /** Changes what a window looks like, together with all others of its type. sill: for all of them, too. */
-  function changeWindow(id: string, patch: Partial<Omit<WindowType, 'id'>>, sill?: number) {
-    const o = windowHere(id);
-    if (!o || readOnly.value) return false;
-    const type = typeOf(o, windowTypes.value);
-    if (type) return dressWindows(windowsOf(type.id), { ...type, ...patch }, sill);
-    return makeTyped(o, { ...sizedLike(o), ...patch }, sill);
+  const openingHere = (id: string) => design.value?.openings.find((o) => o.id === id);
+  /** Until it has a type, it did not matter which side of a window is inside. */
+  const facingOf = (o: Opening): Partial<Opening> => (typeOf(o) || o.type !== 'window' ? {} : { flipSide: facingIn(o).flipSide });
+  function giveOwnType(kind: TypeKind, o: Opening, look: AnyLook, sill?: number) {
+    return giveType(kind, [{ floor: floor.value!, opening: o }], named(kind, look), sill, facingOf(o));
   }
-  function makeTyped(o: Opening, look: Omit<WindowType, 'id' | 'name'>, sill?: number) {
-    const type = { ...JSON.parse(JSON.stringify(look)), id: uid(), name: nextName(windowTypes.value) } as WindowType;
-    const had = !!typeOf(o, windowTypes.value);
-    // Until now, it did not matter which side is inside.
-    const { flipSide } = had ? o : facingIn(o);
-    if (!dressWindows([{ floor: floor.value!, window: o }], type, sill)) return false;
-    if (flipSide !== o.flipSide) design.value!.openings = design.value!.openings.map((x) => (x.id === o.id ? { ...x, flipSide } : x));
-    return true;
+  /** Changes what a window or door looks like, together with all others of its type. sill: for all of them, too. */
+  function changeType(id: string, patch: Partial<Omit<WindowType, 'id'>> | Partial<Omit<DoorType, 'id'>>, sill?: number) {
+    const o = openingHere(id);
+    const kind = o && kindOf(o);
+    if (!kind || readOnly.value) return false;
+    const type = typeOf(o);
+    if (type) return giveType(kind, usesOf(type.id), { ...type, ...patch } as AnyType, sill);
+    return giveOwnType(kind, o, { ...lookFrom(o, o.width * effectiveScale(floor.value!)), ...patch } as AnyType, sill);
   }
-  /** Gives one window another type. */
-  function setWindowType(id: string, type: string) {
-    const o = windowHere(id);
-    const to = windowTypes.value.find((t) => t.id === type);
-    if (!o || !to || o.windowType === type) return;
-    const { flipSide } = typeOf(o, windowTypes.value) ? o : facingIn(o);
-    if (dressWindows([{ floor: floor.value!, window: o }], to) && flipSide !== o.flipSide) design.value!.openings = design.value!.openings.map((x) => (x.id === id ? { ...x, flipSide } : x));
+  /** Gives one window or door another type. */
+  function setType(id: string, type: string) {
+    const o = openingHere(id);
+    const kind = o && kindOf(o);
+    const to = kind && typesOf(kind).find((t) => t.id === type);
+    if (kind && to && typeIdOf(o) !== type) giveType(kind, [{ floor: floor.value!, opening: o }], to, undefined, facingOf(o));
   }
-  /** Gives one window a type of its own, that starts out the same. */
-  function separateWindow(id: string) {
-    const o = windowHere(id);
-    const type = o && typeOf(o, windowTypes.value);
-    if (o && type) makeTyped(o, type);
+  /** Gives one window or door a type of its own, that starts out the same. */
+  function separateType(id: string) {
+    const o = openingHere(id);
+    const [kind, type] = o ? [kindOf(o), typeOf(o)] : [];
+    if (o && kind && type) giveOwnType(kind, o, type);
   }
-  const unusedWindowTypes = computed(() => windowTypes.value.filter((t) => !windowsOf(t.id).length));
-  function removeUnusedWindowTypes() {
-    const gone = unusedWindowTypes.value;
-    if (gone.length) mutate(() => gone.forEach((t) => putWindowType(t.id, null)));
+  const unusedTypes = (kind: TypeKind) => typesOf(kind).filter((t) => !usesOf(t.id).length);
+  function removeUnusedTypes(kind: TypeKind) {
+    const gone = unusedTypes(kind);
+    if (gone.length) mutate(() => gone.forEach((t) => putType(kind, t.id, null)));
   }
 
   /** Puts a label on the plan; it names the area it is in. Returns its id. */
@@ -1382,10 +1389,10 @@ export const useEditor = defineStore('editor', () => {
     Object.assign(floor.value, patch);
     if ('scale' in patch) {
       lineUp(floor.value);
-      // Windows stay as they are drawn, so in meters they have other sizes now. What undo knows about types was measured with the old scale.
+      // Windows and doors stay as they are drawn, so in meters they have other sizes now. What undo knows about types was measured with the old scale.
       for (const h of history.values()) for (const step of [...h.undo, ...h.redo]) step.types = step.others = undefined;
       const before = JSON.stringify(floor.value.design.openings);
-      settleWindows(floor.value, { design: '' });
+      settleTypes(floor.value, { design: '' });
       if (JSON.stringify(floor.value.design.openings) !== before) touch();
     }
     return track(api.patchFloor(floor.value.id, patch));
@@ -1479,7 +1486,7 @@ export const useEditor = defineStore('editor', () => {
     project, readOnly, activeFloorId, showPlot, space, spaceFloorId, mode, tool, toolOpts, selection, linkingSwitchId, connectFromId, twinOfId, openPanels, frontPanel, frontBox, circuitId, groupId, notice, saveState, canUndo, canRedo, view, prefs,
     floor, design, areas, areasOf, facesOf, groundsIn, ceilings, ceilingsOf, hatchesOf, selectedArea, selectedFace, selectedCeiling, selectedSide, setSideLook, selectedHatch, setHatchColor, colors, setCeilingDrop, setCeilingThickness, below, wired, wiring, routes, routesOf, floorSummaries, throughRiser, selectedElement,
     showPanel, openPanel, closePanel, pickInBox, flash, load, flush, setFloor, setTool, setMode, setSpace, selectSurface, showFaceOnPlan, library, loadLibrary, textures, uploadTexture, changeTexture, removeTexture, finishesOf, setFinish, flooringOf, setFlooring, ceilingLooksOf, setCeilingLook, setShaft, setTiles, undo, redo, mutate, beginGesture, endGesture,
-    placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setWireOut, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addSeparatorPiece, finishSeparatorDrag, addColumn, addBeam, changeColumn, changeBeam, addDimension, setDimensionLength, facingIn, setOpeningType, addOpening, updateOpening, setOpeningWidth, windowTypes, nextWindowType, windowsOf, changeWindow, setWindowType, separateWindow, unusedWindowTypes, removeUnusedWindowTypes, addRoom, clearFloor, updateWiring,
+    placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setWireOut, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addSeparatorPiece, finishSeparatorDrag, addColumn, addBeam, changeColumn, changeBeam, addDimension, setDimensionLength, facingIn, setOpeningType, addOpening, updateOpening, setOpeningWidth, windowTypes, doorTypes, typesOf, typeOf, nextType, usesOf, changeType, setType, separateType, unusedTypes, removeUnusedTypes, addRoom, clearFloor, updateWiring,
     setAnchor, addFloor, deleteFloor, patchFloor, uploadPlan, uploadPlot, applyDetection, supplyWire,
   };
 });

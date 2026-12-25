@@ -19,6 +19,7 @@ import FacePaint from './FacePaint.vue';
 import HatchPanel from './HatchPanel.vue';
 import LengthInput from './LengthInput.vue';
 import MaterialsPanel from './MaterialsPanel.vue';
+import DoorPanel from './DoorPanel.vue';
 import WindowPanel from './WindowPanel.vue';
 import AppAlert from './ui/AppAlert.vue';
 import AppIcon from './ui/AppIcon.vue';
@@ -53,7 +54,7 @@ import {
 } from '../lib/wiring';
 import { MAX_SOCKETS, canBeWireOut, isFree, isWireOut, socketCount } from '../lib/elements';
 import { dist } from '../lib/geometry';
-import { doorFrame, openingHeight, openingSill, placeOpenings } from '../lib/walls/openings';
+import { openingHeight, openingSill, placeOpenings } from '../lib/walls/openings';
 import { structureAt } from '../lib/structure';
 import { elementsOn, faceSize } from '../lib/walls/faces';
 import { wallSegments } from '../lib/walls/model';
@@ -672,11 +673,12 @@ const LAYERS: [keyof typeof ed.view, string][] = [
       <h3>{{ OPENING_LABEL[selOpening.type] }}</h3>
       <ChoiceGroup label="Type" :options="OPENING_TYPES" :model-value="selOpening.type" @update:model-value="ed.setOpeningType(selOpening.id, $event)" />
       <WindowPanel v-if="selOpening.type === 'window'" :key="selOpening.id" :window="selOpening" />
+      <DoorPanel v-else-if="selOpening.type === 'door'" :key="selOpening.id" :door="selOpening" />
       <div v-else class="two">
         <LengthInput label="Width" :value="selOpening.width * scale" :min="0.2" :step="0.05" @change="setOpeningWidth" />
         <LengthInput label="Height" :value="openingHeight(selOpening)" :min="0.1" :step="0.05" @change="(m) => editOpening({ height: m && m > 0 ? m : null })" />
       </div>
-      <LengthInput v-if="selOpening.type === 'door'" label="Frame on each side" :value="doorFrame(selOpening, scale) * scale" :min="0" :step="0.01" @change="(m) => editOpening({ frame: m !== null && m >= 0 ? m : null })" />
+
       <LengthInput v-if="selOpening.type === 'window'" label="Sill height" title="Of this window only" :value="openingSill(selOpening)" :min="0" :step="0.05" @change="(m) => editOpening({ sill: m !== null && m >= 0 ? m : null })" />
       <AppAlert v-if="openingSill(selOpening) + openingHeight(selOpening) > floor.ceiling_height" tone="danger">Higher than the ceiling ({{ len(floor.ceiling_height) }}).</AppAlert>
       <AppAlert v-else-if="openingMeets.beam && openingSill(selOpening) + openingHeight(selOpening) > floor.ceiling_height - openingMeets.beam + 1e-6" tone="danger">Higher than the underside of the beam above it ({{ len(floor.ceiling_height - openingMeets.beam) }}).</AppAlert>
@@ -686,12 +688,12 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         <input type="checkbox" :checked="!selOpening.manual" @change="(e) => editOpening({ manual: !(e.target as HTMLInputElement).checked || undefined })" /><span>Automatic<small>Needs power.</small></span>
       </label>
       <dl class="values">
-        <div v-if="selOpening.type === 'door'"><dt>{{ selOpening.width * scale > 1.4 ? 'Both leaves' : 'Leaf' }}</dt><dd>{{ len((selOpening.width - 2 * doorFrame(selOpening, scale)) * scale) }}</dd></div>
+
         <div><dt>To wall ends</dt><dd>{{ openingGaps }}</dd></div>
       </dl>
-      <div class="buttons">
+      <div v-if="selOpening.type !== 'door'" class="buttons">
         <button type="button" class="btn small" @click="editOpening({ flipSide: !selOpening.flipSide })">{{ selOpening.type === 'window' ? 'Swap inside and outside' : 'Flip side' }}</button>
-        <button v-if="selOpening.type === 'window' ? false : selOpening.type === 'door' ? selOpening.width * scale <= 1.4 : !selOpening.manual" type="button" class="btn small" @click="editOpening({ flipHinge: !selOpening.flipHinge })">{{ selOpening.type === 'door' ? 'Flip hinge' : 'Motor at other end' }}</button>
+        <button v-if="selOpening.type === 'roller' && !selOpening.manual" type="button" class="btn small" @click="editOpening({ flipHinge: !selOpening.flipHinge })">Motor at other end</button>
       </div>
       <p class="hint how">Drag it along the wall or onto another wall; drag an edge to resize.</p>
       <div class="buttons"><button type="button" class="btn small quiet danger" @click="ed.removeSelection()">Delete</button></div>
