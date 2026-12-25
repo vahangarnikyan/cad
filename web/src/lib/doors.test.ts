@@ -93,10 +93,11 @@ describe('doors in space', () => {
   const room = (o: Opening): Floor => ({ id: 'f', idx: 0, name: 'f', ceiling_height: 2.7, scale: 0.01, design: { walls: [box()], openings: [o], rooms: [], elements: [], wires: [] } }) as unknown as Floor;
   const across = (p: { y: number; angle: number }, z: number) => p.y + Math.cos(p.angle) * z;
   const colored = type({ inside: '#ff0000', outside: '#0000ff' });
-  it('are drawn once: plain ones as before, and those with a type in parts', () => {
+  it('are drawn once; plain ones in their old color, without a handle or trim', () => {
     expect(openingSolids(room(door()))).toEqual([]);
     const plain = room(door({ doorType: undefined }));
-    expect([openingSolids(plain).length, doorPlates(plain, [type()])]).toEqual([3, []]);
+    expect(openingSolids(plain)).toEqual([]);
+    expect(new Set(doorPlates(plain, [type()]).map((p) => p.color))).toEqual(new Set(['#e0a06a']));
   });
   it('have the leaf at the side that they open to, in its color', () => {
     for (const flipSide of [false, true]) {

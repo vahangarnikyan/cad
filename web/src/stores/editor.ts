@@ -58,6 +58,8 @@ export type Mode = 'plan' | 'ceiling' | 'wiring';
 export const SEPARATORS = { separator: 'separators', ceilingSeparator: 'ceilingSeparators' } as const;
 export type SeparatorKind = keyof typeof SEPARATORS;
 /** For a wall: seg is the segment that was clicked, point a selected point of the polyline. For an area, a part of the ceiling or a face (one side of a wall, in 3D): id is its key. */
+/** Those that also work in 3D. */
+const OPENING_TOOLS: Tool[] = ['door', 'window', 'roller'];
 export type Selection = { type: 'face' | 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator' | 'column' | 'beam' | 'ceiling' | 'ceilingSide' | 'hatch' | 'ceilingSeparator' | 'dimension'; id: string; seg?: number; point?: number } | null;
 
 /** A panel in the sidebar that can be closed. id: the element it is about. */
@@ -586,7 +588,7 @@ export const useEditor = defineStore('editor', () => {
     touch();
   }
   /** A window or door that is there: its options are tried out with undo, too. */
-  const hasType = (sel: Selection) => sel?.type === 'opening' && !!design.value?.openings.some((o) => o.id === sel.id && kindOf(o));
+  const hasType = (sel: Selection) => sel?.type === 'opening' && !!design.value?.openings.some((o) => o.id === sel.id && (kindOf(o) || space.value));
   const undo = () => activeFloorId.value && !gestureFloor && restore(stacks().undo, stacks().redo);
   const redo = () => activeFloorId.value && !gestureFloor && restore(stacks().redo, stacks().undo);
 
@@ -729,6 +731,7 @@ export const useEditor = defineStore('editor', () => {
     front.value = null;
     history.clear();
     lastTypes.window = lastTypes.door = null;
+    openDoors(false);
     planned.clear();
     const p = await api.getProject(id);
     const converted: string[] = [];
@@ -772,8 +775,8 @@ export const useEditor = defineStore('editor', () => {
   }
   function setTool(t: Tool) {
     if (readOnly.value && t !== 'select' && t !== 'ruler') return;
-    // Tools work on the plan.
-    if (t !== 'select') space.value = false;
+    // Tools work on the plan; doors and windows can be placed in 3D as well.
+    if (t !== 'select' && !(space.value && OPENING_TOOLS.includes(t))) space.value = false;
     tool.value = t;
     twinOfId.value = null;
     linkingSwitchId.value = null;
@@ -781,17 +784,18 @@ export const useEditor = defineStore('editor', () => {
     if (t !== 'select') selection.value = null;
   }
   function setSpace(on: boolean) {
-    if (on) {
-      setTool('select');
-      selection.value = null;
-    }
+    if (on === space.value) return;
+    setTool('select');
+    if (on) selection.value = null;
+    // Doors and windows are changed in 1 · Plan there.
+    if (!on && selection.value?.type === 'opening' && mode.value !== 'plan') selection.value = null;
     if (!on && (selection.value?.type === 'face' || selection.value?.type === 'ceilingSide')) selection.value = null;
     space.value = on;
   }
-  /** Selects a wall face, the floor of an area, a part of the ceiling, an upright face of it or an access door in 3D, on whichever floor it is; what is shown there stays. Null for none. */
-  function selectSurface(at: { type: 'face' | 'area' | 'ceiling' | 'ceilingSide' | 'hatch'; floor: string; key: string } | null) {
+  /** Selects a wall face, the floor of an area, a part of the ceiling, an upright face of it, an access door, or a door or window in 3D, on whichever floor it is; what is shown there stays. Null for none. */
+  function selectSurface(at: { type: 'face' | 'area' | 'ceiling' | 'ceilingSide' | 'hatch' | 'opening'; floor: string; key: string } | null) {
     if (!at) {
-      if (selection.value?.type === 'face' || selectedArea.value || selectedCeiling.value || selectedSide.value || selectedHatch.value) selection.value = null;
+      if (selection.value?.type === 'face' || selection.value?.type === 'opening' || selectedArea.value || selectedCeiling.value || selectedSide.value || selectedHatch.value) selection.value = null;
       return;
     }
     const shown = spaceFloorId.value;
@@ -809,12 +813,38 @@ export const useEditor = defineStore('editor', () => {
     setMode('plan');
     selection.value = design.value!.columns?.some((c) => c.id === seg.wall.id) ? { type: 'column', id: seg.wall.id } : { type: 'wall', id: seg.wall.id, seg: seg.index };
   }
+  /** Goes to the plan with the selected door or window still selected. */
+  function showOpeningOnPlan() {
+    const at = selection.value;
+    if (at?.type !== 'opening') return;
+    setSpace(false);
+    setMode('plan');
+    selection.value = at;
+  }
+  /** In 3D: puts a door or window on a floor that may not be the active one, and selects it. The tool stays, for the next one. */
+  function placeInSpace(floorId: string, opening: Omit<Opening, 'id'>) {
+    if (readOnly.value) return;
+    const [shown, now] = [spaceFloorId.value, tool.value];
+    if (floorId !== activeFloorId.value) setFloor(floorId);
+    spaceFloorId.value = shown;
+    tool.value = now;
+    selection.value = { type: 'opening', id: addOpening(facingIn(opening)) };
+  }
+  /** Doors that are shown open in 3D: all of them, or none, except these. Only for looking, so not part of the project. */
+  const doorsOpen = ref(false);
+  const otherDoors = ref<string[]>([]);
+  const isDoorOpen = (id: string) => doorsOpen.value !== otherDoors.value.includes(id);
+  function openDoors(on: boolean) {
+    doorsOpen.value = on;
+    otherDoors.value = [];
+  }
+  const toggleDoor = (id: string) => void (otherDoors.value = otherDoors.value.includes(id) ? otherDoors.value.filter((x) => x !== id) : [...otherDoors.value, id]);
   function setMode(m: Mode) {
     mode.value = m;
     front.value = null;
     setTool('select');
-    // In 3D, wall faces, areas and ceilings are there in all of them.
-    if (selection.value?.type !== 'face' && !(space.value && (selectedArea.value || selectedCeiling.value || selectedSide.value || selectedHatch.value))) selection.value = null;
+    // In 3D, wall faces, areas, ceilings, doors and windows are there in all of them.
+    if (selection.value?.type !== 'face' && !(space.value && (selection.value?.type === 'opening' ||selectedArea.value || selectedCeiling.value || selectedSide.value || selectedHatch.value))) selection.value = null;
   }
 
   // ---- wiring edits
@@ -1183,22 +1213,22 @@ export const useEditor = defineStore('editor', () => {
     lastTypes[kind] = type.id;
     return type;
   }
-  /** After a change to the plan: windows and doors that got another width there. When all of a type did, it is the type that changes; else they get one of their own. */
+  /** After a change to the plan or in 3D: windows and doors that got another size there. When all of a type did, it is the type that changes; else they get one of their own. */
   function settleTypes(f: Floor, step?: Step) {
     const scale = effectiveScale(f);
-    const changed = new Map<string, { kind: TypeKind; type: AnyType; width: number; openings: Opening[] }>();
+    const changed = new Map<string, { kind: TypeKind; type: AnyType; width: number; height: number; openings: Opening[] }>();
     for (const o of f.design.openings) {
       const [kind, type] = [kindOf(o), typeOf(o)];
-      if (!kind || !type || Math.abs(o.width * scale - type.width) < 5e-4) continue;
-      const width = Math.round(o.width * scale * 1000) / 1000;
-      const key = `${type.id} ${width}`;
+      if (!kind || !type || (Math.abs(o.width * scale - type.width) < 5e-4 && Math.abs(openingHeight(o) - type.height) < 5e-4)) continue;
+      const [width, height] = [Math.round(o.width * scale * 1000) / 1000, openingHeight(o)];
+      const key = `${type.id} ${width} ${height}`;
       const known = changed.get(key);
       if (known) known.openings.push(o);
-      else changed.set(key, { kind, type, width, openings: [o] });
+      else changed.set(key, { kind, type, width, height, openings: [o] });
     }
-    for (const { kind, type, width, openings } of changed.values()) {
+    for (const { kind, type, width, height, openings } of changed.values()) {
       const all = openings.length === usesOf(type.id).length;
-      const next = all ? { ...type, width } : { ...named(kind, type), width };
+      const next = { ...(all ? type : named(kind, type)), width, height };
       putType(kind, next.id, next, step);
       if (!all) lastTypes[kind] = next.id;
       // They keep the width that they have, to the last digit.
@@ -1485,7 +1515,7 @@ export const useEditor = defineStore('editor', () => {
   return {
     project, readOnly, activeFloorId, showPlot, space, spaceFloorId, mode, tool, toolOpts, selection, linkingSwitchId, connectFromId, twinOfId, openPanels, frontPanel, frontBox, circuitId, groupId, notice, saveState, canUndo, canRedo, view, prefs,
     floor, design, areas, areasOf, facesOf, groundsIn, ceilings, ceilingsOf, hatchesOf, selectedArea, selectedFace, selectedCeiling, selectedSide, setSideLook, selectedHatch, setHatchColor, colors, setCeilingDrop, setCeilingThickness, below, wired, wiring, routes, routesOf, floorSummaries, throughRiser, selectedElement,
-    showPanel, openPanel, closePanel, pickInBox, flash, load, flush, setFloor, setTool, setMode, setSpace, selectSurface, showFaceOnPlan, library, loadLibrary, textures, uploadTexture, changeTexture, removeTexture, finishesOf, setFinish, flooringOf, setFlooring, ceilingLooksOf, setCeilingLook, setShaft, setTiles, undo, redo, mutate, beginGesture, endGesture,
+    showPanel, openPanel, closePanel, pickInBox, flash, load, flush, setFloor, setTool, setMode, setSpace, showOpeningOnPlan, placeInSpace, doorsOpen, isDoorOpen, openDoors, toggleDoor, selectSurface, showFaceOnPlan, library, loadLibrary, textures, uploadTexture, changeTexture, removeTexture, finishesOf, setFinish, flooringOf, setFlooring, ceilingLooksOf, setCeilingLook, setShaft, setTiles, undo, redo, mutate, beginGesture, endGesture,
     placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setWireOut, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addSeparatorPiece, finishSeparatorDrag, addColumn, addBeam, changeColumn, changeBeam, addDimension, setDimensionLength, facingIn, setOpeningType, addOpening, updateOpening, setOpeningWidth, windowTypes, doorTypes, typesOf, typeOf, nextType, usesOf, changeType, setType, separateType, unusedTypes, removeUnusedTypes, addRoom, clearFloor, updateWiring,
     setAnchor, addFloor, deleteFloor, patchFloor, uploadPlan, uploadPlot, applyDetection, supplyWire,
   };

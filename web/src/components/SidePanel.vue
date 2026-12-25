@@ -54,6 +54,7 @@ import {
 } from '../lib/wiring';
 import { MAX_SOCKETS, canBeWireOut, isFree, isWireOut, socketCount } from '../lib/elements';
 import { dist } from '../lib/geometry';
+import { doorTypeOf } from '../lib/doors';
 import { openingHeight, openingSill, placeOpenings } from '../lib/walls/openings';
 import { structureAt } from '../lib/structure';
 import { elementsOn, faceSize } from '../lib/walls/faces';
@@ -280,6 +281,7 @@ function nameArea(area: Area, e: Event) {
   if (name) ed.selection = { type: 'room', id: ed.addRoom(name, area.at) };
 }
 const selOpening = computed(() => (ed.selection?.type === 'opening' ? design.value.openings.find((x) => x.id === ed.selection!.id) : undefined));
+const canOpen = computed(() => selOpening.value?.type === 'door' && doorTypeOf(selOpening.value, ed.doorTypes)?.opens !== 'passage');
 const openingAt = computed(() => (selOpening.value ? placeOpenings([selOpening.value], design.value.walls)[0] : undefined));
 const openingGaps = computed(() => {
   const at = openingAt.value;
@@ -695,7 +697,12 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         <button type="button" class="btn small" @click="editOpening({ flipSide: !selOpening.flipSide })">{{ selOpening.type === 'window' ? 'Swap inside and outside' : 'Flip side' }}</button>
         <button v-if="selOpening.type === 'roller' && !selOpening.manual" type="button" class="btn small" @click="editOpening({ flipHinge: !selOpening.flipHinge })">Motor at other end</button>
       </div>
-      <p class="hint how">Drag it along the wall or onto another wall; drag an edge to resize.</p>
+      <p v-if="!ed.space" class="hint how">Drag it along the wall or onto another wall; drag an edge to resize.</p>
+      <p v-else-if="!ed.readOnly" class="hint how">Drag it along the wall or onto another wall{{ selOpening.type === 'window' ? ', or up and down' : '' }}; drag a dot to resize.</p>
+      <div v-if="ed.space && !ed.readOnly" class="buttons">
+        <button v-if="canOpen" type="button" class="btn small" title="Only shown here: this is not part of the project" @click="ed.toggleDoor(selOpening.id)">{{ ed.isDoorOpen(selOpening.id) ? 'Close door' : 'Open door' }}</button>
+        <button type="button" class="btn small" @click="ed.showOpeningOnPlan()">Show on plan</button>
+      </div>
       <div class="buttons"><button type="button" class="btn small quiet danger" @click="ed.removeSelection()">Delete</button></div>
     </section>
 
@@ -729,7 +736,11 @@ const LAYERS: [keyof typeof ed.view, string][] = [
     </section>
     </fieldset>
     <!-- Ways to other places stay when nothing can be changed. -->
-    <div v-if="ed.readOnly && el?.kind === 'main_box'" class="panel"><button type="button" class="btn small block" @click="ed.openPanel('main_box', el.id)">Show breakers</button></div>
+    <div v-if="ed.readOnly && ed.space && selOpening" class="panel buttons">
+      <button v-if="canOpen" type="button" class="btn small" @click="ed.toggleDoor(selOpening.id)">{{ ed.isDoorOpen(selOpening.id) ? 'Close door' : 'Open door' }}</button>
+      <button type="button" class="btn small" @click="ed.showOpeningOnPlan()">Show on plan</button>
+    </div>
+    <div v-else-if="ed.readOnly && el?.kind === 'main_box'" class="panel"><button type="button" class="btn small block" @click="ed.openPanel('main_box', el.id)">Show breakers</button></div>
     <div v-else-if="ed.readOnly && selWire?.through?.leg" class="panel"><button type="button" class="btn small block" @click="ed.setFloor(selWire.through.leg.floor)">Open {{ through?.start.name }}</button></div>
     </template>
 

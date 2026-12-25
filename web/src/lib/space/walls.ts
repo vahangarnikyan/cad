@@ -1,12 +1,13 @@
 import type { DoorType, Floor, Opening, Pt, WindowType } from '../../types';
-import { boxPoints, doorShape, doorTypeOf, isMirrored } from '../doors';
+import { PLAIN_DOOR, boxPoints, doorShape, doorTypeOf, isMirrored } from '../doors';
 import { archSteps, archAt } from '../arch';
 import { region, sizeOf, without, type Region } from '../regions';
 import { beamShapes, columnRegions, underBeams } from '../structure';
 import { buildJoints, wallOutlines } from '../walls/joints';
-import { doorFrame, openingArch, openingHeight, openingSill, placeOpenings, type PlacedOpening } from '../walls/openings';
+import { openingArch, openingHeight, openingSill, placeOpenings, type PlacedOpening } from '../walls/openings';
 import { effectiveScale } from '../wiring';
-import { typeIdOf } from '../openingTypes';
+import { lookFrom, typeIdOf } from '../openingTypes';
+import { leafMoves, type LeafMove } from './leaves';
 import { GLASS_COLOR, shapeOf, typeOf } from '../windows';
 import { toMeters, type Plate, type Prism, type Solid } from './place';
 
@@ -33,13 +34,15 @@ export function wallPrisms(floor: Floor): Prism[] {
   const out: Prism[] = [];
   const columns = columnRegions(floor.design.columns);
   const beams = beamShapes(floor.design.beams);
+  let wall = '';
   const add = (part: Pt[], from: number, to: number) => {
     if (part.length < 3) return;
-    for (const piece of underBeams(region(part), columns, beams)) addPrism(out, piece.region, scale, from, Math.min(to, top - piece.depth));
+    for (const piece of underBeams(region(part), columns, beams)) addPrism(out, piece.region, scale, from, Math.min(to, top - piece.depth), wall);
   };
   for (const { seg, points } of wallOutlines(buildJoints(walls))) {
     const length = Math.hypot(seg.b.x - seg.a.x, seg.b.y - seg.a.y);
     if (!length) continue;
+    wall = `${seg.wall.id}:${seg.index}`;
     const dir = { x: (seg.b.x - seg.a.x) / length, y: (seg.b.y - seg.a.y) / length };
     const start = seg.a.x * dir.x + seg.a.y * dir.y;
     const after = (outline: Pt[], d: number) => clip(outline, dir, start + d);
@@ -63,10 +66,10 @@ export function wallPrisms(floor: Floor): Prism[] {
   return out;
 }
 
-function addPrism(out: Prism[], { outline, holes }: Region, scale: number, from: number, to: number) {
+function addPrism(out: Prism[], { outline, holes }: Region, scale: number, from: number, to: number, wall?: string) {
   if (to - from <= THIN || sizeOf([{ outline, holes }]) * scale ** 2 <= THIN) return;
   const meters = (ring: Pt[]) => ring.map((p) => toMeters(p, scale));
-  out.push({ outline: meters(outline), ...(holes.length && { holes: holes.map(meters) }), from, to });
+  out.push({ outline: meters(outline), ...(holes.length && { holes: holes.map(meters) }), from, to, ...(wall && { wall }) });
 }
 
 /** Columns from the floor to the slab, and the beams between them. */
@@ -118,9 +121,10 @@ export function wallArches(floor: Floor): Omit<Plate, 'color'>[] {
     if (arch.rise <= THIN) return [];
     const curve = archSteps(width, arch.rise).map((x) => ({ x, y: archAt(arch, x) }));
     const half = (curve.length - 1) / 2;
+    const wall = `${o.seg.wall.id}:${o.seg.index}`;
     return [
-      { ...at, outline: [...curve.slice(0, half + 1), { x: 0, y: height }], from: -depth / 2, to: depth / 2 },
-      { ...at, outline: [...curve.slice(half), { x: width, y: height }], from: -depth / 2, to: depth / 2 },
+      { ...at, wall, outline: [...curve.slice(0, half + 1), { x: 0, y: height }], from: -depth / 2, to: depth / 2 },
+      { ...at, wall, outline: [...curve.slice(half), { x: width, y: height }], from: -depth / 2, to: depth / 2 },
     ];
   });
 }
@@ -139,7 +143,7 @@ export function windowPlates(floor: Floor, types: WindowType[] | undefined): Pla
     if (!spot) return [];
     const { width, height, depth, at } = spot;
     const { outline, sections } = shapeOf(o.opening, types, width, height);
-    const plate = (color: string, outline: Pt[], from: number, to: number, holes?: Pt[][], opacity?: number): Plate => ({ ...at, color, outline, from, to, ...(holes && { holes }), ...(opacity && { opacity }) });
+    const plate = (color: string, outline: Pt[], from: number, to: number, holes?: Pt[][], opacity?: number): Plate => ({ ...at, opening: o.opening.id, color, outline, from, to, ...(holes && { holes }), ...(opacity && { opacity }) });
     /** Its two halves, each in its own color. */
     const both = (outline: Pt[], from: number, to: number, holes?: Pt[][]) => [plate(type.outside, outline, from, 0, holes), plate(type.inside, outline, 0, to, holes)];
     const box = (x1: number, x2: number, y1: number, y2: number): Pt[] => [{ x: x1, y: y1 }, { x: x2, y: y1 }, { x: x2, y: y2 }, { x: x1, y: y2 }];
@@ -166,19 +170,29 @@ export function windowPlates(floor: Floor, types: WindowType[] | undefined): Pla
 
 /** How thick a leaf is, and how far trim comes out of the wall, in meters. */
 const DOOR = { leaf: 0.04, trim: 0.015, glass: 0.006, sunk: 0.01 };
-/** Doors with a type, closed: frames, trim, leaves with what is set in them, handles, and what is fixed around them. */
-export function doorPlates(floor: Floor, types: DoorType[] | undefined): Plate[] {
+/** What a door is made of when it is closed: frame, trim, leaves with what is set in them, handles, and what is fixed around them. */
+export interface DoorParts {
+  opening: string;
+  at: Pick<Plate, 'x' | 'y' | 'z' | 'angle'>;
+  plates: Plate[];
+  /** By leaf, how it opens; null for a fixed one. */
+  moves: (LeafMove | null)[];
+}
+export const doorPlates = (floor: Floor, types: DoorType[] | undefined): Plate[] => doorParts(floor, types).flatMap((d) => d.plates);
+/** All doors; one without a type as plain as it always was. */
+export function doorParts(floor: Floor, types: DoorType[] | undefined): DoorParts[] {
   const scale = effectiveScale(floor);
-  return placed(floor, (o) => o.type === 'door').flatMap((o): Plate[] => {
-    const type = doorTypeOf(o.opening, types);
-    const spot = type && spotOf(o, scale, floor.ceiling_height);
+  return placed(floor, (o) => o.type === 'door').flatMap((o): DoorParts[] => {
+    const type = doorTypeOf(o.opening, types) ?? ({ ...lookFrom(o.opening, o.width * scale), ...PLAIN_DOOR } as DoorType);
+    const spot = spotOf(o, scale, floor.ceiling_height);
     if (!spot) return [];
     const { width, height, depth, at } = spot;
     const shape = doorShape(type, width, height, openingArch(o.opening, width, height), floor.ceiling_height - at.z);
     const mirrored = isMirrored(o.opening);
     const seen = (points: Pt[]) => (mirrored ? points.map((p) => ({ x: width - p.x, y: p.y })) : points);
     const out: Plate[] = [];
-    const plate = (color: string, outline: Pt[], from: number, to: number, holes: Pt[][] = [], opacity?: number) => void out.push({ ...at, color, outline: seen(outline), from, to, ...(holes.length && { holes: holes.map(seen) }), ...(opacity && { opacity }) });
+    let leaf: number | undefined;
+    const plate = (color: string, outline: Pt[], from: number, to: number, holes: Pt[][] = [], opacity?: number) => void out.push({ ...at, opening: o.opening.id, ...(leaf !== undefined && { leaf }), color, outline: seen(outline), from, to, ...(holes.length && { holes: holes.map(seen) }), ...(opacity && { opacity }) });
     /** In two halves, each in the color of its side. */
     const both = (front: string, back: string, outline: Pt[], from: number, to: number, holes?: Pt[][]) => {
       plate(back, outline, from, (from + to) / 2, holes);
@@ -199,9 +213,11 @@ export function doorPlates(floor: Floor, types: DoorType[] | undefined): Plate[]
     if (shape.threshold) plate('#8f989c', boxPoints(shape.threshold), -half, half);
     const before = half + (type.trim ? DOOR.trim : 0) + 0.008 + DOOR.leaf / 2;
     if (shape.rail) plate('#8f989c', boxPoints(shape.rail), before - 0.01, before + 0.01);
-    for (const l of shape.leaves) {
+    const thick = type.opens === 'patio' ? 0.018 : DOOR.leaf / 2;
+    const moves = leafMoves(shape, mirrored, plane, thick);
+    for (const [i, l] of shape.leaves.entries()) {
+      leaf = moves[i] ? i : undefined;
       const mid = type.opens === 'slide' ? before : plane + l.track * 0.021;
-      const thick = type.opens === 'patio' ? 0.018 : DOOR.leaf / 2;
       if (!l.allGlass) both(type.inside, type.outside, l.outline, mid - thick, mid + thick, l.panes.map((p) => p.outline));
       for (const p of l.panes) {
         if (p.glass) plate(glass.color, p.outline, mid - DOOR.glass, mid + DOOR.glass, [], glass.opacity);
@@ -209,27 +225,28 @@ export function doorPlates(floor: Floor, types: DoorType[] | undefined): Plate[]
       }
       for (const b of l.bars) both(type.inside, type.outside, b, mid - 0.012, mid + 0.012);
       if (l.handle) {
-        const [from, to] = l.allGlass ? [DOOR.glass, DOOR.glass + 0.045] : [thick, thick + 0.045];
-        plate('#8f989c', boxPoints(l.handle), mid + from, mid + to);
-        // Behind a leaf in front of the wall there is only room for a flat grip.
-        plate('#8f989c', boxPoints(l.handle), mid - (type.opens === 'slide' ? from + 0.005 : to), mid - from);
+        const from = l.allGlass ? DOOR.glass : thick;
+        const [flat, grip] = [from + 0.005, from + 0.045];
+        // Where a leaf goes past a wall or another one, or into the wall, there is only room for a flat grip.
+        plate('#8f989c', boxPoints(l.handle), mid + from, mid + (type.opens === 'pocket' ? flat : grip));
+        plate('#8f989c', boxPoints(l.handle), mid - (l.hinge ? grip : flat), mid - from);
       }
     }
-    return out;
+    return [{ opening: o.opening.id, at, plates: out, moves }];
   });
 }
 
-const COLOR = { door: '#e0a06a', window: '#6cb8ee', roller: '#e38bb5' };
+const COLOR = { window: '#6cb8ee', roller: '#e38bb5' };
 const LEAF = 0.04;
 const GLASS = 0.02;
 /** Frame of a window, and depth of the box with a rolled-up curtain, in meters. */
 const WINDOW_FRAME = 0.05;
 const ROLL = 0.3;
 
-/** Doors and windows without a type, and roller doors, closed. */
+/** Windows without a type, and roller doors, closed. */
 export function openingSolids(floor: Floor): Solid[] {
   const scale = effectiveScale(floor);
-  return placeOpenings(floor.design.openings.filter((o) => !typeIdOf(o)), floor.design.walls).flatMap((o) => fill(o, scale, floor.ceiling_height));
+  return placeOpenings(floor.design.openings.filter((o) => o.type !== 'door' && !typeIdOf(o)), floor.design.walls).flatMap((o) => fill(o, scale, floor.ceiling_height));
 }
 function fill({ opening, seg, mid, width: drawn }: PlacedOpening, scale: number, ceiling: number): Solid[] {
   const width = drawn * scale;
@@ -248,16 +265,14 @@ function fill({ opening, seg, mid, width: drawn }: PlacedOpening, scale: number,
     z,
     angle,
     size,
-    color: COLOR[opening.type],
+    color: opening.type === 'window' ? COLOR.window : COLOR.roller,
+    opening: opening.id,
     ...(glass && { glass }),
   });
   const height = to - from;
   const z = from + height / 2;
   const frameOf = (thick: number, deep: number) => [part((thick - width) / 2, 0, z, [thick, deep, height]), part((width - thick) / 2, 0, z, [thick, deep, height])];
-  if (opening.type === 'door') {
-    const frame = doorFrame(opening, scale, drawn) * scale;
-    return [...(frame > THIN ? frameOf(frame, depth) : []), part(0, 0, z, [width - 2 * frame, LEAF, height])];
-  }
+
   if (opening.type === 'window') {
     const frame = Math.min(WINDOW_FRAME, width / 4, height / 4);
     const rail = (at: number) => part(0, 0, at, [width - 2 * frame, WINDOW_FRAME, frame]);

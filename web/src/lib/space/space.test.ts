@@ -7,7 +7,7 @@ import { spaceCables } from './cables';
 import { elementSolids } from './elements';
 import { floorOffset, type Prism } from './place';
 import { slabPrisms } from './slabs';
-import { openingSolids, wallPrisms } from './walls';
+import { doorPlates, openingSolids, wallPrisms } from './walls';
 
 /** 1 plan unit is 1 cm. */
 const floor = (id: string, idx: number, design: Partial<Floor['design']> = {}, more: Partial<Floor> = {}): Floor =>
@@ -38,7 +38,7 @@ describe('walls in space', () => {
     for (const height of [3, 5]) {
       const f = straight(opening('door', { height }));
       expect(pieces(wallPrisms(f))).toEqual([[0, 1.5, 0, 3], [2.5, 4, 0, 3]]);
-      expect(Math.max(...openingSolids(f).map((s) => s.z + s.size[2] / 2))).toBeCloseTo(3);
+      expect(Math.max(...doorPlates(f, []).flatMap((p) => p.outline.map((q) => p.z + q.y)))).toBeCloseTo(3);
     }
   });
   it('leave no slivers around an opening as wide as the wall', () => {

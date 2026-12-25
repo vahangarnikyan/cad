@@ -29,6 +29,7 @@ export const ICONS = {
   settings: '<path d="M3 6h7.5M15 6h2M3 14h2M9.5 14H17"/><circle cx="12.8" cy="6" r="2.2"/><circle cx="7.2" cy="14" r="2.2"/>',
   minus: '<path d="M4.5 10h11"/>',
   plus: '<path d="M4.5 10h11M10 4.5v11"/>',
+  straight: '<path d="M4.5 4.5h11v11h-11zM10 2v4M10 14v4M2 10h4M14 10h4"/>',
   fit: '<path d="M3.5 7.5v-4h4M12.5 3.5h4v4M16.5 12.5v4h-4M7.5 16.5h-4v-4"/>',
   close: '<path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/>',
   upload: '<path d="M10 13V4M6.5 7.5L10 4l3.5 3.5M4 13v3h12v-3"/>',

@@ -14,6 +14,8 @@ export interface Prism {
   holes?: Pt[][];
   from: number;
   to: number;
+  /** The segment of a wall that it is part of. */
+  wall?: string;
 }
 /** What switches a part on and off: a layer of the 2D plan. */
 export type SpaceLayer = 'walls' | 'structure' | 'ceilings' | 'openings' | 'wires' | 'sockets' | 'lights' | 'fans' | 'motors' | 'switches' | 'boxes';
@@ -32,6 +34,8 @@ export interface Solid {
   size: [number, number, number];
   color: string;
   glass?: boolean;
+  /** The id of the opening that it is part of. */
+  opening?: string;
 }
 
 /**
@@ -51,6 +55,12 @@ export interface Plate {
   color: string;
   /** For glass: how much of what is behind it is hidden, up to 1. */
   opacity?: number;
+  /** The id of the opening that it is part of. */
+  opening?: string;
+  /** The segment of a wall that it is part of. */
+  wall?: string;
+  /** Which leaf of a door it is part of, when that moves. */
+  leaf?: number;
 }
 
 export const toMeters = (p: Pt, scale: number): Pt => ({ x: p.x * scale, y: p.y * scale });

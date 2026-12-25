@@ -95,7 +95,9 @@ const TOOLS: Record<Mode, { id: Tool; label: string; key: string; icon: IconName
 };
 /** Some tools only make sense with more than one floor. */
 const usable = (t: { id: Tool }) => (ed.readOnly ? t.id === 'select' || t.id === 'ruler' : (t.id !== 'riser' && t.id !== 'anchor') || (ed.project?.floors.length ?? 0) > 1);
-const tools = computed(() => TOOLS[ed.mode].map((group) => group.filter(usable)).filter((group) => group.length));
+/** Those that also work in 3D. */
+const IN_SPACE: Tool[] = ['select', 'door', 'window', 'roller'];
+const tools = computed(() => TOOLS[ed.mode].map((group) => (ed.space ? group.filter((t) => IN_SPACE.includes(t.id)) : group)).map((group) => group.filter(usable)).filter((group) => group.length));
 
 const PLOT = 'plot';
 const tabs = computed(() => [...(hasPlot.value ? [{ value: PLOT, label: 'Plot' }] : []), ...ed.project!.floors.map((f) => ({ value: f.id, label: f.name }))]);
@@ -182,7 +184,7 @@ async function uploadPlot(file?: File) {
     </div>
 
     <div v-else-if="ed.floor" class="workspace">
-      <div v-if="!ed.space" class="toolbar" role="toolbar" aria-orientation="vertical" :aria-label="{ plan: 'Plan tools', ceiling: 'Ceiling tools', wiring: 'Wiring tools' }[ed.mode]">
+      <div v-if="!ed.space || (ed.mode === 'plan' && !ed.readOnly)" class="toolbar" role="toolbar" aria-orientation="vertical" :aria-label="{ plan: 'Plan tools', ceiling: 'Ceiling tools', wiring: 'Wiring tools' }[ed.mode]">
         <template v-for="(group, i) in tools" :key="ed.mode + i">
           <hr v-if="i" />
           <button v-for="t in group" :key="t.id" type="button" class="tool" :aria-pressed="ed.tool === t.id" :aria-keyshortcuts="t.key" :title="`${t.label} (${t.key})`" @click="ed.setTool(t.id)">

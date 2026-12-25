@@ -679,6 +679,25 @@ code { padding: 1px 5px; border-radius: var(--r-check); background: var(--well);
 .drawing > svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; user-select: none; }
 /* the building in 3D */
 .drawing > .space.pointing { cursor: pointer; }
+.drawing > .space.own { cursor: grab; }
+.drawing > .space.placing { cursor: crosshair; }
+.drawing > .space.dragging { cursor: grabbing; }
+.drawing > .space-handles { pointer-events: none; }
+.drawing > .space.free { cursor: grab; }
+.drawing > .space.turning { cursor: grabbing; }
+.space-handles .pivot { pointer-events: none; }
+.space-handles .pivot circle { fill: none; stroke: #fff; stroke-width: 1.5; filter: drop-shadow(0 0 1.5px #000); }
+.space-handles .pivot circle + circle { fill: var(--accent); stroke: none; }
+.drawing > .space-cube { inset: 10px 10px auto auto; width: 96px; height: 96px; }
+.space-cube g { cursor: pointer; outline: none; }
+.space-cube polygon { fill: var(--menu); stroke: var(--muted); stroke-width: 1; stroke-linejoin: round; }
+.space-cube g:hover polygon { fill: var(--soft); }
+.space-cube g:focus-visible polygon { stroke: var(--focus); stroke-width: 2.5; }
+.space-cube text { fill: var(--text); font-size: 12px; font-weight: 600; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.space-handles .handle { pointer-events: all; fill: var(--well); stroke: var(--accent); stroke-width: 2.5; }
+.space-handles .handle:hover { fill: var(--accent); }
+.space-handles path { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 4; fill: none; }
+.space-handles text { fill: #fff; font-size: 13px; font-weight: 600; text-anchor: middle; paint-order: stroke; stroke: #182022; stroke-width: 4px; stroke-linejoin: round; font-variant-numeric: tabular-nums; }
 .drawing > .space { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
 .drawing > .space:focus-visible { box-shadow: inset 0 0 0 2px var(--focus); }
 .drawing > .views { position: absolute; left: 14px; right: 14px; bottom: 14px; display: flex; flex-wrap: wrap; gap: 10px; pointer-events: none; }

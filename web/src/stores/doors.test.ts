@@ -77,3 +77,47 @@ describe('types of doors', () => {
     expect(all(ed)[2].width).toBe(90);
   });
 });
+
+describe('doors in 3D', () => {
+  it('get a type of their own when one of several is made another size, and change it when it is the only one', async () => {
+    const ed = await shared();
+    ed.setSpace(true);
+    ed.updateOpening('1', { height: 2.4 });
+    expect(ed.doorTypes.map((t) => [t.name, t.height])).toEqual([['D1', 2.1], ['D2', 2.4]]);
+    ed.updateOpening('1', { height: 2.3 });
+    expect(ed.doorTypes.map((t) => [t.name, t.height])).toEqual([['D1', 2.1], ['D2', 2.3]]);
+    ed.undo();
+    ed.undo();
+    expect([ed.doorTypes.length, all(ed)[0].height]).toEqual([1, 2.1]);
+  });
+  it('can be selected and placed on another floor without leaving 3D', async () => {
+    const ed = await open();
+    ed.setSpace(true);
+    ed.selectSurface({ type: 'opening', floor: 'b', key: '3' });
+    expect([ed.space, ed.activeFloorId, ed.spaceFloorId, ed.selection]).toEqual([true, 'b', 'a', { type: 'opening', id: '3' }]);
+    ed.setTool('door');
+    expect(ed.space).toBe(true);
+    ed.placeInSpace('a', { type: 'door', wall: 'w', seg: 2, pos: 300, width: 90 });
+    expect([ed.activeFloorId, ed.tool, ed.design!.openings.length, ed.design!.openings[2].id === ed.selection!.id]).toEqual(['a', 'door', 3, true]);
+    ed.setTool('wall');
+    expect(ed.space).toBe(false);
+  });
+  it('are shown on the plan, still selected, and let go in the other steps', async () => {
+    const ed = await open();
+    ed.setMode('wiring');
+    ed.setSpace(true);
+    ed.selectSurface({ type: 'opening', floor: 'a', key: '1' });
+    ed.showOpeningOnPlan();
+    expect([ed.space, ed.mode, ed.selection?.id]).toEqual([false, 'plan', '1']);
+    ed.setMode('wiring');
+    expect(ed.selection).toBeNull();
+  });
+  it('open without a change to the project', async () => {
+    const ed = await open();
+    ed.toggleDoor('1');
+    expect([ed.isDoorOpen('1'), ed.isDoorOpen('2'), ed.canUndo]).toEqual([true, false, false]);
+    ed.openDoors(true);
+    ed.toggleDoor('1');
+    expect([ed.isDoorOpen('1'), ed.isDoorOpen('2')]).toEqual([false, true]);
+  });
+});
