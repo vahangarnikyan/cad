@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { El, Floor, Opening, Separator, Wall } from '../../types';
 import { findAreas } from '../areas';
+import { perimeterOf } from '../flooring';
 import { facePanels, hitFace } from '../space/faces';
-import { elementsOn, faceSize, wallFaces, type Face } from './faces';
+import { elementsOn, faceSize, plinthOf, wallFaces, type Face } from './faces';
 import { wallSegments } from './model';
 
 /** 1 plan unit is 1 cm, walls are 20 thick. */
@@ -101,5 +102,45 @@ describe('wall faces', () => {
     expect(hit(6, 2, 1, -1)).toBeNull();
     expect(hit(6, 2, 2.5, -1)).toBeCloseTo(2.9);
     expect(hit(6, 1, 3.5, -1)).toBeNull();
+  });
+});
+
+describe('plinth', () => {
+  /** By the name of the area. */
+  const plinths = (f: Floor) => Object.fromEntries(findAreas(f.design, SCALE).map((a) => [a.name, +plinthOf(a, f).toFixed(2)]));
+  // A is 2.8 by 3.8 m inside, B 4.8 by 3.8 m.
+  it('goes all the way round a room without openings', () => {
+    expect(plinths(two())).toEqual({ A: 13.2, B: 17.2 });
+  });
+  it('leaves out a door on both sides of its wall, and one to the outside in its room only', () => {
+    expect(plinths(two({ openings: [door()] }))).toEqual({ A: 12.2, B: 16.2 });
+    expect(plinths(two({ openings: [door({ wall: 'o', pos: 100 })] }))).toEqual({ A: 12.2, B: 17.2 });
+  });
+  it('leaves out windows and roller doors only where they reach the floor', () => {
+    expect(plinths(two({ openings: [door({ type: 'window' })] }))).toEqual({ A: 13.2, B: 17.2 });
+    expect(plinths(two({ openings: [door({ type: 'window', sill: 0 })] }))).toEqual({ A: 12.2, B: 16.2 });
+    expect(plinths(two({ openings: [door({ type: 'roller' })] }))).toEqual({ A: 12.2, B: 16.2 });
+  });
+  // With only a separator between them, A is 2.9 m wide and B 4.9 m.
+  it('does not go along a separator', () => {
+    const s: Separator = { id: 's', points: [{ x: 300, y: 10 }, { x: 300, y: 390 }] };
+    expect(plinths(floor([outline], { rooms, separators: [s] }))).toEqual({ A: 9.6, B: 13.6 });
+  });
+  it('goes around the ends of walls at a passage', () => {
+    // 1 m is open. The separator is in the middle of the wall, so half of each end is in each room.
+    const s: Separator = { id: 's', points: [{ x: 300, y: 150 }, { x: 300, y: 250 }] };
+    const f = floor([outline, wall('m', 300, 0, 300, 150), wall('n', 300, 250, 300, 400)], { rooms, separators: [s] });
+    expect(plinths(f)).toEqual({ A: 12.4, B: 16.4 });
+  });
+  it('goes around columns in a wall, but not around those that stand free', () => {
+    for (const shape of ['round', 'rect'] as const) {
+      const column = (x: number, y: number) => ({ id: 'c', shape, x, y, rot: 0, width: 40, depth: 40 });
+      const f = floor([outline], { columns: [column(400, 10)] });
+      const [area] = findAreas(f.design, SCALE);
+      expect(perimeterOf(area, SCALE)).toBeGreaterThan(23.3);
+      expect(plinthOf(area, f)).toBeCloseTo(perimeterOf(area, SCALE), 2);
+      const free = floor([outline], { columns: [column(400, 200)] });
+      expect(plinthOf(findAreas(free.design, SCALE)[0], free)).toBeCloseTo(23.2, 2);
+    }
   });
 });

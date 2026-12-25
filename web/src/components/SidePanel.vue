@@ -59,7 +59,7 @@ import { dist } from '../lib/geometry';
 import { doorTypeOf } from '../lib/doors';
 import { openingHeight, openingSill, placeOpenings } from '../lib/walls/openings';
 import { structureAt } from '../lib/structure';
-import { elementsOn, faceSize } from '../lib/walls/faces';
+import { elementsOn, faceSize, plinthOf } from '../lib/walls/faces';
 import { wallSegments } from '../lib/walls/model';
 import { useEditor, type Mode } from '../stores/editor';
 import type { BoxType, El, ElKind, Floor, Opening, Stair, Wall, WireKind, WiringSettings } from '../types';
@@ -206,6 +206,7 @@ const faceInfo = computed(() => {
 const selRoom = computed(() => (ed.selection?.type === 'room' ? design.value.rooms.find((x) => x.id === ed.selection!.id) : undefined));
 const selArea = computed(() => ed.selectedArea);
 const perimeter = computed(() => perimeterOf(selArea.value!, scale.value));
+const plinth = computed(() => plinthOf(selArea.value!, floor.value));
 const report = computed(() => areaReport(floor.value, ed.areas));
 const totalOf = (areas: Area[]) => areas.reduce((s, a) => s + a.size, 0);
 const rooms = computed(() => ed.areas.filter((a) => !a.shaft));
@@ -693,6 +694,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
           <div v-if="selArea.labels.length"><dt>Area</dt><dd>{{ selArea.name }}</dd></div>
           <div><dt>Surface</dt><dd>{{ sizeText(selArea.size, floor) }}</dd></div>
           <div><dt>Perimeter</dt><dd>{{ len(perimeter, !!floor.scale) }}</dd></div>
+          <div v-if="!selArea.shaft" title="Along walls and columns, without doors and windows that reach the floor"><dt>Plinth</dt><dd>{{ len(plinth, !!floor.scale) }}</dd></div>
           <div v-for="r in areaContents" :key="r.label"><dt>{{ r.label }}</dt><dd>{{ r.n }}</dd></div>
         </dl>
         <p v-if="!areaContents.length" class="hint">No sockets, lights or other wiring in it yet.</p>

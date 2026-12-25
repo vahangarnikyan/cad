@@ -148,8 +148,8 @@ const sidesOf = (column: Wall): Edge[] =>
     const long = Math.hypot(seg.b.x - seg.a.x, seg.b.y - seg.a.y) || 1;
     return { seg, p: seg.a, q: seg.b, normal: { x: -(seg.b.y - seg.a.y) / long, y: (seg.b.x - seg.a.x) / long } };
   });
-/** The edges that lie along a..b, with the part of it that each takes up. */
-function edgesAlong(a: Pt, b: Pt, edges: Edge[]) {
+/** The edges that lie along a..b, with the part of it that each takes up. least: leaves out shorter parts, in plan units. */
+function edgesAlong(a: Pt, b: Pt, edges: Edge[], least = SAME) {
   const length = Math.hypot(b.x - a.x, b.y - a.y);
   if (length < 1e-6) return [];
   const dir = { x: (b.x - a.x) / length, y: (b.y - a.y) / length };
@@ -158,7 +158,7 @@ function edgesAlong(a: Pt, b: Pt, edges: Edge[]) {
     if ([p, q].some((v) => Math.abs(v.x * dir.y - v.y * dir.x) > OFF)) return [];
     const from = Math.max(0, Math.min(dot(p, dir), dot(q, dir)));
     const to = Math.min(length, Math.max(dot(p, dir), dot(q, dir)));
-    return to - from > SAME ? [{ edge, from, to }] : [];
+    return to - from > least ? [{ edge, from, to }] : [];
   });
 }
 /** The segments that a face is on, the one with the most of it first. */
@@ -217,6 +217,34 @@ export function faceSize(face: Face, floor: Floor): FaceSize {
   const gross = face.tops.reduce((sum, t) => sum + (t.to - t.from) * scale * t.top, 0);
   const net = facePanels(face, scale).reduce((sum, p) => sum + panelSize(p), 0);
   return { length, height: heightOf(face), thickness: thick.length ? [Math.min(...thick), Math.max(...thick)] : null, gross, net };
+}
+
+/**
+ * How much plinth goes along the outline of an area, in meters: where there is a wall, the end of one or a column, but not
+ * along separators, nor where a door or a window reaches the floor. As in its perimeter, what stands free inside is left out.
+ */
+export function plinthOf({ outline }: Pick<Area, 'outline'>, floor: Floor): number {
+  const { walls, openings, columns = [] } = floor.design;
+  const edges = [...edgesOf(walls), ...columns.flatMap((c) => sidesOf(columnSides(c)))];
+  const gaps = placeOpenings(openings, walls).filter((x) => openingSill(x.opening) <= 0);
+  const total = outline.reduce((sum, a, i) => {
+    const b = outline[(i + 1) % outline.length];
+    // The sides of a round column can be very short.
+    const along = edgesAlong(a, b, edges, 0);
+    if (!along.length) return sum;
+    const length = Math.hypot(b.x - a.x, b.y - a.y);
+    const dir = { x: (b.x - a.x) / length, y: (b.y - a.y) / length };
+    const open = gaps
+      .filter(({ seg }) => along.some(({ edge }) => edge.normal && edge.seg.wall.id === seg.wall.id && edge.seg.index === seg.index))
+      .map((x) => [dot(sub(x.a, a), dir), dot(sub(x.b, a), dir)].sort((p, q) => p - q));
+    const cuts = [...along.flatMap((x) => [x.from, x.to]), ...open.flat().filter((d) => d > 0 && d < length)].sort((x, y) => x - y);
+    return cuts.slice(1).reduce((rest, to, j) => {
+      const mid = (cuts[j] + to) / 2;
+      const has = along.some((x) => x.from < mid && x.to > mid) && !open.some(([from, end]) => from < mid && end > mid);
+      return has ? rest + to - cuts[j] : rest;
+    }, sum);
+  }, 0);
+  return total * effectiveScale(floor);
 }
 
 /** What is mounted on a face, from its start to its end. */
