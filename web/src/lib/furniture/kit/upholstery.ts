@@ -19,14 +19,14 @@ export const SHAPE: Field[] = [
   { key: 'depth', label: 'Depth', title: 'From the back to the front of a seat', kind: 'length', range: [0.7, 1.2], step: 0.05, start: 0.95 },
   { key: 'height', label: 'Height', kind: 'length', range: [0.65, 1.1], step: 0.05, start: 0.85 },
 ];
-export const LOOK: Field[] = [
-  { key: 'legs', label: 'Legs', kind: 'choice', options: [{ value: 'none', label: 'None' }, { value: 'block', label: 'Low' }, { value: 'slim', label: 'Slim' }], start: 'block' },
-  { key: 'fabric', label: 'Color of the cover', kind: 'color', start: '#8c9496' },
-  { key: 'legColor', label: 'Color of the legs', kind: 'color', start: '#3b3430', when: (v) => v.legs !== 'none' },
-];
+export const LEG_KIND: Field = { key: 'legs', label: 'Legs', kind: 'choice', options: [{ value: 'none', label: 'None' }, { value: 'block', label: 'Low' }, { value: 'slim', label: 'Slim' }], start: 'block' };
+export const LEG_COLOR: Field = { key: 'legColor', label: 'Color of the legs', kind: 'color', start: '#3b3430', when: (v) => v.legs !== 'none' };
+export const LOOK: Field[] = [LEG_KIND, { key: 'fabric', label: 'Color of the cover', kind: 'color', start: '#8c9496' }, LEG_COLOR];
+/** How high that is when it stands on such legs. */
+export const undersideOf = (v: FurnitureValues) => LEGS[v.legs as keyof typeof LEGS];
 
 type Sizes = { w: number; d: number; h: number; low: number; fabric: string };
-export const sizes = (v: FurnitureValues): Sizes => ({ w: numberIn(v, 'width'), d: numberIn(v, 'depth'), h: numberIn(v, 'height'), low: LEGS[v.legs as keyof typeof LEGS], fabric: colorIn(v, 'fabric') });
+export const sizes = (v: FurnitureValues): Sizes => ({ w: numberIn(v, 'width'), d: numberIn(v, 'depth'), h: numberIn(v, 'height'), low: undersideOf(v), fabric: colorIn(v, 'fabric') });
 /** A little darker, for what is under and behind the cushions. */
 export const shade = (color: string, by = 0.86) => '#' + [1, 3, 5].map((i) => Math.round(parseInt(color.slice(i, i + 2), 16) * by).toString(16).padStart(2, '0')).join('');
 /** Side by side from a to b. */
@@ -35,7 +35,7 @@ export const split = (a: number, b: number, n: number) => Array.from({ length: n
 export const seatsIn = (key: string, label: string, most: number, room: (v: FurnitureValues) => number, title?: string): CountField =>
   ({ key, label, title, kind: 'count', range: [1, most], start: AUTO, auto: (v) => room(v) / PLACE });
 export function legs(v: FurnitureValues, spots: [number, number][]): Part[] {
-  const top = LEGS[v.legs as keyof typeof LEGS];
+  const top = undersideOf(v);
   const slim = v.legs === 'slim';
   if (v.legs === 'none') return [];
   return spots.map(([x, y]) => post(ellipse(x, y, slim ? 0.022 : 0.035, slim ? 0.022 : 0.035, 12), 0, top, colorIn(v, 'legColor'), undefined, slim ? 0.6 : 1));

@@ -1,5 +1,8 @@
 import type { Furniture, FurnitureCategory, FurnitureType, FurnitureValues } from '../../types';
 import { valuesFor, type Model } from './kit/model';
+import armchairClassic from './models/armchair-classic';
+import armchairTub from './models/armchair-tub';
+import armchairWood from './models/armchair-wood';
 import coffeeOval from './models/coffee-oval';
 import coffeeRectangular from './models/coffee-rectangular';
 import coffeeRound from './models/coffee-round';
@@ -9,6 +12,9 @@ import sofaStraight from './models/sofa-straight';
 import tvFeet from './models/tv-feet';
 import tvStand from './models/tv-stand';
 import tvWall from './models/tv-wall';
+import tvUnitClosed from './models/tvunit-closed';
+import tvUnitOpen from './models/tvunit-open';
+import tvUnitWall from './models/tvunit-wall';
 
 /**
  * Furniture: a category has models, each with a shape of its own, and a model has values that can be set. What was set is
@@ -26,7 +32,9 @@ interface Category {
 }
 export const CATEGORIES: Record<FurnitureCategory, Category> = {
   sofa: { label: 'Sofa', letters: 'SF', one: 'a sofa', models: [sofaStraight, sofaCorner, sofaChaise] },
+  armchair: { label: 'Armchair', letters: 'AR', one: 'an armchair', models: [armchairClassic, armchairWood, armchairTub] },
   coffeeTable: { label: 'Coffee table', letters: 'CT', one: 'a coffee table', models: [coffeeRectangular, coffeeRound, coffeeOval] },
+  tvUnit: { label: 'TV unit', letters: 'TU', one: 'a TV unit', models: [tvUnitClosed, tvUnitOpen, tvUnitWall] },
   tv: { label: 'TV', letters: 'TV', one: 'a TV', models: [tvWall, tvFeet, tvStand] },
 };
 export const CATEGORY_IDS = Object.keys(CATEGORIES) as FurnitureCategory[];

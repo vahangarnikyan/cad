@@ -103,6 +103,6 @@ const turn = (e: Event) => ed.turnFurniture(props.item.id, Number((e.target as H
     <button v-if="!hangs" type="button" class="btn small" title="E" @click="ed.turnFurniture(item.id, item.rot + 90)">Turn by 90°</button>
     <button v-if="ed.space" type="button" class="btn small" @click="ed.showOpeningOnPlan()">Show on plan</button>
   </div>
-  <p class="hint how">{{ hangs ? 'Drag it on the plan to move it along its wall, or to another one.' : `Drag it on the plan to move it, ${look.model.pull ? 'a side to change its size, ' : ''}or the handle before its front to turn it.${item.free ? '' : ' Hold Alt to ignore walls once.'}` }}</p>
+  <p class="hint how">{{ hangs ? `Drag it on the plan to move it along its wall, or to another one${look.model.pull ? ', and a side to change its size' : ''}.` : `Drag it on the plan to move it, ${look.model.pull ? 'a side to change its size, ' : ''}or the handle before its front to turn it.${item.free ? '' : ' Hold Alt to ignore walls once.'}` }}</p>
   <div class="buttons"><button type="button" class="btn small quiet danger" @click="ed.removeSelection()">Delete</button></div>
 </template>

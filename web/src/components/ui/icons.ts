@@ -12,6 +12,8 @@ export const ICONS = {
   window: '<path d="M2.5 7h15v6h-15zM2.5 10h15"/>',
   roller: '<path d="M3 3.5h14V7H3zM4.5 7v9.5M15.5 7v9.5M4.5 10h11M4.5 13h11"/>',
   sofa: '<path d="M5 9V5.5A1.5 1.5 0 0 1 6.5 4h7A1.5 1.5 0 0 1 15 5.5V9"/><path d="M2.5 9.5a1.5 1.5 0 0 1 3 0V12h9V9.5a1.5 1.5 0 0 1 3 0V15h-15zM4.5 15v1.5M15.5 15v1.5"/>',
+  armchair: '<path d="M6 9V5.5A1.5 1.5 0 0 1 7.5 4h5A1.5 1.5 0 0 1 14 5.5V9"/><path d="M4 9.5a1.5 1.5 0 0 1 3 0V12h6V9.5a1.5 1.5 0 0 1 3 0V15H4zM6 15v1.5M14 15v1.5"/>',
+  tvUnit: '<path d="M2.5 7.5h15V14h-15zM7.5 7.5V14M12.5 7.5V14M4.5 14v2M15.5 14v2"/>',
   table: '<path d="M2.5 7h15v2.5h-15zM4.5 9.5V16M15.5 9.5V16"/>',
   tv: '<path d="M2.5 4h15v9.5h-15zM6.5 16.5h7M10 13.5v3"/>',
   label: '<path d="M4.5 6V4h11v2M10 4v12M8 16h4"/>',

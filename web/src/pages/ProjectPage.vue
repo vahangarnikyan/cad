@@ -101,7 +101,9 @@ const TOOLS: Record<Mode, { id: Tool; label: string; key: string; icon: IconName
     [{ id: 'select', label: 'Select', key: 'V', icon: 'select' }],
     [
       { id: 'sofa', label: 'Sofa', key: 'S', icon: 'sofa' },
+      { id: 'armchair', label: 'Armchair', key: 'A', icon: 'armchair' },
       { id: 'coffeeTable', label: 'Coffee table', key: 'C', icon: 'table' },
+      { id: 'tvUnit', label: 'TV unit', key: 'U', icon: 'tvUnit' },
       { id: 'tv', label: 'TV', key: 'T', icon: 'tv' },
     ],
     [{ id: 'ruler', label: 'Ruler', key: 'R', icon: 'ruler' }],
