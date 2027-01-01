@@ -509,8 +509,10 @@ const ghost = computed(() => {
 });
 
 // ---- furniture
-const furnitureDrag = useFurnitureDrag({ hover, reach: computed(() => (altDown.value ? 0 : snapR.value)) });
-const { ghost: furnitureGhost, shown: furniture, grips: furnitureGrips } = furnitureDrag;
+const furnitureDrag = useFurnitureDrag({ hover, near: snapR, upp, loose: altDown });
+const { ghost: furnitureGhost, shown: furniture, grips: furnitureGrips, turner: furnitureTurner } = furnitureDrag;
+const toolHangs = computed(() => isCategory(ed.tool) && !!ed.furnitureChoice(ed.tool).look.model.mounted);
+const onFurnitureTurnDown = (e: PointerEvent) => void (e.button === 0 && furnitureDrag.startTurn() && onHandleDown(e, { type: 'furniture' }));
 function turnFurniture() {
   if (isCategory(ed.tool)) ed.toolOpts.quarter = (ed.toolOpts.quarter + 1) % 4;
   else if (ed.selectedFurniture) ed.turnFurniture(ed.selectedFurniture.id, ed.selectedFurniture.rot + 90);
@@ -913,7 +915,7 @@ const hint = computed(() => {
   if (ed.tool === 'wall') return wallTool.start.value ? 'Click to add a point · click an existing point or wall to finish · Esc to stop · Shift for free angle' : 'Click to start a wall';
   if (ed.tool === 'column') return 'Click to place a column · snaps to walls, beams and in line with other columns · hold Alt to place freely · Esc when done';
   if (ed.tool === 'stair') return 'Click to place the stairs · E turns, X mirrors · snaps to walls · hold Alt to place freely';
-  if (isCategory(ed.tool)) return `Click to place ${CATEGORIES[ed.tool].one} · E turns · snaps to walls · hold Alt to place freely · Esc when done`;
+  if (isCategory(ed.tool)) return `Click to place ${CATEGORIES[ed.tool].one} · ${toolHangs.value ? 'goes to the nearest wall' : ed.toolOpts.free ? 'E turns' : 'E turns · snaps to walls · hold Alt to place freely'} · Esc when done`;
   if (ed.tool === 'beam') return beamTool.start.value ? 'Click to add a point · click a wall, column or beam to finish · Esc to stop · Shift for free angle' : 'Click the wall or column where the beam starts';
   if (ed.tool === 'separator') return separatorTool.start.value ? 'Click to add a bend · click a wall or another separator to finish · Esc to stop · Shift for free angle' : 'Click a wall where one area ends and the next begins';
   if (ed.tool === 'ceilingSeparator') return ceilingTool.start.value ? 'Click to add a bend · click a wall, beam or separator to finish · Esc to stop · Shift for free angle' : 'Click a wall where the ceiling changes its height';
@@ -1175,6 +1177,12 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
       <g v-for="g in stairGrips" :key="g.handle" @pointerdown="onStairGripDown($event, g.handle, g)">
         <circle class="handle-hit" :cx="g.x" :cy="g.y" :r="8 * upp" />
         <circle class="handle" :cx="g.x" :cy="g.y" :r="5 * upp" />
+      </g>
+      <g v-if="furnitureTurner" class="turner" @pointerdown="onFurnitureTurnDown">
+        <title>Turn it · hold Alt for every degree</title>
+        <line :x1="furnitureTurner.from.x" :y1="furnitureTurner.from.y" :x2="furnitureTurner.to.x" :y2="furnitureTurner.to.y" />
+        <circle class="handle-hit" :cx="furnitureTurner.to.x" :cy="furnitureTurner.to.y" :r="10 * upp" />
+        <circle class="handle" :cx="furnitureTurner.to.x" :cy="furnitureTurner.to.y" :r="6 * upp" />
       </g>
       <g v-for="g in furnitureGrips" :key="g.side" @pointerdown="onFurnitureGripDown($event, g.side)">
         <circle class="handle-hit" :cx="g.at.x" :cy="g.at.y" :r="8 * upp" />

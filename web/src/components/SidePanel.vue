@@ -850,6 +850,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         </template>
         <h3>New, by model</h3>
         <FurnitureGallery :category="ed.tool" :chosen="toolChoice!.type ? null : toolChoice!.look.model.id" @choose="(model) => isCategory(ed.tool) && ed.chooseFurniture(ed.tool, model)" />
+        <label v-if="!toolChoice!.look.model.mounted" class="check"><input type="checkbox" :checked="!ed.toolOpts.free" @change="ed.toolOpts.free = !($event.target as HTMLInputElement).checked" /><span>Snap to walls</span></label>
         <p class="hint">Sizes, colors and the rest can be set once it is placed.</p>
       </template>
       <div v-else-if="ed.tool === 'beam'" class="two">

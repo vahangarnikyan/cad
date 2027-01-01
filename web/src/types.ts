@@ -467,6 +467,8 @@ export interface Furniture {
   rot: number;
   /** From the floor to its underside, in meters; without it, as is usual for its model. */
   lift?: number;
+  /** Does not snap to walls, and stays where it is when they move. What hangs on a wall always does. */
+  free?: boolean;
 }
 
 export interface FloorDesign {

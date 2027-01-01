@@ -190,7 +190,7 @@ export const useEditor = defineStore('editor', () => {
   const spaceFloorId = ref<string | null>(null);
   const mode = ref<Mode>('plan');
   const tool = ref<Tool>('select');
-  const toolOpts = reactive({ boxType: 'sockets' as BoxType, direct: false, height: null as number | null, count: 1, wireOut: { socket: false, light: false }, column: { ...COLUMN_DEFAULT, rot: 0 }, beam: { ...BEAM_DEFAULT }, stair: { ...STAIR_DEFAULT }, furniture: {} as Partial<Record<FurnitureCategory, { type: string | null; model: string }>>, quarter: 0 });
+  const toolOpts = reactive({ boxType: 'sockets' as BoxType, direct: false, height: null as number | null, count: 1, wireOut: { socket: false, light: false }, column: { ...COLUMN_DEFAULT, rot: 0 }, beam: { ...BEAM_DEFAULT }, stair: { ...STAIR_DEFAULT }, furniture: {} as Partial<Record<FurnitureCategory, { type: string | null; model: string }>>, quarter: 0, free: false });
   const selection = ref<Selection>(null);
   const linkingSwitchId = ref<string | null>(null);
   const connectFromId = ref<string | null>(null);
@@ -1636,7 +1636,7 @@ export const useEditor = defineStore('editor', () => {
   const furnitureUses = (type: string) => (project.value?.floors ?? []).flatMap((f) => (f.design.furniture ?? []).filter((x) => x.type === type));
   const furnitureTypesOf = (category: FurnitureCategory) => furnitureTypes.value.filter((t) => categoryOf(t) === category);
   const carryFurniture = (items: Furniture[], before: Wall[], after: Wall[], follow?: wallEdit.FollowSegment) =>
-    carryBacked(items, (x) => hasBack(lookOfFurniture(x)), AGAINST / effectiveScale(floor.value!), before, after, follow);
+    carryBacked(items, (x) => hasBack(lookOfFurniture(x)) && (!x.free || !!lookOfFurniture(x).model.mounted), AGAINST / effectiveScale(floor.value!), before, after, follow);
   /** What the tool places: a type, or a model that has no type yet (null). */
   function furnitureChoice(category: FurnitureCategory): { type: FurnitureType | null; look: FurnitureLook } {
     const all = furnitureTypesOf(category);
@@ -1658,23 +1658,24 @@ export const useEditor = defineStore('editor', () => {
     const category = tool.value;
     if (!floor.value || readOnly.value || !isCategory(category)) return;
     const { look, type } = furnitureChoice(category);
+    if (look.model.mounted && !design.value?.walls.length) return void flash('This hangs on a wall, and there is none yet.', 'error');
     const id = uid();
     mutate((d) => {
       const own = type ?? furnitureTypeFor(look);
       chooseFurniture(category, own.model, own.id);
-      d.furniture = [...(d.furniture ?? []), { id, category, type: own.id, x: at.x, y: at.y, rot: at.rot }];
+      d.furniture = [...(d.furniture ?? []), { id, category, type: own.id, x: at.x, y: at.y, rot: at.rot, ...(toolOpts.free && !look.model.mounted && { free: true }) }];
     });
     view.furniture = true;
     return id;
   }
   const furnitureHere = (id: string) => design.value?.furniture?.find((x) => x.id === id);
   /** Only this one: where it is, or how high. What is set to undefined is as usual for its model. */
-  function changeFurniture(id: string, patch: Partial<Pick<Furniture, 'x' | 'y' | 'rot' | 'lift' | 'type'>>) {
+  function changeFurniture(id: string, patch: Partial<Pick<Furniture, 'x' | 'y' | 'rot' | 'lift' | 'type' | 'free'>>) {
     if (furnitureHere(id)) mutate((d) => (d.furniture = d.furniture!.map((x) => (x.id === id ? copyOf({ ...x, ...patch }) : x))));
   }
   const turnFurniture = (id: string, rot: number) => {
     const item = furnitureHere(id);
-    if (item) changeFurniture(id, turned(item, rot, lookOfFurniture(item), effectiveScale(floor.value!)));
+    if (item && !lookOfFurniture(item).model.mounted) changeFurniture(id, turned(item, rot, lookOfFurniture(item), effectiveScale(floor.value!)));
   };
   /** Changes what it looks like, together with all others of its type. One whose type is gone gets a new one. */
   function changeFurnitureType(id: string, patch: { name?: string; model?: string; values?: FurnitureValues }) {

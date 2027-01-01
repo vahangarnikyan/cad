@@ -2,7 +2,9 @@
 import { computed } from 'vue';
 import { liftOf } from '../lib/furniture';
 import { valuesFor, type Field } from '../lib/furniture/model';
-import { hasSocket } from '../lib/furniture/place';
+import { AGAINST, hasSocket } from '../lib/furniture/place';
+import { wallSegments } from '../lib/walls/model';
+import { mountAt } from '../lib/walls/mounts';
 import { lengthText } from '../lib/units';
 import { effectiveScale } from '../lib/wiring';
 import { useEditor } from '../stores/editor';
@@ -35,6 +37,8 @@ const unused = computed(() => ed.unusedFurniture(props.item.category).length);
 const dark = computed(() => !!look.value.model.power && !hasSocket(props.item, look.value, ed.design!.elements, ed.design!.walls, scale.value));
 const tooHigh = computed(() => liftOf(props.item, look.value) + size.value.height > ed.floor!.ceiling_height + 1e-6);
 
+const hangs = computed(() => !!look.value.model.mounted);
+const loose = computed(() => hangs.value && !mountAt(props.item, wallSegments(ed.design!.walls), AGAINST / scale.value));
 const fields = computed(() => look.value.model.fields.filter((f) => !f.when || f.when(look.value.values)));
 const plain = computed(() => fields.value.filter((f) => f.kind !== 'color'));
 const colors = computed(() => fields.value.filter((f) => f.kind === 'color'));
@@ -66,6 +70,7 @@ const turn = (e: Event) => ed.turnFurniture(props.item.id, Number((e.target as H
 <template>
   <div class="window-view"><FurniturePicture :look="look" /></div>
   <AppAlert v-if="dark" tone="warning">There is no socket within {{ len(1.5) }} on this side of the wall.</AppAlert>
+  <AppAlert v-if="loose" tone="warning">It is not on a wall: drag it on the plan, and it goes to the nearest one.</AppAlert>
   <AppAlert v-if="tooHigh" tone="warning">It is higher than the ceiling.</AppAlert>
   <SelectField label="Type" :options="types" :model-value="type?.id ?? ''" empty="None yet" @update:model-value="ed.setFurnitureType(item.id, $event)" />
   <p v-if="others" class="hint">{{ others }} other{{ others === 1 ? ' has' : 's have' }} this type and {{ others === 1 ? 'changes' : 'change' }} along with this one.</p>
@@ -86,14 +91,15 @@ const turn = (e: Event) => ed.turnFurniture(props.item.id, Number((e.target as H
   <div v-for="f in colors" :key="f.key" class="window-colour"><div class="part-name">{{ f.label }}</div><ColorChoice :color="valueOf(f) as string" @choose="set(f.key, $event)" /></div>
   <dl class="values"><div><dt>Takes up</dt><dd>{{ len(size.width) }} × {{ len(size.depth) }} × {{ len(size.height) }}</dd></div></dl>
   <h3>This one only</h3>
-  <div class="two">
-    <TextField label="Turned" type="number" unit="°" min="-180" max="180" step="5" :value="+item.rot.toFixed(1)" @change="turn" />
+  <label v-if="!hangs" class="check"><input type="checkbox" :checked="!item.free" @change="ed.changeFurniture(item.id, { free: !($event.target as HTMLInputElement).checked || undefined })" /><span>Snap to walls</span></label>
+  <div :class="{ two: !hangs && look.model.lift }">
+    <TextField v-if="!hangs" label="Turned" type="number" unit="°" min="-180" max="180" step="5" :value="+item.rot.toFixed(1)" @change="turn" />
     <LengthInput v-if="look.model.lift" label="Above the floor" title="From the floor to its underside" :value="item.lift" :fallback="+look.model.lift(look.values).toFixed(2)" @change="setLift" />
   </div>
   <div v-if="!ed.readOnly" class="buttons">
-    <button type="button" class="btn small" title="E" @click="ed.turnFurniture(item.id, item.rot + 90)">Turn by 90°</button>
+    <button v-if="!hangs" type="button" class="btn small" title="E" @click="ed.turnFurniture(item.id, item.rot + 90)">Turn by 90°</button>
     <button v-if="ed.space" type="button" class="btn small" @click="ed.showOpeningOnPlan()">Show on plan</button>
   </div>
-  <p class="hint how">Drag it on the plan to move it{{ look.model.pull ? ', or a side to change its size' : '' }}; hold Alt to place it freely.</p>
+  <p class="hint how">{{ hangs ? 'Drag it on the plan to move it along its wall, or to another one.' : `Drag it on the plan to move it, ${look.model.pull ? 'a side to change its size, ' : ''}or the handle before its front to turn it.${item.free ? '' : ' Hold Alt to ignore walls once.'}` }}</p>
   <div class="buttons"><button type="button" class="btn small quiet danger" @click="ed.removeSelection()">Delete</button></div>
 </template>

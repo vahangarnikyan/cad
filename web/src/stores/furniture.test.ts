@@ -103,6 +103,23 @@ describe('furniture', () => {
     ed.setWallThickness('w', 'all', 40);
     expect(ed.design!.furniture![0]).toMatchObject({ x: 300, y: 20, rot: 90 });
   });
+  it('stays where it is when the wall moves, and does not snap, if it is free', async () => {
+    const { ed, ids } = await three();
+    ed.changeFurniture(ids[2], { free: true });
+    ed.setWallThickness('w', 'all', 40);
+    expect(ed.design!.furniture![0]).toMatchObject({ y: 10, free: true });
+    ed.changeFurniture(ids[2], { free: undefined });
+    expect(ed.design!.furniture![0]).not.toHaveProperty('free');
+  });
+  it('can not be turned or free when it hangs on a wall', async () => {
+    const ed = await open();
+    ed.toolOpts.free = true;
+    ed.setTool('tv');
+    const id = ed.addFurniture(SPOT)!;
+    ed.turnFurniture(id, 30);
+    expect(ed.design!.furniture![0]).toMatchObject(SPOT);
+    expect(ed.design!.furniture![0]).not.toHaveProperty('free');
+  });
   it('is deleted, cleared, and selected in 3D', async () => {
     const { ed, ids } = await three();
     ed.setTool('select');

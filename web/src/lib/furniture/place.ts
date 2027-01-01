@@ -70,8 +70,8 @@ export function snapFurniture(p: Pt, rot: number, look: Look, walls: Wall[], rea
       return [{ out, gap, across: Math.abs(across), face: s.thickness / 2, beside: along >= 0 && along <= long }];
     }).sort((a, b) => a.gap - b.gap);
   if (quarter !== undefined) {
-    // What hangs on a wall is looking for one.
-    const wall = reach > 0 && near((look.model.mounted ? 0.6 / scale : d / 2) + 2 * reach).find((x) => x.beside);
+    // What hangs on a wall goes to the nearest one, however far away.
+    const wall = (look.model.mounted ? near(Infinity) : reach > 0 ? near(d / 2 + 2 * reach) : []).find((x) => x.beside);
     rot = (wall && hasBack(look) ? (Math.atan2(wall.out.y, wall.out.x) * 180) / Math.PI : 90) + quarter * 90;
     if (wall && look.model.mounted && !quarter) p = { x: p.x + wall.out.x * (wall.face + d / 2 - wall.across), y: p.y + wall.out.y * (wall.face + d / 2 - wall.across) };
   }
@@ -94,6 +94,23 @@ export function snapFurniture(p: Pt, rot: number, look: Look, walls: Wall[], rea
   }
   return fromMiddle(p, rot, look, scale);
 }
+
+// ---- turning
+/** Close to one of these, in degrees, it turns to it. */
+const [EVERY, CLOSE] = [45, 3];
+/** What it is turned to when its front is pulled towards p: whole degrees. exact: also close to straight and diagonal. */
+export function pullFront(was: Spot, look: Look, p: Pt, scale: number, exact: boolean): Spot {
+  const mid = middleOf(was, look, scale);
+  const angle = (Math.atan2(p.y - mid.y, p.x - mid.x) * 180) / Math.PI;
+  const even = Math.round(angle / EVERY) * EVERY;
+  return turned(was, !exact && Math.abs(angle - even) <= CLOSE ? even : Math.round(angle), look, scale);
+}
+/** Where one takes hold of it to turn it: this far before its front, in plan units. */
+export const turnGrip = (at: Spot, look: Look, scale: number, away: number): { from: Pt; to: Pt } => {
+  const put = putter(at, 1 / scale);
+  const y = middleY(look) + look.model.size(look.values).depth / 2;
+  return { from: put({ x: 0, y }), to: put({ x: 0, y: y + away * scale }) };
+};
 
 // ---- resizing
 export type Side = 'left' | 'right' | 'front' | 'back';

@@ -5,7 +5,7 @@ import { carryBacked } from '../walls/mounts';
 import { CATEGORIES, CATEGORY_IDS, lookOf, nextFurnitureName, plainLook, type Look } from './index';
 import { valuesFor, type Model } from './model';
 import { outlineOf, trianglesIn } from './pieces';
-import { AGAINST, axesAt, cornersOf, furniturePrisms, gripsOf, hasBack, hasSocket, middleOf, piecesAt, pullSide, snapFurniture, turned } from './place';
+import { AGAINST, axesAt, cornersOf, furniturePrisms, gripsOf, hasBack, hasSocket, middleOf, piecesAt, pullFront, pullSide, snapFurniture, turned } from './place';
 
 const models = CATEGORY_IDS.flatMap((c) => CATEGORIES[c].models as Model[]);
 const look = (id: string, values: FurnitureValues = {}): Look => {
@@ -105,6 +105,19 @@ describe('placing', () => {
   });
   it('brings a TV to the wall from farther away', () => {
     expect(spot(snapFurniture({ x: 300, y: 60 }, 0, look('tv-wall'), walls, 10, SCALE, 0))).toEqual([300, 10, 90]);
+  });
+  it('always puts a TV on a wall, however far away and without reach', () => {
+    expect(spot(snapFurniture({ x: 300, y: 350 }, 0, look('tv-wall'), walls, 0, SCALE, 0))).toEqual([300, 10, 90]);
+  });
+  it('turns to any whole degree around its middle, and to straight when that is close', () => {
+    const was = at(300, 10);
+    const to = (angle: number, exact = false) => {
+      const m = middleOf(was, sofa, SCALE);
+      const a = (angle * Math.PI) / 180;
+      return pullFront(was, sofa, { x: m.x + Math.cos(a) * 200, y: m.y + Math.sin(a) * 200 }, SCALE, exact);
+    };
+    expect([to(37.2).rot, to(47).rot, to(47, true).rot, to(-88).rot]).toEqual([37, 45, 47, -90]);
+    expect(middleOf(to(37.2), sofa, SCALE)).toMatchObject({ x: expect.closeTo(300), y: expect.closeTo(57.5) });
   });
   it('keeps the edges of a round table off the wall, at any angle', () => {
     expect(spot(snapFurniture({ x: 300, y: 55 }, 45, look('coffee-round'), walls, 10, SCALE))).toEqual([300, 50, 45]);

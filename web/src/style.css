@@ -766,6 +766,9 @@ code { padding: 1px 5px; border-radius: var(--r-check); background: var(--well);
 .plan .furniture.selected polygon { stroke: var(--accent); }
 .plan .furniture.selected .body { fill: color-mix(in srgb, var(--accent) 16%, transparent); }
 .plan .furniture.ghost { opacity: .75; pointer-events: none; }
+.plan .turner { cursor: grab; }
+.plan .turner line { stroke: var(--accent); stroke-width: 1.4; vector-effect: non-scaling-stroke; }
+.plan .turner .handle { cursor: grab; fill: var(--accent); }
 .plan .faint .furniture { opacity: .4; pointer-events: none; }
 .plan .beam polygon { fill: none; pointer-events: none; }
 .plan .beam .line { stroke: #d9b98a; stroke-width: 1.6; stroke-dasharray: 9 5; }
