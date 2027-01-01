@@ -106,3 +106,27 @@ describe('lining up a dragged point', () => {
     expect(drag.guides.value).toEqual([]);
   });
 });
+
+describe('squaring up a corner of a closed outline', () => {
+  const room = () => [wall('w', 20, [900, 480], [900, 830], [430, 830], [430, 430], [900, 480])];
+  // The first corner is also the last: its neighbours are at both ends of the list.
+  it.each([
+    [0, 'm', 900, 430],
+    [0, 'l', 900, 430],
+    [0, 'r', 900, 430],
+    [3, 'm', 430, 480],
+  ] as const)('levels corner %i, held by %s, with both neighbours', (idx, part, x, y) => {
+    const { at, grab, to } = setup(room());
+    const [m, held] = [at('w', idx, 'm'), at('w', idx, part)];
+    grab(idx, part);
+    to(x + 3 + held.x - m.x, y + 4 + held.y - m.y);
+    expect(at('w', idx, 'm').x).toBeCloseTo(x, 3);
+    expect(at('w', idx, 'm').y).toBeCloseTo(y, 3);
+  });
+  it('leaves it where it is put with Shift', () => {
+    const { at, grab, to } = setup(room());
+    grab(0, 'm');
+    to(903, 434, { shiftKey: true });
+    expect(at('w', 0, 'm')).toEqual({ x: 903, y: 434 });
+  });
+});

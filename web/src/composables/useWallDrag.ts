@@ -170,7 +170,9 @@ export function useWallDrag(o: { joints: Ref<Joints>; upp: Ref<number>; reach: R
     const { points } = wall.value!;
     const reach = o.reach.value;
     const pt = { ...points[s.self.idx] };
-    const neighbours = freeAngle ? [] : [points[s.self.idx - 1], points[s.self.idx + 1]].filter((q) => !!q);
+    // Where a closed outline starts and ends, one corner is two points, each with a neighbour of its own.
+    const own = nodeOf(s.ties, s.self).filter((v) => v.id === s.self.id);
+    const neighbours = freeAngle ? [] : own.flatMap(({ idx }) => [points[idx - 1], points[idx + 1]]).filter((q) => !!q);
     let seg = s.host && wallSegments(walls).find((x) => x.wall.id === s.host!.id && x.index === s.host!.index);
     if (!seg && reach > 0 && s.self.part === 'm' && canRest(s)) {
       seg = snapToBody(pt, walls.filter((w) => w.id !== s.self.id), reach)?.seg;
