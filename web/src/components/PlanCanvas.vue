@@ -831,7 +831,7 @@ const SHORTCUTS: Record<Mode, Record<string, Tool>> = {
   plan: { v: 'select', w: 'wall', s: 'separator', k: 'column', b: 'beam', u: 'stair', d: 'door', n: 'window', o: 'roller', t: 'room', c: 'calibrate', r: 'ruler', l: 'dimension', m: 'anchor' },
   ceiling: { v: 'select', s: 'ceilingSeparator', b: 'beam', r: 'ruler' },
   wiring: { v: 'select', e: 'power_entry', m: 'main_box', b: 'local_box', s: 'socket', l: 'light', a: 'fan', k: 'switch', c: 'connect', r: 'ruler', u: 'riser' },
-  furniture: { v: 'select', s: 'sofa', a: 'armchair', c: 'coffeeTable', u: 'tvUnit', t: 'tv', r: 'ruler' },
+  furniture: { v: 'select', s: 'sofa', a: 'armchair', c: 'coffeeTable', u: 'tvUnit', t: 'tv', d: 'diningTable', h: 'chair', r: 'ruler' },
 };
 function onKeyDown(e: KeyboardEvent) {
   if (e.key === 'Shift') shiftDown.value = true;

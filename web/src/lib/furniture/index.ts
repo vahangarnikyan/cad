@@ -3,9 +3,15 @@ import { valuesFor, type Model } from './kit/model';
 import armchairClassic from './models/armchair-classic';
 import armchairTub from './models/armchair-tub';
 import armchairWood from './models/armchair-wood';
+import chairBar from './models/chair-bar';
+import chairSoft from './models/chair-soft';
+import chairWood from './models/chair-wood';
 import coffeeOval from './models/coffee-oval';
 import coffeeRectangular from './models/coffee-rectangular';
 import coffeeRound from './models/coffee-round';
+import diningOval from './models/dining-oval';
+import diningRectangular from './models/dining-rectangular';
+import diningRound from './models/dining-round';
 import sofaChaise from './models/sofa-chaise';
 import sofaCorner from './models/sofa-corner';
 import sofaStraight from './models/sofa-straight';
@@ -36,6 +42,8 @@ export const CATEGORIES: Record<FurnitureCategory, Category> = {
   coffeeTable: { label: 'Coffee table', letters: 'CT', one: 'a coffee table', models: [coffeeRectangular, coffeeRound, coffeeOval] },
   tvUnit: { label: 'TV unit', letters: 'TU', one: 'a TV unit', models: [tvUnitClosed, tvUnitOpen, tvUnitWall] },
   tv: { label: 'TV', letters: 'TV', one: 'a TV', models: [tvWall, tvFeet, tvStand] },
+  diningTable: { label: 'Dining table', letters: 'DT', one: 'a dining table', models: [diningRectangular, diningRound, diningOval] },
+  chair: { label: 'Chair', letters: 'CH', one: 'a chair', models: [chairWood, chairSoft, chairBar] },
 };
 export const CATEGORY_IDS = Object.keys(CATEGORIES) as FurnitureCategory[];
 export const isCategory = (x: string): x is FurnitureCategory => Object.hasOwn(CATEGORIES, x);
