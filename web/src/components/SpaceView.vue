@@ -321,16 +321,22 @@ function plateMeshes(list: Plate[]) {
 }
 
 const slantGeometry = (pieces: Slant[]) => coloredGeometry(pieces.map((p) => ({ color: p.color, triangles: trianglesOf(p) })));
-const pieceGeometry = (pieces: Piece[]) => coloredGeometry(pieces.map((p) => ({ color: p.color, triangles: trianglesIn(p) })));
-function furnitureMesh({ id, pieces, wall }: Part['furniture'][number], floor: string) {
-  const mesh = new THREE.Mesh(pieceGeometry(pieces), materials.window);
-  mesh.userData = { layer: 'furniture', own: true, furniture: { floor, id }, wall };
-  return mesh;
+const pieceGeometry = (pieces: Piece[]) => coloredGeometry(pieces.map((p) => ({ color: p.color, opacity: p.opacity, triangles: trianglesIn(p) })));
+/** One shape for all that is solid, and one for its glass. */
+function furnitureMeshes({ id, pieces, wall }: Part['furniture'][number], floor: string) {
+  return [pieces.filter((p) => !p.opacity), pieces.filter((p) => p.opacity)].flatMap((some, i) => {
+    if (!some.length) return [];
+    const mesh = new THREE.Mesh(pieceGeometry(some), i ? materials.pane : materials.window);
+    mesh.userData = { layer: 'furniture', own: true, furniture: { floor, id }, wall };
+    return [mesh];
+  });
 }
+/** Either all pieces have an opacity, or it does not count. */
 function coloredGeometry(pieces: Shade[]) {
   const at: number[] = [];
   const normals: number[] = [];
   const colors: number[] = [];
+  const clear = pieces.length > 0 && pieces.every((p) => p.opacity);
   const [u, v] = [new THREE.Vector3(), new THREE.Vector3()];
   for (const piece of pieces) {
     const { r, g, b } = new THREE.Color(piece.color);
@@ -340,14 +346,14 @@ function coloredGeometry(pieces: Shade[]) {
       for (const c of [p, q, s]) {
         at.push(c.x, c.y, c.z);
         normals.push(n.x, n.y, n.z);
-        colors.push(r, g, b);
+        colors.push(r, g, b, ...(clear ? [piece.opacity!] : []));
       }
     }
   }
   return new THREE.BufferGeometry()
     .setAttribute('position', new THREE.Float32BufferAttribute(at, 3))
     .setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3))
-    .setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    .setAttribute('color', new THREE.Float32BufferAttribute(colors, clear ? 4 : 3));
 }
 /** stair: its floor and id, for those that can be selected. */
 function slantMesh(pieces: Slant[], stair?: { floor: string; id: string }) {
@@ -1526,7 +1532,7 @@ function update() {
       if (leaves.length) group.add(...leaves.map((l) => l.group));
       for (const s of part.stairs) group.add(slantMesh(s.pieces, { floor: part.floor, id: s.id }));
       if (part.guards.length) group.add(slantMesh(part.guards));
-      for (const x of part.furniture) group.add(furnitureMesh(x, part.floor));
+      for (const x of part.furniture) for (const mesh of furnitureMeshes(x, part.floor)) group.add(mesh);
       if (part.ceilings.list.length) group.add(ceilingMesh(part.ceilings));
       if (part.cables.length) group.add(...cableMeshes(part.cables));
       building.add(group);

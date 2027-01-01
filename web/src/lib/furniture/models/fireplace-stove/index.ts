@@ -3,9 +3,8 @@ import { box, colorIn, ellipse, hearth, length, numberIn, post, type FurnitureVa
 /** Its feet, and the edge around the window. */
 const FEET = 0.08;
 const EDGE = 0.06;
-/** The flue pipe, from its middle. */
-const PIPE = 0.075;
-const pipe = (v: FurnitureValues) => ellipse(0, numberIn(v, 'depth') / 2, PIPE, PIPE, 24);
+/** The flue pipe. */
+const pipe = (v: FurnitureValues) => ellipse(0, numberIn(v, 'depth') / 2, numberIn(v, 'pipe') / 2, numberIn(v, 'pipe') / 2, 24);
 
 const model: Model = {
   id: 'fireplace-stove',
@@ -16,6 +15,7 @@ const model: Model = {
   fields: [
     length('width', 'Width', [0.35, 1], 0.5), length('depth', 'Depth', [0.3, 0.7], 0.45), length('height', 'Height', [0.7, 1.5], 1),
     { key: 'flue', label: 'Flue pipe up to the ceiling', kind: 'toggle', start: true },
+    { key: 'pipe', label: 'Diameter of the flue', kind: 'length', range: [0.1, 0.25], step: 0.01, start: 0.15 },
     { key: 'body', label: 'Color of the stove', kind: 'color', start: '#3a3d3f' },
   ],
   size: (v) => ({ width: numberIn(v, 'width'), depth: numberIn(v, 'depth'), height: numberIn(v, 'height') }),

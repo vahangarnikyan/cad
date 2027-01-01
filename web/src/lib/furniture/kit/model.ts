@@ -34,6 +34,8 @@ export interface Model {
   parts: (v: FurnitureValues) => Part[];
   /** What goes on from its top up to the ceiling, which is this high above its underside: not part of its size. */
   rise?: (v: FurnitureValues, to: number) => Part[];
+  /** From which side pictures show it best: from the left without it. */
+  seenFrom?: (v: FurnitureValues) => 'left' | 'right';
   /** What the plan shows besides its parts. */
   marks?: (v: FurnitureValues) => Mark[];
   /** The point that stays where it is when its size changes: a sofa stays against its wall, a table around its middle. */

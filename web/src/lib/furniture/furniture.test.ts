@@ -132,6 +132,31 @@ describe('a robot station', () => {
   });
 });
 
+describe('a fireplace with glass', () => {
+  const panes = (values: FurnitureValues) => { const l = look('fireplace-glass', values); return l.model.parts(l.values).filter((p) => p.opacity).map((p) => extent(p.rings[0].outline)); };
+  it('has it in front, and around the corner on the sides that are chosen', () => {
+    /** Deeper than it is wide: on a side. */
+    const sides = (glass: string) => panes({ glass }).filter(([a, b, c, d]) => d - c > b - a).map(([a]) => (a < 0 ? 'left' : 'right'));
+    expect(['front', 'left', 'right', 'both'].map(sides)).toEqual([[], ['left'], ['right'], ['left', 'right']]);
+    expect(panes({ glass: 'front' }).length).toBe(1);
+  });
+  it('keeps the glass and the ledge within its size', () => {
+    for (const v of [...variants(models.find((m) => m.id === 'fireplace-glass')!), look('fireplace-glass', { width: 2, left: 2.5, right: 2.5, out: 0.6, depth: 0.4, glassWidth: 2.5, sideGlass: 0.9 }).values]) {
+      for (const [a, b, c, d] of panes(v)) {
+        expect(b - a).toBeGreaterThan(0.007);
+        expect(c).toBeGreaterThan(0.05);
+        expect(d).toBeLessThan(v.depth as number);
+        expect(Math.max(-a, b)).toBeLessThan((v.width as number) / 2);
+      }
+    }
+  });
+  it('has a chimney of the size that is set', () => {
+    const wide = (values: FurnitureValues) => { const l = look('fireplace-built', values); return extent(l.model.rise!(l.values, 2.7)[0].rings[0].outline); };
+    expect(wide({ chimneyWidth: 0.6, chimneyDepth: 0.25 })).toEqual([-0.3, 0.3, 0, 0.25]);
+    expect(wide({ width: 1, depth: 0.3, chimneyWidth: 2, chimneyDepth: 0.8 })).toEqual([-0.5, 0.5, 0, 0.3]);
+  });
+});
+
 describe('a fireplace', () => {
   it('has an opening that fits in it', () => {
     for (const v of variants(models.find((m) => m.id === 'fireplace-built')!)) {

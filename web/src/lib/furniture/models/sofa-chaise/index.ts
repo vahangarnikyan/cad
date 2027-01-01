@@ -17,6 +17,7 @@ const model: Model = {
   pull: { x: 'width', y: 'long' },
   fields: [WIDTH([1.8, 4.5], 2.6), SEATS, LONG('Length of the chaise', 1.6), SIDE('Side of the chaise'), ...SHAPE, ENDS, ...LOOK],
   settle,
+  seenFrom: (v) => (v.side === 'left' ? 'right' : 'left'),
   size: sizeWithLong,
   facts: (v) => [{ label: 'Width of a seat', meters: room(v) / countOf(SEATS, v) }],
   parts(v) {

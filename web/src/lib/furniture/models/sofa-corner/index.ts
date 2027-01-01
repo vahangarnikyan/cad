@@ -13,6 +13,7 @@ const model: Model = {
   pull: { x: 'width', y: 'long' },
   fields: [WIDTH([2, 4.5], 2.8, 'Length along the wall'), ALONG, LONG('Length coming forward', 2.2), FORWARD, SIDE('Comes forward on the'), ...SHAPE, ENDS, ...LOOK],
   settle,
+  seenFrom: (v) => (v.side === 'left' ? 'right' : 'left'),
   size: sizeWithLong,
   facts: (v) => [{ label: 'Seat along the wall', meters: room(v, 'width') / countOf(ALONG, v) }, { label: 'Seat coming forward', meters: room(v, 'long') / countOf(FORWARD, v) }],
   parts(v) {

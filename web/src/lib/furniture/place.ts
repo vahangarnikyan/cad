@@ -39,7 +39,7 @@ export function piecesAt(item: Furniture, look: Look, scale: number, ceiling = 0
   const up = liftOf(item, look);
   const { model, values } = look;
   const rise = ceiling - up > model.size(values).height + 0.01 ? model.rise?.(values, ceiling - up) ?? [] : [];
-  return [...model.parts(values), ...rise].map(({ rings, color }) => ({ color, rings: rings.map(({ outline, z }) => ({ outline: outline.map(put), z: z + up })) }));
+  return [...model.parts(values), ...rise].map(({ rings, color, opacity }) => ({ color, opacity, rings: rings.map(({ outline, z }) => ({ outline: outline.map(put), z: z + up })) }));
 }
 /** What one bumps into, in meters. */
 export const furniturePrisms = (item: Furniture, look: Look, scale: number, ceiling?: number): Prism[] =>

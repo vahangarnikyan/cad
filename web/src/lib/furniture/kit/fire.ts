@@ -8,7 +8,7 @@ export interface Hearth {
   x: readonly [number, number];
   y: readonly [number, number];
   z: readonly [number, number];
-  /** Where it is open to the front. */
+  /** Where it is open to the front. Also on a side, when it goes on up to there. */
   open: { x: readonly [number, number]; z: readonly [number, number] };
 }
 /** A block that is open in front, with a fire burning inside. */
@@ -22,8 +22,7 @@ export function hearth({ x, y, z, open }: Hearth, color: string, plan?: Part['pl
   return [
     box([...x, ...y, z[0], open.z[0]], color),
     box([...x, ...y, open.z[1], z[1]], color, plan),
-    box([x[0], open.x[0], ...y, ...open.z], color),
-    box([open.x[1], x[1], ...y, ...open.z], color),
+    ...[[x[0], open.x[0]], [open.x[1], x[1]]].filter(([a, b]) => b - a > 1e-6).map(([a, b]) => box([a, b, ...y, ...open.z], color)),
     box([...open.x, y[0], inside, ...open.z], INSIDE),
     box([mid.x - wide * 0.34, mid.x + wide * 0.34, mid.y - thick / 2, mid.y + thick / 2, open.z[0], open.z[0] + thick], LOG),
     ...Array.from({ length: flames }, (_, i) => {

@@ -3,6 +3,8 @@ import type { Pt3 } from '../types';
 /** A shape as triangles with a color, their corners going around as in space/stairs. */
 export interface Shade {
   color: string;
+  /** Without it, one does not see through. */
+  opacity?: number;
   triangles: [Pt3, Pt3, Pt3][];
 }
 const unit = ({ x, y, z }: Pt3): Pt3 => {
@@ -23,7 +25,8 @@ export function drawPicture(canvas: HTMLCanvasElement | undefined, shapes: Shade
   /** To the right and up on the picture. */
   const right = unit({ x: eye.y, y: -eye.x, z: 0 });
   const up = unit({ x: -eye.x * eye.z, y: -eye.y * eye.z, z: eye.x ** 2 + eye.y ** 2 });
-  const faces = shapes.flatMap((shape) => {
+  // What one sees through comes last, over what is behind it.
+  const faces = [...shapes].sort((a, b) => Number(!!a.opacity) - Number(!!b.opacity)).flatMap((shape) => {
     const color = [1, 3, 5].map((i) => parseInt(shape.color.slice(i, i + 2), 16));
     return shape.triangles.flatMap(([a, b, c]) => {
       const [u, v] = [{ x: b.x - a.x, y: b.y - a.y, z: b.z - a.z }, { x: c.x - a.x, y: c.y - a.y, z: c.z - a.z }];
@@ -31,7 +34,7 @@ export function drawPicture(canvas: HTMLCanvasElement | undefined, shapes: Shade
       const normal = unit({ x: u.z * v.y - u.y * v.z, y: u.x * v.z - u.z * v.x, z: u.y * v.x - u.x * v.y });
       if (dot(normal, eye) <= 0) return [];
       const light = 0.62 + 0.3 * Math.max(0, normal.z) + 0.16 * Math.abs(normal.x);
-      return [{ at: [a, b, c].map((p) => ({ x: dot(p, right), y: -dot(p, up), z: dot(p, eye) })), color: color.map((x) => Math.min(255, x * light)) }];
+      return [{ at: [a, b, c].map((p) => ({ x: dot(p, right), y: -dot(p, up), z: dot(p, eye) })), color: color.map((x) => Math.min(255, x * light)), opacity: shape.opacity }];
     });
   });
   let [x1, x2, y1, y2] = [Infinity, -Infinity, Infinity, -Infinity];
@@ -40,7 +43,7 @@ export function drawPicture(canvas: HTMLCanvasElement | undefined, shapes: Shade
   const [left, top] = [(w - (x2 - x1) * k) / 2 - x1 * k, (h - (y2 - y1) * k) / 2 - y1 * k];
   const image = ctx.createImageData(w, h);
   const near = new Float32Array(w * h).fill(-Infinity);
-  for (const { at, color } of faces) {
+  for (const { at, color, opacity } of faces) {
     const [a, b, c] = at.map((p) => ({ x: p.x * k + left, y: p.y * k + top, z: p.z }));
     const area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
     if (Math.abs(area) < 1e-6) continue;
@@ -54,6 +57,12 @@ export function drawPicture(canvas: HTMLCanvasElement | undefined, shapes: Shade
         const z = a.z + (b.z - a.z) * s + (c.z - a.z) * t;
         const i = y * w + x;
         if (z <= near[i]) continue;
+        if (opacity) {
+          const [under, alpha] = [image.data.subarray(i * 4, i * 4 + 4), image.data[i * 4 + 3] / 255];
+          const all = opacity + alpha * (1 - opacity);
+          image.data.set([...color.map((x, n) => (x * opacity + under[n] * alpha * (1 - opacity)) / all), all * 255], i * 4);
+          continue;
+        }
         near[i] = z;
         image.data.set([color[0], color[1], color[2], 255], i * 4);
       }

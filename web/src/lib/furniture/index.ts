@@ -13,6 +13,7 @@ import diningOval from './models/dining-oval';
 import diningRectangular from './models/dining-rectangular';
 import diningRound from './models/dining-round';
 import fireplaceBuilt from './models/fireplace-built';
+import fireplaceGlass from './models/fireplace-glass';
 import fireplaceStove from './models/fireplace-stove';
 import fireplaceWall from './models/fireplace-wall';
 import lampArc from './models/lamp-arc';
@@ -53,7 +54,7 @@ export const CATEGORIES: Record<FurnitureCategory, Category> = {
   diningTable: { label: 'Dining table', letters: 'DT', one: 'a dining table', models: [diningRectangular, diningRound, diningOval] },
   chair: { label: 'Chair', letters: 'CH', one: 'a chair', models: [chairWood, chairSoft, chairBar] },
   floorLamp: { label: 'Floor lamp', letters: 'FL', one: 'a floor lamp', models: [lampStraight, lampTripod, lampArc] },
-  fireplace: { label: 'Fireplace', letters: 'FP', one: 'a fireplace', models: [fireplaceBuilt, fireplaceWall, fireplaceStove] },
+  fireplace: { label: 'Fireplace', letters: 'FP', one: 'a fireplace', models: [fireplaceBuilt, fireplaceGlass, fireplaceWall, fireplaceStove] },
   robotStation: { label: 'Robot station', letters: 'RS', one: 'a robot vacuum station', models: [robotDock, robotTower] },
 };
 export const CATEGORY_IDS = Object.keys(CATEGORIES) as FurnitureCategory[];

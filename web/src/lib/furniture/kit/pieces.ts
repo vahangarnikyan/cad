@@ -8,6 +8,8 @@ export interface Piece {
   /** Outlines without dents, from the lowest to the highest, with the same number of points: each goes straight on to the next. */
   rings: { outline: Pt[]; z: number }[];
   color: string;
+  /** One sees through it: from 0 to 1, how much it still covers. */
+  opacity?: number;
 }
 /** A piece, and what is drawn of it on the plan: body: filled. line: its outline. under: dashed, as it is below something. Without it, nothing. */
 export interface Part extends Piece {
@@ -36,6 +38,7 @@ export const ellipse = (x: number, y: number, rx: number, ry: number, sides = AR
 export const pill = (rx: number, ry: number): Pt[] => rounded(-rx, rx, -ry, ry, Math.min(rx, ry), AROUND / 4);
 
 export const box = ([x1, x2, y1, y2, z1, z2]: Box, color: string, plan?: Part['plan']): Part => ({ rings: [z1, z2].map((z) => ({ outline: rect(x1, x2, y1, y2), z })), color, plan });
+export const glass = (at: Box, plan?: Part['plan']): Part => ({ ...box(at, '#cfe3ea', plan), opacity: 0.2 });
 /** With soft edges all around. */
 export function cushion([x1, x2, y1, y2, z1, z2]: Box, color: string, plan?: Part['plan'], soft = 0.04): Part {
   const e = Math.min(soft, (z2 - z1) / 2.5, (x2 - x1) / 4, (y2 - y1) / 4);
