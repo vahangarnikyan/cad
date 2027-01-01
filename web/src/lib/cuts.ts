@@ -4,10 +4,11 @@ import { ceilingParts } from './ceilings';
 import { flooringOn, textureCopy } from './flooring';
 import { uid } from './geometry';
 import { sameLook, spacesOf } from './patches';
+import { heightOf } from './space/faces';
 import { wallFaces, type Face } from './walls/faces';
 import { finishOn, finishesOn } from './walls/finishes';
 import { lengthOf } from './walls/follow';
-import { cutThrough, divideFaces, wholePatch } from './walls/patches';
+import { alongFace, divideFaces, tieLines, wholePatch } from './walls/patches';
 import { effectiveScale } from './wiring';
 
 /**
@@ -16,6 +17,7 @@ import { effectiveScale } from './wiring';
  */
 export function addCuts(floor: Floor): boolean {
   const d = floor.design;
+  const straight = straighten(floor);
   // Once there are lists, what is missing from them was deleted.
   const old = !d.floorCuts && !d.ceilingCuts && !d.wallCuts;
   d.floorCuts ??= [];
@@ -23,12 +25,48 @@ export function addCuts(floor: Floor): boolean {
   d.wallCuts ??= [];
   d.ceilingLooks ??= [];
   const empty = JSON.stringify(d);
-  if (!old) return false;
+  if (!old) return straight;
   cutCeilings(floor);
   cutFloors(floor);
   cutWalls(floor);
   // Empty lists alone are no reason to save.
   return JSON.stringify(d) !== empty;
+}
+
+/** For a short time, cuts of walls could only be level or upright, through one place, from edge to edge of the piece that they were made in. */
+type LevelCut = { id: string; wall: string; seg: number; side: 1 | -1; pos: number; height: number; dir: 'along' | 'up' };
+function straighten(floor: Floor): boolean {
+  const d = floor.design;
+  const old = ((d.wallCuts ?? []) as (WallCut | LevelCut)[]).filter((c): c is LevelCut => 'dir' in c);
+  if (!old.length) return false;
+  const scale = effectiveScale(floor);
+  const on = new Map<Face, { cut: LevelCut; x: number }[]>();
+  const faces = wallFaces(floor, spacesOf(d, findAreas(d, scale), scale));
+  for (const cut of old) {
+    const places = faces.flatMap((face) => {
+      const x = alongFace(face, cut);
+      return x === null ? [] : [{ face, x, off: Math.max(0, -x, x - lengthOf(face)) }];
+    });
+    const [best] = places.sort((a, b) => a.off - b.off);
+    if (best && !(cut.dir === 'up' && best.off > 1e-6)) on.set(best.face, [...(on.get(best.face) ?? []), { cut, x: best.x }]);
+  }
+  const TINY = 1e-6;
+  const made = [...on].flatMap(([face, list]) => {
+    const rects = [{ x1: 0, x2: lengthOf(face), y1: 0, y2: heightOf(face) / scale }];
+    const lines: Separator[] = [];
+    for (const { cut, x: along } of list) {
+      const [x, y] = [Math.min(Math.max(along, 0), lengthOf(face)), cut.height / scale];
+      const flat = cut.dir === 'along';
+      const i = rects.findIndex((r) => x >= r.x1 - TINY && x <= r.x2 + TINY && y >= r.y1 - TINY && y <= r.y2 + TINY);
+      if (i < 0) continue;
+      const r = rects[i];
+      rects.splice(i, 1, ...(flat ? [{ ...r, y2: y }, { ...r, y1: y }] : [{ ...r, x2: x }, { ...r, x1: x }]));
+      lines.push({ id: cut.id, points: flat ? [{ x: r.x1, y }, { x: r.x2, y }] : [{ x, y: r.y1 }, { x, y: r.y2 }] });
+    }
+    return tieLines(face, lines, scale);
+  });
+  d.wallCuts = [...d.wallCuts!.filter((c) => !('dir' in c)), ...made];
+  return true;
 }
 
 const lookOf = ({ color, texture }: Look): Look => ({ ...(color && { color }), ...(texture && { texture: textureCopy(texture) }) });
@@ -84,10 +122,12 @@ function cutWalls(floor: Floor) {
   for (const face of now) {
     if (known.has(face.key)) continue;
     const parts = before.flatMap((p) => { const at = on(face, p.face); return at ? [{ p, at }] : []; }).sort((a, b) => a.at[0] - b.at[0]);
+    const lines: Separator[] = [];
     for (const [i, { p, at }] of parts.entries()) {
       const last = parts[i - 1];
-      if (last && !sameLook(worn.get(last.p.key), worn.get(p.key))) cuts.push(cutThrough(wholePatch(face, scale), 'up', ((last.at[1] + at[0]) / 2) * scale, scale));
+      if (last && !sameLook(worn.get(last.p.key), worn.get(p.key))) lines.push({ id: uid(), points: [0, heightOf(face) / scale].map((y) => ({ x: (last.at[1] + at[0]) / 2, y })) });
     }
+    cuts.push(...tieLines(face, lines, scale));
   }
   const taken = new Set<Finish['id']>();
   d.finishes = divideFaces(now, cuts, scale).flatMap((x) => x.patches).flatMap((patch) => {
@@ -95,7 +135,8 @@ function cutWalls(floor: Floor) {
     let most = 0;
     if (!finish) for (const p of before) {
       const at = on(patch.face, p.face);
-      const shared = at ? Math.min(at[1] * scale, patch.rect.to) - Math.max(at[0] * scale, patch.rect.from) : 0;
+      const xs = patch.shape.outline.map((q) => q.x);
+      const shared = at ? Math.min(at[1], Math.max(...xs)) - Math.max(at[0], Math.min(...xs)) : 0;
       if (shared > most) [most, finish] = [shared, worn.get(p.key)];
     }
     if (!finish) return [];

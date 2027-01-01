@@ -1,9 +1,9 @@
-import { ClipType } from 'clipper2-ts';
+import { ClipType, EndType, JoinType, inflatePaths } from 'clipper2-ts';
 import type { Flooring, Floor, FloorDesign, Look, Separator } from '../types';
 import { HAIRLINE, areaAt, areaShapes, middle, strips, type Area, type AreaShape } from './areas';
 import { ceilingParts, type CeilingPart, type CeilingSheet, type CeilingStep } from './ceilings';
 import { frameOf, fromBelow, wornBy, type Laid } from './flooring';
-import { common, fuse, pathsOf, regionsOf, sizeOf, type Region } from './regions';
+import { STEPS, common, fuse, pathsOf, regionsOf, sizeOf, type Region } from './regions';
 import { effectiveScale } from './wiring';
 
 /**
@@ -18,7 +18,7 @@ const LEAST = 0.001;
 const NEAR = 3 * HAIRLINE;
 
 const regionOf = ({ outline, holes }: AreaShape): Region => ({ outline, holes });
-function shapeOf({ outline, holes }: Region, scale: number): AreaShape {
+export function shapeOf({ outline, holes }: Region, scale: number): AreaShape {
   return { outline, holes, size: sizeOf([{ outline, holes }]) * scale ** 2, at: middle(outline, holes) };
 }
 /** Joins what only separators divide. */
@@ -30,7 +30,9 @@ export function cutShape(shape: AreaShape, cuts: Separator[], scale: number): Ar
   if (!lines.length) return [shape];
   const pieces = regionsOf(ClipType.Difference, pathsOf(regionOf(shape)), lines).filter((r) => sizeOf([r]) * scale ** 2 >= LEAST);
   // A line that ends halfway only makes a slit.
-  return pieces.length < 2 ? [shape] : pieces.map((r) => shapeOf(r, scale));
+  if (pieces.length < 2) return [shape];
+  // Up to the middle of the line, so that nothing bare stays between them.
+  return pieces.flatMap((r) => regionsOf(ClipType.Intersection, inflatePaths(pathsOf(r), HAIRLINE * STEPS, JoinType.Miter, EndType.Polygon), pathsOf(regionOf(shape)))).filter((r) => sizeOf([r]) * scale ** 2 >= LEAST).map((r) => shapeOf(r, scale));
 }
 
 // ---- floors

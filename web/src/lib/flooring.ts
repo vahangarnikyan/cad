@@ -195,7 +195,8 @@ export function carryPoints<T extends { id: string; x: number; y: number }>(list
     else at.wears ??= f;
   }
   const taken = new Set<T>();
-  const carried = sized(after).flatMap(({ area, paths, size }): T[] => {
+  const order = new Map(list.map((f, i) => [f, i]));
+  const carried = sized(after).flatMap(({ area, paths, size }): { one: T; rank: number }[] => {
     let from: T | undefined;
     let most = 0;
     for (const x of old) {
@@ -207,9 +208,10 @@ export function carryPoints<T extends { id: string; x: number; y: number }>(list
     if (!from) return [];
     const id = taken.has(from) ? uid() : from.id;
     taken.add(from);
-    return [{ ...copy(from), id, x: area.at.x, y: area.at.y }];
+    return [{ one: { ...copy(from), id, x: area.at.x, y: area.at.y }, rank: order.get(from)! }];
   });
   // Of an area that is open now: it comes back when the area does.
   const lost = old.flatMap((x) => (x.wears && !x.lives ? [x.wears] : []));
-  return [...carried, ...waiting, ...lost];
+  // Which one was changed last still counts.
+  return [...carried.sort((a, b) => a.rank - b.rank).map((x) => x.one), ...waiting, ...lost];
 }

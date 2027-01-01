@@ -2,7 +2,8 @@
 import { computed, ref } from 'vue';
 import type { CeilingStep } from '../lib/ceilings';
 import type { CeilingCover, FloorPatch } from '../lib/patches';
-import type { Surface } from '../lib/tiles';
+import { canCount } from '../lib/patterns';
+import { tileSize, type Surface } from '../lib/tiles';
 import type { FacePatch } from '../lib/walls/patches';
 import { useEditor } from '../stores/editor';
 import type { Look, Texture } from '../types';
@@ -41,6 +42,11 @@ function setKind(k: 'none' | 'color' | 'texture') {
 
 const texture = computed(() => finish.value?.texture);
 const picture = computed(() => texture.value && ed.textures.get(texture.value.asset));
+/** Whether its tiles are known one by one. */
+const tiled = computed(() => {
+  const setup = picture.value && ed.project!.settings.tiles?.[picture.value.id];
+  return !!setup && canCount(tileSize(texture.value!.width, picture.value!.height / picture.value!.width, setup));
+});
 const place = (patch: Partial<Placed>) => texture.value && paint({ texture: { ...texture.value, ...patch } });
 const setWidth = (m: number | null) => m && m > 0 && place({ width: Math.min(50, Math.max(0.01, Math.round(m * 1000) / 1000)) });
 function use(t: Texture) {
@@ -61,7 +67,7 @@ const surface = computed((): Surface | undefined => {
   if (props.patch) return { patch: props.patch };
   if (props.ceiling) return { ceiling: props.ceiling };
   if (props.side) return { side: props.side };
-  const ground = ed.groundsIn(ed.floor!).find((g) => g.area.key === props.ground!.key);
+  const ground = ed.groundsShown(ed.floor!).find((g) => g.area.key === props.ground!.key);
   return ground && { ground };
 });
 const around = computed(() => (props.patch ? ed.wallPatchesOf(ed.floor!).filter((p) => p.face.area?.key === props.patch!.face.area?.key) : []));
@@ -106,6 +112,7 @@ function paintAround() {
         <LengthInput label="Shift up" :value="texture.y" @change="(m) => place({ y: m ?? 0 })" />
       </div>
       <label v-if="divided" class="check"><input type="checkbox" :checked="!!texture.whole" @change="(e) => place({ whole: (e.target as HTMLInputElement).checked || undefined })" /><span>Continue across cuts<small>Starts in the corner of the whole {{ ground ? 'floor' : ceiling ? 'ceiling' : 'wall' }}, not of this piece</small></span></label>
+      <label v-if="divided && tiled" class="check"><input type="checkbox" :checked="!!texture.fullTiles" @change="(e) => place({ fullTiles: (e.target as HTMLInputElement).checked || undefined })" /><span>Keep edge tiles whole<small>Tiles go on across the cut until they are complete; what is beside them starts there</small></span></label>
       <TileSettings v-if="picture && surface" :surface="surface" :finish="finish!" :picture="picture" @pattern="place({ pattern: $event })" />
     </template>
     <div v-if="canSpread" class="buttons"><button type="button" class="btn small" @click="paintAround">{{ kind === 'none' ? 'Remove from' : 'Apply to' }} {{ everywhere }}</button></div>

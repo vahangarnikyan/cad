@@ -1,6 +1,8 @@
 import type { Finish, Look, Wall } from '../../types';
 import { uid } from '../geometry';
 import type { FollowSegment } from './edit';
+import { projectOnSegment } from '../geometry';
+import { common, edgesOf, isInside, sizeOf } from '../regions';
 import { clamp, lengthOf, placeFollower, segmentLookup } from './follow';
 import { alongFace, placeAlong, type FacePatch } from './patches';
 
@@ -12,21 +14,26 @@ import { alongFace, placeAlong, type FacePatch } from './patches';
 
 const lookOf = ({ color, texture }: Look): Look => ({ ...(color && { color }), ...(texture && { texture: { ...texture } }) });
 
+/** How far a place on its face is from a piece, in plan units; 0 within it. height: in meters; without it, only how far to the side. */
+function distanceTo({ shape, divided, frame: { scale } }: FacePatch, x: number, height?: number): number {
+  const xs = shape.outline.map((p) => p.x);
+  const side = Math.max(0, Math.min(...xs) - x, x - Math.max(...xs));
+  if (height === undefined || !divided) return side;
+  const p = { x, y: height / scale };
+  const rings = [shape.outline, ...shape.holes];
+  return isInside(rings, p) ? 0 : Math.min(...edgesOf(rings).map(([a, b]) => projectOnSegment(p, a, b).d));
+}
+
 /** The finish of each piece, by its key. When there are several for one, the first at a place in it counts. */
 export function finishesOn(patches: FacePatch[], finishes: Finish[]): Map<string, Finish> {
   const out = new Map<string, Finish>();
   const near: { key: string; finish: Finish; off: number }[] = [];
-  const scales = new Map(patches.map((p) => [p, p.rect.to > p.rect.from ? lengthOf(p.side) / (p.rect.to - p.rect.from) : 1]));
   for (const finish of finishes) {
     let best: { key: string; off: number } | null = null;
     for (const patch of patches) {
       const at = alongFace(patch.face, finish);
       if (at === null) continue;
-      const { from, to, bottom, top } = patch.rect;
-      const perMeter = scales.get(patch)!;
-      const side = Math.max(0, from * perMeter - at, at - to * perMeter);
-      const up = finish.height === undefined ? 0 : Math.max(0, bottom - finish.height, finish.height - top) * perMeter;
-      const off = Math.hypot(side, up);
+      const off = distanceTo(patch, at, finish.height);
       if (!best || off < best.off - 1e-9) best = { key: patch.key, off };
     }
     if (best) near.push({ ...best, finish });
@@ -37,8 +44,8 @@ export function finishesOn(patches: FacePatch[], finishes: Finish[]): Map<string
 }
 
 /** The place that ties a finish to a piece: in the middle of it, or of the wall that it is most on. */
-export function placeOn({ face, rect, divided, side }: FacePatch): Pick<Finish, 'wall' | 'seg' | 'side' | 'pos' | 'height'> {
-  if (divided) return { ...placeAlong(face, ((rect.from + rect.to) / 2) * (lengthOf(side) / (rect.to - rect.from))), height: (rect.bottom + rect.top) / 2 };
+export function placeOn({ face, shape, divided, frame }: FacePatch): Pick<Finish, 'wall' | 'seg' | 'side' | 'pos' | 'height'> {
+  if (divided) return { ...placeAlong(face, shape.at.x), height: shape.at.y * frame.scale };
   const [seg] = face.segs;
   const len = lengthOf(seg) || 1;
   const dir = { x: (seg.b.x - seg.a.x) / len, y: (seg.b.y - seg.a.y) / len };
@@ -63,14 +70,16 @@ export function recutFinishes(finishes: Finish[], before: FacePatch[], after: Fa
   const worn = finishesOn(before, finishes);
   const taken = new Set<string>();
   const same = new Set(before.map((p) => p.key));
-  return after.flatMap((patch) => {
-    if (same.has(patch.key)) return worn.get(patch.key) ?? [];
+  const order = new Map(finishes.map((f, i) => [f, i]));
+  const out = after.flatMap((patch): { finish: Finish; rank: number }[] => {
+    const own = same.has(patch.key) && worn.get(patch.key);
+    if (own) return [{ finish: own, rank: order.get(own)! }];
+    if (same.has(patch.key)) return [];
     let from: FacePatch | null = null;
     let most = 0;
     for (const old of before) {
       if (old.face.key !== patch.face.key) continue;
-      const [a, b] = [old.rect, patch.rect];
-      const shared = Math.max(0, Math.min(a.to, b.to) - Math.max(a.from, b.from)) * Math.max(0, Math.min(a.top, b.top) - Math.max(a.bottom, b.bottom));
+      const shared = sizeOf(common([old.shape], [patch.shape]));
       if (shared > most) [most, from] = [shared, old];
     }
     const finish = from && worn.get(from.key);
@@ -78,8 +87,10 @@ export function recutFinishes(finishes: Finish[], before: FacePatch[], after: Fa
     // The other faces that it is on, if any, keep it.
     const id = taken.has(finish.id) ? uid() : finish.id;
     taken.add(id);
-    return [finishOn(patch, finish, id)];
+    return [{ finish: finishOn(patch, finish, id), rank: order.get(finish)! }];
   });
+  // Which one was changed last still counts.
+  return out.sort((a, b) => a.rank - b.rank).map((x) => x.finish);
 }
 
 /** What is tied to a side of a wall, after the walls changed. What was on a segment that was removed is gone; on columns it stays. */

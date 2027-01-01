@@ -19,7 +19,7 @@ const floors = ({ design }: Floor) => {
 const walls = (f: Floor) => {
   const patches = divideFaces(wallFaces(f, spacesOf(f.design, findAreas(f.design, 0.01), 0.01)), f.design.wallCuts ?? [], 0.01).flatMap((x) => x.patches);
   const worn = finishesOn(patches, f.design.finishes ?? []);
-  return patches.filter((p) => p.face.area && p.face.normal.y > 0.99).map((p) => [Math.round(p.length), worn.get(p.key)?.color]).sort();
+  return patches.filter((p) => p.face.area && p.face.normal.y > 0.99).map((p) => [Math.round(p.frame.length), worn.get(p.key)?.color]).sort();
 };
 
 describe('a project from before there were cuts', () => {
@@ -43,7 +43,7 @@ describe('a project from before there were cuts', () => {
     const f = floor({ separators: [middle], finishes: [upper('a', 110, '#f00'), upper('b', 410, '#0f0')] });
     addCuts(f);
     expect(walls(f)).toEqual([[2, '#f00'], [4, '#0f0']]);
-    expect(f.design.wallCuts).toMatchObject([{ dir: 'up', wall: 'o', seg: 0 }]);
+    expect(f.design.wallCuts).toMatchObject([{ points: [{ wall: 'o', seg: 0, level: 'floor' }, { wall: 'o', seg: 0, level: 'top' }] }]);
     const bare = floor({ separators: [middle], finishes: [upper('a', 110, '#f00')] });
     addCuts(bare);
     expect(walls(bare)).toEqual([[2, '#f00'], [4, undefined]]);
@@ -60,6 +60,19 @@ describe('a project from before there were cuts', () => {
     const lowered = floor({ ceilingSeparators: [middle], ceilings: [{ id: 'a', x: 100, y: 150, drop: 0.3, color: '#f00' }] });
     addCuts(lowered);
     expect([lowered.design.ceilings, lowered.design.ceilingCuts]).toEqual([[{ id: 'a', x: 100, y: 150, drop: 0.3 }], []]);
+  });
+  it('has lines in place of level and upright cuts of walls, with the same pieces and finishes', () => {
+    const on = { wall: 'o', seg: 0, side: 1 as const };
+    const level = { id: 'l', ...on, pos: 310, height: 1, dir: 'along' };
+    const upright = { id: 'u', ...on, pos: 210, height: 0.5, dir: 'up' };
+    const wall = (pos: number, height: number, color: string) => ({ id: color, ...on, pos, height, color });
+    const f = floor({ floorCuts: [], ceilingCuts: [], ceilingLooks: [], wallCuts: [level, upright], finishes: [wall(110, 0.5, '#f00'), wall(410, 0.5, '#0f0'), wall(310, 2, '#00f')] });
+    expect(addCuts(f)).toBe(true);
+    const patches = divideFaces(wallFaces(f, spacesOf(f.design, findAreas(f.design, 0.01), 0.01)), f.design.wallCuts!, 0.01).flatMap((x) => x.patches);
+    const worn = finishesOn(patches, f.design.finishes!);
+    expect(patches.filter((p) => p.divided).map((p) => [+p.size.toFixed(2), worn.get(p.key)?.color]).sort()).toEqual([[12, '#00f'], [2, '#f00'], [4, '#0f0']]);
+    expect(f.design.wallCuts!.find((c) => c.id === 'u')!.points[1]).toMatchObject({ cut: { id: 'l' } });
+    expect(addCuts(f)).toBe(false);
   });
   it('is converted once', () => {
     const f = floor({ separators: [middle], flooring: [{ id: 'a', x: 100, y: 150, color: '#f00' }] });

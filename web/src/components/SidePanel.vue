@@ -17,7 +17,7 @@ import { ROLE_LABEL, cableCores, groupOf, switchRole } from '../lib/switches';
 import DeleteFloorDialog from './DeleteFloorDialog.vue';
 import { perimeterOf } from '../lib/flooring';
 import { startsLeft } from '../lib/space/coats';
-import { panelSize } from '../lib/space/faces';
+import { heightOf } from '../lib/space/faces';
 import FacePaint from './FacePaint.vue';
 import HatchPanel from './HatchPanel.vue';
 import LengthInput from './LengthInput.vue';
@@ -199,23 +199,32 @@ function setWallThickness(meters: number | null, whole: boolean) {
 /** The wall face that was clicked in 3D. */
 const selFace = computed(() => ed.selectedFace);
 const selPatch = computed(() => ed.selectedPatch);
-/** A cut of a wall, with how far it is from both edges of the piece that it divides; or one of a floor or a ceiling, with its length. All in meters. */
+/** A cut and its length. Of a wall also where its points are, as seen from in front: from the left end and above the floor. All in meters. */
 const selCut = computed(() => {
   const cut = ed.selectedCut;
   if (!cut) return null;
-  if (cut.type !== 'wallCut') return { on: cut.type === 'floorCut' ? 'floor' : 'ceiling', length: cut.line.points.reduce((sum, p, i, all) => (i ? sum + dist(all[i - 1], p) : 0), 0) * scale.value };
-  const { cut: { dir, id }, at, within: w, face } = cut.line;
-  const flat = dir === 'along';
-  const ends: { label: string; value: number; to: (m: number) => number }[] = [
-    { label: flat ? 'From below' : 'From the left', value: at - (flat ? w.bottom : w.from), to: (m) => (flat ? w.bottom : w.from) + m },
-    { label: flat ? 'From above' : 'From the right', value: (flat ? w.top : w.to) - at, to: (m) => (flat ? w.top : w.to) - m },
-  ];
-  // As seen from in front of the wall.
-  if (!flat && !startsLeft(face)) {
-    [ends[0].label, ends[1].label] = [ends[1].label, ends[0].label];
-    ends.reverse();
-  }
-  return { on: 'wall', id, flat, height: at, ends };
+  const length = cut.line.points.reduce((sum, p, i, all) => (i ? sum + dist(all[i - 1], p) : 0), 0) * scale.value;
+  if (cut.type !== 'wallCut') return { on: cut.type === 'floorCut' ? 'floor' : 'ceiling', length };
+  const { face } = cut.on;
+  const end = dist(face.a, face.b);
+  const across = (x: number) => (startsLeft(face) ? x : end - x);
+  const { id, points } = cut.line;
+  const closed = points.length > 3 && dist(points[0], points[points.length - 1]) < 0.5;
+  const places = (closed ? points.slice(0, -1) : points).map((p, idx) => ({
+    idx,
+    left: across(p.x) * scale.value,
+    up: p.y * scale.value,
+    toLeft: (m: number) => ed.moveWallCutPoint(idx, { x: across(Math.min(end, Math.max(0, m / scale.value))), y: p.y }),
+    toUp: (m: number) => ed.moveWallCutPoint(idx, { x: p.x, y: Math.min(heightOf(face), Math.max(0, m)) / scale.value }),
+  }));
+  return { on: 'wall', id, length, places };
+});
+/** Of the selected piece of the floor, without doorways; tiles that go on across cuts count. */
+const groundSize = computed(() => {
+  const on = ed.selectedGround;
+  if (!on) return 0;
+  const sizeIn = (list: { area: { key: string }; size: number }[]) => list.find((g) => g.area.key === on.key)?.size ?? 0;
+  return on.size + sizeIn(ed.groundsShown(floor.value)) - sizeIn(ed.groundsIn(floor.value));
 });
 const faceInfo = computed(() => {
   const face = selFace.value;
@@ -471,9 +480,9 @@ const LAYERS: [keyof typeof ed.view, string][] = [
       <template v-if="selPatch?.divided">
         <h3>This piece</h3>
         <dl class="values">
-          <div><dt>Length</dt><dd>{{ len(selPatch.length, !!floor.scale) }}</dd></div>
-          <div><dt>Height</dt><dd>{{ len(selPatch.height) }}</dd></div>
-          <div><dt>Surface</dt><dd>{{ sizeText(selPatch.panels.reduce((sum, p) => sum + panelSize(p), 0), floor) }}</dd></div>
+          <div><dt>Length</dt><dd>{{ len(selPatch.frame.length, !!floor.scale) }}</dd></div>
+          <div><dt>Height</dt><dd>{{ len(selPatch.frame.height) }}</dd></div>
+          <div><dt>Surface</dt><dd>{{ sizeText(selPatch.size, floor) }}</dd></div>
         </dl>
       </template>
       <h3>{{ selPatch?.divided ? 'Whole wall face' : 'Size' }}</h3>
@@ -514,19 +523,24 @@ const LAYERS: [keyof typeof ed.view, string][] = [
     </section>
     <section v-else-if="selCut" class="panel">
       <h3>Cut of a {{ selCut.on }}</h3>
-      <template v-if="selCut.ends">
-        <div class="two"><LengthInput v-for="e in selCut.ends" :key="`${selCut.id} ${e.label}`" :label="e.label" :value="e.value" :min="0.01" :step="0.01" @change="(m) => m !== null && ed.moveWallCut(e.to(m))" /></div>
-        <dl v-if="selCut.flat" class="values"><div><dt>Above the floor</dt><dd>{{ len(selCut.height) }}</dd></div></dl>
+      <template v-if="selCut.places">
+        <template v-for="p in selCut.places" :key="`${selCut.id} ${p.idx}`">
+          <h3>Point {{ p.idx + 1 }}</h3>
+          <div class="two">
+            <LengthInput label="From the left" :value="p.left" :min="0" :step="0.01" @change="(m) => m !== null && p.toLeft(m)" />
+            <LengthInput label="Above the floor" :value="p.up" :min="0" :step="0.01" @change="(m) => m !== null && p.toUp(m)" />
+          </div>
+        </template>
       </template>
-      <dl v-else class="values"><div><dt>Length</dt><dd>{{ len(selCut.length!, !!floor.scale) }}</dd></div></dl>
-      <p class="hint">Only divides the finish of this {{ selCut.on }}: each piece can have its own color or texture. Drag {{ selCut.ends ? 'it' : 'its points' }} to change it.</p>
+      <dl class="values"><div><dt>Length</dt><dd>{{ len(selCut.length, !!floor.scale) }}</dd></div></dl>
+      <p class="hint">Only divides the finish of this {{ selCut.on }}: each piece can have its own color or texture. Drag its points to change it.</p>
       <div class="buttons"><button type="button" class="btn small quiet danger" @click="ed.removeSelection()">Delete</button></div>
     </section>
     <section v-else-if="ed.selection?.type === 'ground' && ed.selectedGround && !selArea" class="panel">
       <h3>Floor · {{ ed.selectedGround.name }}</h3>
       <FacePaint :key="ed.selectedGround.key" :ground="ed.selectedGround" />
       <h3>Size</h3>
-      <dl class="values"><div><dt>Surface</dt><dd>{{ sizeText(ed.selectedGround.size, floor) }}</dd></div></dl>
+      <dl class="values"><div><dt>Surface</dt><dd>{{ sizeText(groundSize, floor) }}</dd></div></dl>
     </section>
     <section v-else-if="ed.selection?.type === 'cover' && ed.selectedCover && !selCeiling" class="panel">
       <h3>Ceiling · {{ ed.selectedCover.name }}</h3>
@@ -747,7 +761,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         <template v-else-if="ed.selectedGround">
           <FacePaint :key="ed.selectedGround.key" :ground="ed.selectedGround" />
           <p v-if="ed.selectedGround.areas.length > 1" class="hint">The finish goes on over {{ ed.selectedGround.areas.map((a) => a.name).join(', ') }}. To divide it, cut the floor in 3D.</p>
-          <dl v-if="ed.selectedGround.divided" class="values"><div><dt>Surface of this piece</dt><dd>{{ sizeText(ed.selectedGround.size, floor) }}</dd></div></dl>
+          <dl v-if="ed.selectedGround.divided" class="values"><div><dt>Surface of this piece</dt><dd>{{ sizeText(groundSize, floor) }}</dd></div></dl>
         </template>
         <h3>Size</h3>
         <dl class="values">

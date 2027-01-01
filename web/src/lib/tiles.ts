@@ -4,7 +4,7 @@ import { cutter, laidFor, reachOf, type Ground, type Laid } from './flooring';
 import { canCount, tileGrid, type Piece, type Rect } from './patterns';
 import { panelRect, rectPanel, type Side } from './space/coats';
 import { cutPanel, panelSize, type Panel } from './space/faces';
-import { layingOf, type FacePatch } from './walls/patches';
+import type { FacePatch } from './walls/patches';
 import { effectiveScale } from './wiring';
 
 /**
@@ -44,7 +44,7 @@ function joined(parts: (Rect & { size: number })[]): (Rect & { size: number })[]
   return groups.map((g) => ({ x1: Math.min(...g.map((r) => r.x1)), x2: Math.max(...g.map((r) => r.x2)), y1: Math.min(...g.map((r) => r.y1)), y2: Math.max(...g.map((r) => r.y2)), size: g.reduce((sum, r) => sum + r.size, 0) }));
 }
 
-/** The tiles on one wall face. panels: the face without its doors and windows. joint: between two tiles; the first one lies against its corner. */
+/** The tiles on an upright face between two ceilings, or on any face in panels. joint: between two tiles; the first one lies against its corner. */
 export function layTiles(face: Side, panels: Panel[], t: Placed, tile: Piece, length: number, height: number, joint = 0): Layout {
   const cut = (c: Rect) => {
     const cell = rectPanel(face, c, length);
@@ -52,7 +52,7 @@ export function layTiles(face: Side, panels: Panel[], t: Placed, tile: Piece, le
   };
   return lay(tileGrid(t, tile, length, height, joint), { x1: 0, x2: length, y1: 0, y2: height }, cut);
 }
-/** The tiles on the floor of an area or on a flat ceiling, cut to its shape. Of a slanted piece, the rectangle around it has to come out of one tile. */
+/** The tiles on a floor, a flat ceiling or a wall, or on a piece of one, cut to its shape. Of a slanted piece, the rectangle around it has to come out of one tile. */
 export function layFloor(ground: Laid, t: Placed, tile: Piece, joint = 0): Layout {
   const cut = cutter(ground);
   return lay(tileGrid(t, tile, ground.frame.length, ground.frame.height, joint), reachOf(ground), (c) => cut(c.x1, c.y1, c.x2, c.y2));
@@ -192,9 +192,8 @@ export function materialsOf(list: FinishedSurface[], setups: Project['settings']
       for (const s of ceiling.steps) if (!s.own) laySide(s);
       continue;
     }
-    const { side: on, panels, length, height } = layingOf(patch, t?.whole, scale);
-    line.walls += panels.reduce((sum, p) => sum + panelSize(p), 0);
-    if (counted) line.layouts.push(layTiles(on, panels, t, tile, length, height, setup?.joint));
+    line.walls += patch.size;
+    if (counted) line.layouts.push(layFloor(laidFor(patch, finish), t, tile, setup?.joint));
   }
   return [...out.values()]
     .map(({ layouts, setup, ...line }) => ({ ...line, ...(line.tile && setup && layouts.length && { count: countTiles(layouts, line.tile, setup) }) }))

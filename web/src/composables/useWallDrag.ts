@@ -4,6 +4,7 @@ import type { Contact, ContactRef, Joints } from '../lib/walls/joints';
 import { isClosed, isEnd, isVertex, wallSegments, type Vertex } from '../lib/walls/model';
 import { carryElements } from '../lib/walls/mounts';
 import { carryFinishes } from '../lib/walls/finishes';
+import { carryWallCuts } from '../lib/walls/patches';
 import { carryOpenings } from '../lib/walls/openings';
 import { carryDimensions } from '../lib/dimensions';
 import { carrySeparators } from '../lib/walls/separators';
@@ -127,7 +128,7 @@ export function useWallDrag(o: { joints: Ref<Joints>; upp: Ref<number>; reach: R
     if (s.before.ceilingSeparators) ed.design!.ceilingSeparators = carrySeparators(s.before.ceilingSeparators, s.before.walls, walls);
     if (s.before.floorCuts) ed.design!.floorCuts = carrySeparators(s.before.floorCuts, s.before.walls, walls);
     if (s.before.ceilingCuts) ed.design!.ceilingCuts = carrySeparators(s.before.ceilingCuts, s.before.walls, walls);
-    if (s.before.wallCuts) ed.design!.wallCuts = carryFinishes(s.before.wallCuts, s.before.walls, walls);
+    if (s.before.wallCuts) ed.design!.wallCuts = carryWallCuts(s.before.wallCuts, s.before.walls, walls);
     if (s.before.finishes) ed.design!.finishes = carryFinishes(s.before.finishes, s.before.walls, walls);
     if (s.before.dimensions) ed.design!.dimensions = carryDimensions(s.before.dimensions, s.before, ed.design!);
   }

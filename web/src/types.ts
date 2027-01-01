@@ -346,6 +346,8 @@ export interface Look {
     };
     /** On a piece that cuts make: from the corner of all that is divided, not of the piece, so that it goes on across the cuts. */
     whole?: boolean;
+    /** The same: tiles at its edge go on across the cut until they are whole, and the piece beside it starts there. See lib/overlap. */
+    fullTiles?: boolean;
   };
 }
 /** What a floor or a ceiling is covered with: the piece around this point wears it, see lib/patches. */
@@ -389,17 +391,26 @@ export interface Finish extends Look {
   /** Above the floor, in meters, for a piece of a face that is cut. */
   height?: number;
 }
-/** Divides one side of a wall for its finishes, and nothing else: see lib/walls/patches. It goes through this place. */
+/** Divides one side of a wall for its finishes, and nothing else: see lib/walls/patches. */
 export interface WallCut {
   id: string;
+  points: WallCutPoint[];
+}
+/** A place on a side of a wall, and what it lies on there: it goes along with that. */
+export interface WallCutPoint {
   wall: string;
   seg: number;
   side: 1 | -1;
   pos: number;
-  /** In meters. */
+  /** Above the floor, in meters. */
   height: number;
-  /** along: level, from side to side; up: upright. */
-  dir: 'along' | 'up';
+  /** An end of the face, as seen from in front of it. */
+  end?: 'left' | 'right';
+  level?: 'floor' | 'top';
+  /** The edge of a door or window: where, from 0 to 1, from its side nearest to the start of the face and from below. */
+  opening?: { id: string; x: number; y: number };
+  /** A segment of another cut. */
+  cut?: { id: string; seg: number };
 }
 
 /**
