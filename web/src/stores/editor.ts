@@ -13,12 +13,15 @@ import { hatchesOf as hatchesIn, type Hatch } from '../lib/hatches';
 import { groundFloor, linedUp, mapRisers, putRisers, risersOf, sourceThrough, viaRiser, wiredDesign } from '../lib/risers';
 import { canBeWireOut, isWallMounted } from '../lib/elements';
 import { uid } from '../lib/geometry';
+import { categoryOf, isCategory, lookOf, modelById, nextFurnitureName, plainLook, type Look as FurnitureLook } from '../lib/furniture';
+import { valuesFor } from '../lib/furniture/model';
+import { AGAINST, hasBack, turned, type Spot } from '../lib/furniture/place';
 import { panelOf } from '../lib/panel';
 import { toImageFile } from '../lib/pdf';
 import { groupOf } from '../lib/switches';
 import * as wallEdit from '../lib/walls/edit';
 import { isClosed, isLegacyWalls, normalizeWalls, wallSegments, type Vertex } from '../lib/walls/model';
-import { carryElements, reseatElements } from '../lib/walls/mounts';
+import { carryBacked, carryElements, reseatElements } from '../lib/walls/mounts';
 import { motorInside, syncMotors } from '../lib/walls/motors';
 import { attachOpenings, carryOpenings, findRoom, isLoose, openingHeight, openingSill, placeOpenings } from '../lib/walls/openings';
 import { TYPE_KINDS, freshLook, kindOf, lookFrom, nextName, sizeFrom, typeIdOf, untyped, type AnyLook, type AnyType, type TypeKind } from '../lib/openingTypes';
@@ -53,13 +56,13 @@ import { effectiveScale,
   supplyWire,
   wireLength,
 } from '../lib/wiring';
-import type { Flooring, Separator, BoxType, CircuitSetup, DetectionResult, Beam, Column, Dimension, DoorType, El, ElKind, Floor, FloorDesign, LoadedProject, Look, Opening, PanelSetup, Pt, Stair, Texture, TileSetup, Wall, WallCut, WindowType, WiringSettings } from '../types';
+import type { Flooring, Separator, BoxType, CircuitSetup, DetectionResult, Beam, Column, Dimension, DoorType, El, ElKind, Floor, FloorDesign, Furniture, FurnitureCategory, FurnitureType, FurnitureValues, LoadedProject, Look, Opening, PanelSetup, Pt, Stair, Texture, TileSetup, Wall, WallCut, WindowType, WiringSettings } from '../types';
 
 /** How far a light may be from the wall that it moves to, in meters. */
 const WALL_REACH = 1;
 
-export type Tool = 'select' | 'wall' | Opening['type'] | 'calibrate' | 'ruler' | 'anchor' | 'room' | 'separator' | 'column' | 'beam' | 'stair' | 'ceilingSeparator' | 'dimension' | 'connect' | 'cut' | ElKind;
-export type Mode = 'plan' | 'ceiling' | 'wiring';
+export type Tool = 'select' | 'wall' | Opening['type'] | 'calibrate' | 'ruler' | 'anchor' | 'room' | 'separator' | 'column' | 'beam' | 'stair' | 'ceilingSeparator' | 'dimension' | 'connect' | 'cut' | ElKind | FurnitureCategory;
+export type Mode = 'plan' | 'ceiling' | 'wiring' | 'furniture';
 /** The lists of separators in a design, by what selects and draws them. Cuts are like separators, but divide finishes only. */
 export const SEPARATORS = { separator: 'separators', ceilingSeparator: 'ceilingSeparators', floorCut: 'floorCuts', ceilingCut: 'ceilingCuts' } as const;
 export type LineKind = keyof typeof SEPARATORS;
@@ -68,7 +71,7 @@ const isLine = (type: string): type is LineKind => type in SEPARATORS;
 /** For a wall: seg is the segment that was clicked, point a selected point of the polyline. For an area, a part of the ceiling or a face (one side of a wall, in 3D): id is its key. Ground and cover are pieces of a floor and a ceiling as they are finished, in 3D. */
 /** Those that also work in 3D. */
 const SPACE_TOOLS: Tool[] = ['door', 'window', 'roller', 'cut'];
-export type Selection = { type: 'face' | 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator' | 'column' | 'beam' | 'stair' | 'ceiling' | 'ceilingSide' | 'hatch' | 'ceilingSeparator' | 'dimension' | 'ground' | 'cover' | 'wallCut' | 'floorCut' | 'ceilingCut'; id: string; seg?: number; point?: number } | null;
+export type Selection = { type: 'face' | 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator' | 'column' | 'beam' | 'stair' | 'furniture' | 'ceiling' | 'ceilingSide' | 'hatch' | 'ceilingSeparator' | 'dimension' | 'ground' | 'cover' | 'wallCut' | 'floorCut' | 'ceilingCut'; id: string; seg?: number; point?: number } | null;
 
 /** A panel in the sidebar that can be closed. id: the element it is about. */
 export interface SidePanelTab {
@@ -88,6 +91,7 @@ const defaultView = {
   rooms: true,
   areas: true,
   dimensions: true,
+  furniture: true,
   wires: true,
   sockets: true,
   lights: true,
@@ -119,7 +123,7 @@ interface Place {
   mode: Mode;
   space: boolean;
 }
-const MODES: Mode[] = ['plan', 'ceiling', 'wiring'];
+const MODES: Mode[] = ['plan', 'ceiling', 'wiring', 'furniture'];
 /** For this many projects, the last one first. */
 const PLACES = 50;
 function loadPlaces(): Place[] {
@@ -168,7 +172,7 @@ function normalize(d: Partial<FloorDesign> | null | undefined): FloorDesign {
   const walls = wallEdit.applyEdit(normalizeWalls(d?.walls), isLegacyWalls(d?.walls) ? wallEdit.mergeWalls() : wallEdit.tidy);
   // Openings saved as two points on the plan go into the wall they lie on.
   const openings = (d?.openings ?? []).flatMap((o) => (isLoose(o) ? attachOpenings([o], walls) : [o]));
-  return { walls, openings, rooms: d?.rooms ?? [], separators: d?.separators ?? [], columns: d?.columns ?? [], beams: d?.beams ?? [], ceilingSeparators: d?.ceilingSeparators ?? [], ceilings: (d?.ceilings ?? []).map((c) => (d?.ceilingThickness != null && c.thickness == null ? { ...c, thickness: d.ceilingThickness } : c)), ceilingSides: d?.ceilingSides ?? [], dimensions: d?.dimensions ?? [], finishes: d?.finishes ?? [], flooring: d?.flooring ?? [], shafts: d?.shafts ?? [], ceilingLooks: d?.ceilingLooks, floorCuts: d?.floorCuts, ceilingCuts: d?.ceilingCuts, wallCuts: d?.wallCuts, stairs: d?.stairs ?? [], elements: reseatElements(d?.elements ?? [], walls), wires: d?.wires ?? [], ...(d?.anchor && { anchor: d.anchor }) };
+  return { walls, openings, rooms: d?.rooms ?? [], separators: d?.separators ?? [], columns: d?.columns ?? [], beams: d?.beams ?? [], ceilingSeparators: d?.ceilingSeparators ?? [], ceilings: (d?.ceilings ?? []).map((c) => (d?.ceilingThickness != null && c.thickness == null ? { ...c, thickness: d.ceilingThickness } : c)), ceilingSides: d?.ceilingSides ?? [], dimensions: d?.dimensions ?? [], finishes: d?.finishes ?? [], flooring: d?.flooring ?? [], shafts: d?.shafts ?? [], ceilingLooks: d?.ceilingLooks, floorCuts: d?.floorCuts, ceilingCuts: d?.ceilingCuts, wallCuts: d?.wallCuts, stairs: d?.stairs ?? [], furniture: d?.furniture ?? [], elements: reseatElements(d?.elements ?? [], walls), wires: d?.wires ?? [], ...(d?.anchor && { anchor: d.anchor }) };
 }
 
 export const useEditor = defineStore('editor', () => {
@@ -186,7 +190,7 @@ export const useEditor = defineStore('editor', () => {
   const spaceFloorId = ref<string | null>(null);
   const mode = ref<Mode>('plan');
   const tool = ref<Tool>('select');
-  const toolOpts = reactive({ boxType: 'sockets' as BoxType, direct: false, height: null as number | null, count: 1, wireOut: { socket: false, light: false }, column: { ...COLUMN_DEFAULT, rot: 0 }, beam: { ...BEAM_DEFAULT }, stair: { ...STAIR_DEFAULT } });
+  const toolOpts = reactive({ boxType: 'sockets' as BoxType, direct: false, height: null as number | null, count: 1, wireOut: { socket: false, light: false }, column: { ...COLUMN_DEFAULT, rot: 0 }, beam: { ...BEAM_DEFAULT }, stair: { ...STAIR_DEFAULT }, furniture: {} as Partial<Record<FurnitureCategory, { type: string | null; model: string }>>, quarter: 0 });
   const selection = ref<Selection>(null);
   const linkingSwitchId = ref<string | null>(null);
   const connectFromId = ref<string | null>(null);
@@ -488,6 +492,11 @@ export const useEditor = defineStore('editor', () => {
     }
     for (const { design: d } of project.value?.floors ?? []) for (const s of d.stairs ?? []) for (const color of new Set([s.color, s.bodyColor, s.railColor])) count.set(color, (count.get(color) ?? 0) + 1);
     for (const t of [...windowTypes.value, ...doorTypes.value]) for (const color of new Set('frameInside' in t ? [t.inside, t.outside, t.frameInside, t.frameOutside] : [t.inside, t.outside])) count.set(color, (count.get(color) ?? 0) + 1);
+    for (const t of furnitureTypes.value) {
+      const model = modelById(t.model);
+      const values = model && valuesFor(model, t.values);
+      if (values) for (const color of new Set(model.fields.flatMap((f) => (f.kind === 'color' ? [values[f.key] as string] : [])))) count.set(color, (count.get(color) ?? 0) + 1);
+    }
     return [...count].sort((a, b) => b[1] - a[1]).map(([color]) => color).slice(0, 12);
   });
   /** From now on its texture belongs to the project as well, also when it leaves the library. */
@@ -735,12 +744,12 @@ export const useEditor = defineStore('editor', () => {
 
   // ---- undo / redo (per floor, snapshots of the design)
   /**
-   * A design as it was before a change, or after one that was undone. Types of windows and doors belong to the whole project:
+   * A design as it was before a change, or after one that was undone. Types of windows, doors and furniture belong to the whole project:
    * those that the change touched are kept with it (null: there was none), and so is what it moved on other floors.
    */
   interface Step {
     design: string;
-    types?: Record<string, { kind: TypeKind; type: AnyType | null }>;
+    types?: Record<string, { kind: TypeKind | 'furniture'; type: AnyType | FurnitureType | null }>;
     others?: Record<string, Record<string, OpeningPlace>>;
   }
   type OpeningPlace = Pick<Opening, 'type' | 'pos' | 'width' | 'height' | 'sill' | 'arch' | 'frame' | 'windowType' | 'doorType'>;
@@ -785,7 +794,7 @@ export const useEditor = defineStore('editor', () => {
     touch();
   }
   /** A window or door that is there: its options are tried out with undo, too. */
-  const hasType = (sel: Selection) => (sel?.type === 'opening' && !!design.value?.openings.some((o) => o.id === sel.id && (kindOf(o) || space.value))) || !!selectedStair.value;
+  const hasType = (sel: Selection) => (sel?.type === 'opening' && !!design.value?.openings.some((o) => o.id === sel.id && (kindOf(o) || space.value))) || !!selectedStair.value || !!selectedFurniture.value;
   const undo = () => activeFloorId.value && !gestureFloor && restore(stacks().undo, stacks().redo);
   const redo = () => activeFloorId.value && !gestureFloor && restore(stacks().redo, stacks().undo);
 
@@ -995,6 +1004,7 @@ export const useEditor = defineStore('editor', () => {
     if (on === space.value) return;
     setTool('select');
     if (on) selection.value = null;
+    if (!on && selection.value?.type === 'furniture' && mode.value !== 'furniture') selection.value = null;
     // Doors and windows are changed in 1 · Plan there.
     if (!on && (selection.value?.type === 'opening' || selection.value?.type === 'stair') && mode.value !== 'plan') selection.value = null;
     if (!on) {
@@ -1005,10 +1015,10 @@ export const useEditor = defineStore('editor', () => {
     }
     space.value = on;
   }
-  /** Selects a wall face, a piece of the floor or the ceiling, an upright face of it, a cut, an access door, a stair, or a door or window in 3D, on whichever floor it is; what is shown there stays. Null for none. */
-  function selectSurface(at: { type: 'face' | 'ground' | 'cover' | 'ceilingSide' | 'hatch' | 'opening' | 'stair' | 'wallCut' | 'floorCut' | 'ceilingCut'; floor: string; key: string } | null) {
+  /** Selects a wall face, a piece of the floor or the ceiling, an upright face of it, a cut, an access door, a stair, furniture, or a door or window in 3D, on whichever floor it is; what is shown there stays. Null for none. */
+  function selectSurface(at: { type: 'face' | 'ground' | 'cover' | 'ceilingSide' | 'hatch' | 'opening' | 'stair' | 'furniture' | 'wallCut' | 'floorCut' | 'ceilingCut'; floor: string; key: string } | null) {
     if (!at) {
-      if (selection.value?.type === 'opening' || selection.value?.type === 'stair' || isSurface()) selection.value = null;
+      if (selection.value?.type === 'opening' || selection.value?.type === 'stair' || selection.value?.type === 'furniture' || isSurface()) selection.value = null;
       return;
     }
     toFloorInSpace(at.floor);
@@ -1032,12 +1042,12 @@ export const useEditor = defineStore('editor', () => {
     setMode('plan');
     selection.value = design.value!.columns?.some((c) => c.id === seg.wall.id) ? { type: 'column', id: seg.wall.id } : { type: 'wall', id: seg.wall.id, seg: seg.index };
   }
-  /** Goes to the plan with the selected door, window or stair still selected. */
+  /** Goes to the plan with the selected door, window, stair or furniture still selected. */
   function showOpeningOnPlan() {
     const at = selection.value;
-    if (at?.type !== 'opening' && at?.type !== 'stair') return;
+    if (at?.type !== 'opening' && at?.type !== 'stair' && at?.type !== 'furniture') return;
     setSpace(false);
-    setMode('plan');
+    setMode(at.type === 'furniture' ? 'furniture' : 'plan');
     selection.value = at;
   }
   /** In 3D: puts a door or window on a floor that may not be the active one, and selects it. The tool stays, for the next one. */
@@ -1062,8 +1072,8 @@ export const useEditor = defineStore('editor', () => {
     mode.value = m;
     front.value = null;
     setTool('select');
-    // In 3D, wall faces, areas, ceilings, stairs, doors and windows are there in all of them.
-    if (selection.value?.type !== 'face' && !(space.value && (selection.value?.type === 'opening' || selectedStair.value || isSurface()))) selection.value = null;
+    // In 3D, wall faces, areas, ceilings, stairs, furniture, doors and windows are there in all of them.
+    if (selection.value?.type !== 'face' && !(space.value && (selection.value?.type === 'opening' || selectedStair.value || selectedFurniture.value || isSurface()))) selection.value = null;
   }
 
   // ---- wiring edits
@@ -1240,6 +1250,7 @@ export const useEditor = defineStore('editor', () => {
         d.wallCuts = d.wallCuts?.filter((c) => !c.points.some((p) => p.wall === sel.id));
       } else if (sel.type === 'beam') d.beams = d.beams?.filter((b) => b.id !== sel.id);
       else if (sel.type === 'stair') d.stairs = d.stairs?.filter((s) => s.id !== sel.id);
+      else if (sel.type === 'furniture') d.furniture = d.furniture?.filter((x) => x.id !== sel.id);
       else if (sel.type === 'dimension') d.dimensions = d.dimensions?.filter((x) => x.id !== sel.id);
       else if (sel.type === 'wire') d.wires = d.wires.filter((w) => w.id !== sel.id);
     });
@@ -1249,7 +1260,7 @@ export const useEditor = defineStore('editor', () => {
   }
 
   // ---- wall edits
-  /** Every change to walls other than a drag goes through here: connected walls stay together, and openings, separators, dimensions and wiring elements follow. */
+  /** Every change to walls other than a drag goes through here: connected walls stay together, and openings, separators, dimensions, furniture and wiring elements follow. */
   function changeWalls(d: FloorDesign, edit: wallEdit.WallEdit, opts?: Parameters<typeof editWalls>[2]) {
     const { walls, follow } = editWalls(d.walls, edit, opts);
     putWalls(d, walls, follow);
@@ -1259,6 +1270,7 @@ export const useEditor = defineStore('editor', () => {
     const before = { ...d };
     d.openings = carryOpenings(d.openings, d.walls, walls, follow);
     d.elements = carryElements(d.elements, d.walls, walls, follow);
+    if (d.furniture) d.furniture = carryFurniture(d.furniture, d.walls, walls, follow);
     if (d.separators) d.separators = carrySeparators(d.separators, d.walls, walls, follow);
     if (d.ceilingSeparators) d.ceilingSeparators = carrySeparators(d.ceilingSeparators, d.walls, walls, follow);
     if (d.floorCuts) d.floorCuts = carrySeparators(d.floorCuts, d.walls, walls, follow);
@@ -1441,12 +1453,12 @@ export const useEditor = defineStore('editor', () => {
   /** Every window or door of a type, on all floors. */
   const usesOf = (type: string): Typed[] => (project.value?.floors ?? []).flatMap((f) => f.design.openings.filter((o) => typeIdOf(o) === type).map((opening) => ({ floor: f, opening })));
   /** Changes a type, adds it, or takes it away (null). step: of the undo list, that remembers how it was. */
-  function putType(kind: TypeKind, id: string, type: AnyType | null, step: Step | undefined = stacks().undo[stacks().undo.length - 1]) {
+  function putType<K extends TypeKind | 'furniture'>(kind: K, id: string, type: (K extends TypeKind ? AnyType : FurnitureType) | null, step: Step | undefined = stacks().undo[stacks().undo.length - 1]) {
     const p = project.value!;
-    const list = typesOf(kind);
+    const list: (AnyType | FurnitureType)[] = kind === 'furniture' ? furnitureTypes.value : typesOf(kind);
     if (step && !(id in (step.types ??= {}))) step.types[id] = { kind, type: copyOf(list.find((t) => t.id === id) ?? null) };
     const types = !type ? list.filter((t) => t.id !== id) : list.some((t) => t.id === id) ? list.map((t) => (t.id === id ? type : t)) : [...list, type];
-    p.settings = { ...p.settings, [TYPE_KINDS[kind].key]: types };
+    p.settings = { ...p.settings, [kind === 'furniture' ? 'furniture' : TYPE_KINDS[kind as TypeKind].key]: types };
     touchSettings();
   }
   const copyOf = <T>(x: T): T => JSON.parse(JSON.stringify(x));
@@ -1505,8 +1517,13 @@ export const useEditor = defineStore('editor', () => {
       touch(id);
     }
     for (const [id, { kind, type }] of Object.entries(step.types ?? {})) {
+      if (kind === 'furniture') {
+        // Used on another floor by now, it has to stay.
+        putType(kind, id, type || !furnitureUses(id).length ? (type as FurnitureType | null) : furnitureTypes.value.find((t) => t.id === id) ?? null, back);
+        continue;
+      }
       const inUse = !type && usesOf(id).length > 0;
-      putType(kind, id, inUse ? typesOf(kind).find((t) => t.id === id) ?? null : type, back);
+      putType(kind, id, inUse ? typesOf(kind).find((t) => t.id === id) ?? null : (type as AnyType | null), back);
     }
     // What is put back may be older than the last change to a type, made on another floor.
     matchTypes();
@@ -1611,6 +1628,102 @@ export const useEditor = defineStore('editor', () => {
     if (gone.length) mutate(() => gone.forEach((t) => putType(kind, t.id, null)));
   }
 
+  // ---- furniture: all of one type are the same, as with doors. Nothing has to be brought in line when a type changes: it says all.
+  const furnitureTypes = computed(() => project.value?.settings.furniture ?? []);
+  const lookOfFurniture = (item: Pick<Furniture, 'category' | 'type'>): FurnitureLook => lookOf(item, furnitureTypes.value);
+  const selectedFurniture = computed(() => (selection.value?.type === 'furniture' ? design.value?.furniture?.find((x) => x.id === selection.value!.id) ?? null : null));
+  /** All of a type, on all floors. */
+  const furnitureUses = (type: string) => (project.value?.floors ?? []).flatMap((f) => (f.design.furniture ?? []).filter((x) => x.type === type));
+  const furnitureTypesOf = (category: FurnitureCategory) => furnitureTypes.value.filter((t) => categoryOf(t) === category);
+  const carryFurniture = (items: Furniture[], before: Wall[], after: Wall[], follow?: wallEdit.FollowSegment) =>
+    carryBacked(items, (x) => hasBack(lookOfFurniture(x)), AGAINST / effectiveScale(floor.value!), before, after, follow);
+  /** What the tool places: a type, or a model that has no type yet (null). */
+  function furnitureChoice(category: FurnitureCategory): { type: FurnitureType | null; look: FurnitureLook } {
+    const all = furnitureTypesOf(category);
+    const chosen = toolOpts.furniture[category];
+    const type = chosen && !chosen.type ? null : all.find((t) => t.id === chosen?.type) ?? all[all.length - 1] ?? null;
+    return { type, look: type ? lookOfFurniture({ category, type: type.id }) : plainLook(category, (chosen && modelById(chosen.model)) || undefined) };
+  }
+  const chooseFurniture = (category: FurnitureCategory, model: string, type: string | null = null) => void (toolOpts.furniture[category] = { model, type });
+  /** A new type with this look, or the one that there is when it looks exactly the same. */
+  function furnitureTypeFor({ model, values }: FurnitureLook, fresh = false): FurnitureType {
+    const same = !fresh && furnitureTypes.value.find((t) => t.model === model.id && JSON.stringify(valuesFor(model, t.values)) === JSON.stringify(values));
+    if (same) return same;
+    const type = { id: uid(), name: nextFurnitureName(model.category, furnitureTypes.value), model: model.id, values: copyOf(values) };
+    putType('furniture', type.id, type);
+    return type;
+  }
+  /** Puts the furniture of the tool on the plan. The tool stays, for the next one. */
+  function addFurniture(at: Spot) {
+    const category = tool.value;
+    if (!floor.value || readOnly.value || !isCategory(category)) return;
+    const { look, type } = furnitureChoice(category);
+    const id = uid();
+    mutate((d) => {
+      const own = type ?? furnitureTypeFor(look);
+      chooseFurniture(category, own.model, own.id);
+      d.furniture = [...(d.furniture ?? []), { id, category, type: own.id, x: at.x, y: at.y, rot: at.rot }];
+    });
+    view.furniture = true;
+    return id;
+  }
+  const furnitureHere = (id: string) => design.value?.furniture?.find((x) => x.id === id);
+  /** Only this one: where it is, or how high. What is set to undefined is as usual for its model. */
+  function changeFurniture(id: string, patch: Partial<Pick<Furniture, 'x' | 'y' | 'rot' | 'lift' | 'type'>>) {
+    if (furnitureHere(id)) mutate((d) => (d.furniture = d.furniture!.map((x) => (x.id === id ? copyOf({ ...x, ...patch }) : x))));
+  }
+  const turnFurniture = (id: string, rot: number) => {
+    const item = furnitureHere(id);
+    if (item) changeFurniture(id, turned(item, rot, lookOfFurniture(item), effectiveScale(floor.value!)));
+  };
+  /** Changes what it looks like, together with all others of its type. One whose type is gone gets a new one. */
+  function changeFurnitureType(id: string, patch: { name?: string; model?: string; values?: FurnitureValues }) {
+    const item = furnitureHere(id);
+    if (!item || readOnly.value) return;
+    const now = lookOfFurniture(item);
+    const model = (patch.model && modelById(patch.model)) || now.model;
+    // What both models have stays as it was set.
+    const values = valuesFor(model, { ...now.values, ...patch.values });
+    const type = furnitureTypes.value.find((t) => t.id === item.type);
+    mutate((d) => {
+      if (type) return putType('furniture', type.id, { ...type, ...(patch.name && { name: patch.name }), model: model.id, values });
+      const own = furnitureTypeFor({ model, values }, true).id;
+      d.furniture = d.furniture!.map((x) => (x.id === id ? { ...x, type: own } : x));
+    });
+  }
+  function setFurnitureType(id: string, type: string) {
+    const item = furnitureHere(id);
+    if (!item || item.type === type || !furnitureTypesOf(item.category).some((t) => t.id === type)) return;
+    changeFurniture(id, { type });
+  }
+  /** Gives one a type of its own, that starts out the same. */
+  function separateFurniture(id: string) {
+    const item = furnitureHere(id);
+    if (!item || readOnly.value) return;
+    mutate((d) => {
+      const own = furnitureTypeFor(lookOfFurniture(item), true).id;
+      d.furniture = d.furniture!.map((x) => (x.id === id ? { ...x, type: own } : x));
+    });
+  }
+  /** After one of its sides was dragged. When others have its type, it gets one of its own. */
+  function resizeFurniture(id: string, values: FurnitureValues, at: Spot) {
+    const item = furnitureHere(id);
+    if (!item || readOnly.value) return;
+    const { model } = lookOfFurniture(item);
+    const type = furnitureTypes.value.find((t) => t.id === item.type);
+    mutate((d) => {
+      const alone = type && furnitureUses(type.id).length === 1;
+      if (alone) putType('furniture', type.id, { ...type, values: copyOf(values) });
+      const own = alone ? type.id : furnitureTypeFor({ model, values }, true).id;
+      d.furniture = d.furniture!.map((x) => (x.id === id ? { ...x, ...at, type: own } : x));
+    });
+  }
+  const unusedFurniture = (category: FurnitureCategory) => furnitureTypesOf(category).filter((t) => !furnitureUses(t.id).length);
+  function removeUnusedFurniture(category: FurnitureCategory) {
+    const gone = unusedFurniture(category);
+    if (gone.length) mutate(() => gone.forEach((t) => putType('furniture', t.id, null)));
+  }
+
   /** Puts a label on the plan; it names the area it is in. Returns its id. */
   function addRoom(name: string, at: Pt) {
     const id = uid();
@@ -1644,6 +1757,7 @@ export const useEditor = defineStore('editor', () => {
         d.wallCuts = [];
         d.shafts = [];
         d.stairs = [];
+        d.furniture = [];
         d.rooms = [];
       }
     });
@@ -1773,7 +1887,7 @@ export const useEditor = defineStore('editor', () => {
     project, readOnly, activeFloorId, showPlot, space, spaceFloorId, mode, tool, toolOpts, selection, linkingSwitchId, connectFromId, twinOfId, openPanels, frontPanel, frontBox, circuitId, groupId, notice, saveState, canUndo, canRedo, view, prefs,
     floor, design, areas, areasOf, facesOf, dividedOf, wallPatchesOf, floorPatchesOf, groundsIn, ceilings, ceilingsOf, coversOf, wallsShown, groundsShown, coversShown, selectedPatch, selectedGround, selectedCover, selectedCut, addWallCut, moveWallCutPoint, dragWallCuts, toFloorInSpace, hatchesOf, selectedArea, selectedFace, selectedCeiling, selectedSide, setSideLook, selectedHatch, setHatchColor, colors, setCeilingDrop, setCeilingThickness, below, wired, wiring, routes, routesOf, floorSummaries, throughRiser, selectedElement,
     showPanel, openPanel, closePanel, pickInBox, flash, load, flush, setFloor, setTool, setMode, setSpace, showOpeningOnPlan, placeInSpace, doorsOpen, isDoorOpen, openDoors, toggleDoor, selectSurface, showFaceOnPlan, library, loadLibrary, textures, uploadTexture, changeTexture, removeTexture, finishesOf, setFinish, flooringOf, setFlooring, ceilingLooksOf, setCeilingLook, setShaft, setTiles, undo, redo, mutate, beginGesture, endGesture,
-    placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setWireOut, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addSeparatorPiece, finishSeparatorDrag, addColumn, addBeam, changeColumn, changeBeam, stairways, gapsIn, selectedStair, addStair, changeStair, addDimension, setDimensionLength, facingIn, setOpeningType, addOpening, updateOpening, setOpeningWidth, windowTypes, doorTypes, typesOf, typeOf, nextType, usesOf, changeType, setType, separateType, unusedTypes, removeUnusedTypes, addRoom, clearFloor, updateWiring,
+    placeElement, connect, directToMain, toggleSwitchLink, addTwin, separateSwitch, setWireOut, setBoxType, updatePanel, updateCircuit, removeSelection, removeWall, splitWallAtSelection, setWallThickness, addWallSegment, finishWallDrag, addSeparatorPiece, finishSeparatorDrag, addColumn, addBeam, changeColumn, changeBeam, stairways, gapsIn, selectedStair, addStair, changeStair, addDimension, setDimensionLength, facingIn, setOpeningType, addOpening, updateOpening, setOpeningWidth, windowTypes, doorTypes, typesOf, typeOf, nextType, usesOf, changeType, setType, separateType, unusedTypes, removeUnusedTypes, furnitureTypes, furnitureTypesOf, furnitureUses, lookOfFurniture, selectedFurniture, carryFurniture, furnitureChoice, chooseFurniture, addFurniture, changeFurniture, turnFurniture, changeFurnitureType, setFurnitureType, separateFurniture, resizeFurniture, unusedFurniture, removeUnusedFurniture, addRoom, clearFloor, updateWiring,
     setAnchor, addFloor, deleteFloor, patchFloor, uploadPlan, uploadPlot, applyDetection, supplyWire,
   };
 });

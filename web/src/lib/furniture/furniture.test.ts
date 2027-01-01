@@ -1,0 +1,171 @@
+import { describe, expect, it } from 'vitest';
+import type { El, Furniture, FurnitureValues, Pt, Wall } from '../../types';
+import { walkBy, walkWorld } from '../space/walk';
+import { carryBacked } from '../walls/mounts';
+import { CATEGORIES, CATEGORY_IDS, lookOf, nextFurnitureName, plainLook, type Look } from './index';
+import { valuesFor, type Model } from './model';
+import { outlineOf, trianglesIn } from './pieces';
+import { AGAINST, axesAt, cornersOf, furniturePrisms, gripsOf, hasBack, hasSocket, middleOf, piecesAt, pullSide, snapFurniture, turned } from './place';
+
+const models = CATEGORY_IDS.flatMap((c) => CATEGORIES[c].models as Model[]);
+const look = (id: string, values: FurnitureValues = {}): Look => {
+  const model = models.find((m) => m.id === id)!;
+  return { model, values: valuesFor(model, values) };
+};
+/** As usual, and as small and as large as can be, with every choice. */
+function variants(model: Model): FurnitureValues[] {
+  const ends = [0, 1].map((i) => Object.fromEntries(model.fields.flatMap((f) => ('range' in f ? [[f.key, f.range[i]]] : []))));
+  const choices = model.fields.flatMap((f): FurnitureValues[] => (f.kind === 'choice' ? f.options.map((o) => ({ [f.key]: o.value })) : f.kind === 'toggle' ? [{ [f.key]: true }, { [f.key]: false }] : []));
+  return [{}, ...ends].flatMap((size) => [size, ...choices.map((c) => ({ ...size, ...c }))]).map((v) => valuesFor(model, v));
+}
+const extent = (points: Pt[]) => [Math.min(...points.map((p) => p.x)), Math.max(...points.map((p) => p.x)), Math.min(...points.map((p) => p.y)), Math.max(...points.map((p) => p.y))];
+const wall = (...points: [number, number][]): Wall => ({ id: 'w', points: points.map(([x, y]) => ({ x, y })), thickness: points.slice(1).map(() => 20) }) as Wall;
+const at = (x: number, y: number, rot = 90): Furniture => ({ id: 'f', category: 'sofa', type: '', x, y, rot });
+const SCALE = 0.01;
+
+describe.each(models)('$id', (model) => {
+  it('is as large as it says, on the plan and in 3D, whatever is set', () => {
+    for (const v of variants(model)) {
+      const { width, depth, height } = model.size(v);
+      const y = model.anchor === 'back' ? 0 : -depth / 2;
+      const box = [-width / 2, width / 2, y, y + depth];
+      const parts = model.parts(v);
+      const near = (a: number[], b: number[]) => a.forEach((x, i) => expect(x).toBeCloseTo(b[i], 6));
+      near(extent(parts.flatMap((p) => p.rings.flatMap((r) => r.outline))), box);
+      near(extent(parts.filter((p) => p.plan).flatMap(outlineOf)), box);
+      const z = parts.flatMap((p) => p.rings.map((r) => r.z));
+      expect(Math.max(...z)).toBeCloseTo(height, 6);
+      expect(Math.min(...z)).toBeCloseTo(0, 6);
+    }
+  });
+  it('is made of closed pieces that are not turned inside out', () => {
+    for (const v of variants(model)) for (const p of model.parts(v)) {
+      for (const [i, r] of p.rings.entries()) {
+        expect(r.outline.length).toBe(p.rings[0].outline.length);
+        if (i) expect(r.z).toBeGreaterThan(p.rings[i - 1].z);
+      }
+      const volume = trianglesIn(p).reduce((sum, [a, b, c]) => sum + (a.x * (b.y * c.z - b.z * c.y) + a.y * (b.z * c.x - b.x * c.z) + a.z * (b.x * c.y - b.y * c.x)) / 6, 0);
+      // With y downwards, as on the plan, the sides go around the other way.
+      expect(volume).toBeLessThan(0);
+    }
+  });
+});
+
+describe('values', () => {
+  it('are brought into range, and what makes no sense is as usual', () => {
+    expect(look('sofa-straight', { width: 99, seats: 2.4, arms: 'up', fabric: 'red', other: 1 }).values).toMatchObject({ width: 4, seats: 2, arms: 'both', fabric: '#8c9496' });
+    expect(look('sofa-straight', { other: 1 }).values).not.toHaveProperty('other');
+    expect(look('sofa-corner', { depth: 1.2, long: 1.3 }).values.long).toBe(1.55);
+  });
+  it('fall back to the plainest model when the type is gone', () => {
+    expect(lookOf({ category: 'tv', type: 'x' }, [])).toEqual(plainLook('tv'));
+    expect(nextFurnitureName('sofa', [{ name: 'SF1' }, { name: 'SF3' }])).toBe('SF2');
+  });
+  it('make a TV as large as its diagonal', () => {
+    const { width, height } = look('tv-wall', { diagonal: 55 }).model.size({ diagonal: 55, frame: '#000000' });
+    expect([width, height].map((x) => +x.toFixed(2))).toEqual([1.23, 0.7]);
+  });
+});
+
+describe('left and right', () => {
+  it('are as seen from in front, on the plan and in 3D', () => {
+    // Facing down on the plan, one looks at it from below: its right is to the right.
+    expect(axesAt(90).right.x).toBeCloseTo(1);
+    for (const [side, sign] of [['left', -1], ['right', 1]] as const) for (const id of ['sofa-corner', 'sofa-chaise']) {
+      const l = look(id, { side });
+      const far = piecesAt(at(0, 0), l, SCALE).flatMap((p) => p.rings.flatMap((r) => r.outline)).filter((p) => p.y > 1.2);
+      expect(far.length).toBeGreaterThan(0);
+      expect(far.every((p) => p.x * sign > 0)).toBe(true);
+    }
+  });
+});
+
+describe('placing', () => {
+  const sofa = look('sofa-straight');
+  const walls = [wall([0, 0], [600, 0])];
+  const spot = ({ x, y, rot }: { x: number; y: number; rot: number }) => [x, y, rot].map((n) => +n.toFixed(3) + 0);
+  it('puts the back against the wall, on either side of it', () => {
+    expect(spot(snapFurniture({ x: 300, y: 65 }, 0, sofa, walls, 10, SCALE, 0))).toEqual([300, 10, 90]);
+    expect(spot(snapFurniture({ x: 300, y: 15 }, 0, sofa, walls, 10, SCALE, 0))).toEqual([300, 10, 90]);
+    expect(spot(snapFurniture({ x: 300, y: -65 }, 0, sofa, walls, 10, SCALE, 0))).toEqual([300, -10, -90]);
+  });
+  it('goes into a corner', () => {
+    const corner = [wall([0, 0], [600, 0]), { ...wall([0, 0], [0, 600]), id: 'v' }];
+    expect(spot(snapFurniture({ x: 125, y: 65 }, 0, sofa, corner, 12, SCALE, 0))).toEqual([120, 10, 90]);
+  });
+  it('follows a slanted wall', () => {
+    const s = snapFurniture({ x: 160, y: 250 }, 0, sofa, [wall([0, 0], [400, 400])], 30, SCALE, 0);
+    expect(s.rot).toBeCloseTo(135);
+    expect(Math.abs(s.y - s.x) / Math.SQRT2).toBeCloseTo(10);
+  });
+  it('leaves it where it is without reach, and turns it by quarters', () => {
+    const s = snapFurniture({ x: 300, y: 70 }, 30, sofa, walls, 0, SCALE);
+    expect(spot({ ...middleOf(s, sofa, SCALE), rot: s.rot })).toEqual([300, 70, 30]);
+    expect(snapFurniture({ x: 300, y: 130 }, 0, sofa, walls, 20, SCALE, 1).rot).toBe(180);
+  });
+  it('brings a TV to the wall from farther away', () => {
+    expect(spot(snapFurniture({ x: 300, y: 60 }, 0, look('tv-wall'), walls, 10, SCALE, 0))).toEqual([300, 10, 90]);
+  });
+  it('keeps the edges of a round table off the wall, at any angle', () => {
+    expect(spot(snapFurniture({ x: 300, y: 55 }, 45, look('coffee-round'), walls, 10, SCALE))).toEqual([300, 50, 45]);
+  });
+  it('turns around the middle', () => {
+    const t = turned(at(300, 10), 270, sofa, SCALE);
+    expect(t.rot).toBe(-90);
+    expect(middleOf(t, sofa, SCALE)).toMatchObject({ x: expect.closeTo(300), y: expect.closeTo(57.5) });
+  });
+});
+
+describe('following walls', () => {
+  const before = [wall([0, 0], [600, 0])];
+  const after = [wall([0, -50], [600, -50])];
+  const carried = (item: Furniture, l: Look) => carryBacked([item], () => hasBack(l), AGAINST / SCALE, before, after)[0];
+  it('takes along a sofa with its back to the wall, but no table, and nothing that stands free', () => {
+    expect(carried(at(300, 10), look('sofa-straight'))).toMatchObject({ x: 300, y: -40, rot: 90 });
+    expect(carried(at(300, 10), look('coffee-round')).y).toBe(10);
+    expect(carried(at(300, 18), look('sofa-straight')).y).toBe(18);
+    expect(carried(at(300, 10, 0), look('sofa-straight')).y).toBe(10);
+  });
+});
+
+describe('resizing', () => {
+  it('leaves the side across where it is', () => {
+    const sofa = look('sofa-straight');
+    const was = at(300, 10, 90);
+    for (const [side, p] of [['left', { x: 150, y: 50 }], ['right', { x: 450, y: 50 }], ['front', { x: 300, y: 120 }]] as const) {
+      const { values, at: now } = pullSide(was, sofa, side, p, SCALE);
+      const [a, b] = [extent(cornersOf(was, sofa, SCALE)), extent(cornersOf(now, { model: sofa.model, values }, SCALE))];
+      const moved = { left: 0, right: 1, front: 3 }[side];
+      a.forEach((x, i) => (i === moved ? expect(Math.abs(b[i] - x)).toBeGreaterThan(5) : expect(b[i]).toBeCloseTo(x)));
+    }
+  });
+  it('offers no sides for a TV, and no back for a sofa', () => {
+    expect(gripsOf(at(0, 0), look('tv-wall'), SCALE)).toEqual([]);
+    expect(gripsOf(at(0, 0), look('sofa-straight'), SCALE).map((g) => g.side)).toEqual(['left', 'right', 'front']);
+    expect(gripsOf(at(0, 0), look('coffee-oval'), SCALE).length).toBe(4);
+  });
+});
+
+describe('power', () => {
+  const socket = (x: number, y: number, rot: number) => ({ id: 's', kind: 'socket', x, y, rot }) as El;
+  const walls = [wall([0, 0], [600, 0])];
+  const has = (el: El) => hasSocket(at(300, 10), look('tv-wall'), [el], walls, SCALE);
+  it('comes from a socket nearby, on the same side of the wall', () => {
+    expect(has(socket(300, 10, 90))).toBe(true);
+    expect(has(socket(480, 10, 90))).toBe(true);
+    expect(has(socket(560, 10, 90))).toBe(false);
+    expect(has(socket(300, -10, -90))).toBe(false);
+    expect(has({ ...socket(300, 10, 90), kind: 'switch' })).toBe(false);
+  });
+});
+
+describe('walking', () => {
+  const walk = (item: Furniture, l: Look) => walkBy(walkWorld(furniturePrisms(item, l, SCALE), [], [], null), { x: 0, y: 3 }, { x: 0, y: -4 });
+  it('ends at a sofa and at a table', () => {
+    expect(walk(at(0, 0), look('sofa-straight')).y).toBeGreaterThan(0.95);
+    expect(walk(at(0, 0), look('coffee-round')).y).toBeGreaterThan(0.4);
+  });
+  it('goes on under what hangs high', () => {
+    expect(walk({ ...at(0, 0), lift: 1.9 }, look('tv-wall')).y).toBeCloseTo(-1);
+  });
+});

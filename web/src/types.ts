@@ -445,6 +445,30 @@ export interface Stair {
   railColor: string;
 }
 
+export type FurnitureCategory = 'sofa' | 'coffeeTable' | 'tv';
+/** What was set for a model, by the key of its field: see lib/furniture/model. */
+export type FurnitureValues = Record<string, number | string | boolean>;
+/** All furniture of a type is the same. Belongs to the project. */
+export interface FurnitureType {
+  id: string;
+  name: string;
+  model: string;
+  values: FurnitureValues;
+}
+/** x and y, in plan units, are the middle of its back, or its own middle when it has none. */
+export interface Furniture {
+  id: string;
+  /** Kept here as well, for when its type is gone. */
+  category: FurnitureCategory;
+  type: string;
+  x: number;
+  y: number;
+  /** Degrees: where its front points, as with sockets. */
+  rot: number;
+  /** From the floor to its underside, in meters; without it, as is usual for its model. */
+  lift?: number;
+}
+
 export interface FloorDesign {
   walls: Wall[];
   openings: Opening[];
@@ -469,6 +493,7 @@ export interface FloorDesign {
   wallCuts?: WallCut[];
   shafts?: Shaft[];
   stairs?: Stair[];
+  furniture?: Furniture[];
   elements: El[];
   wires: Wire[];
   /** A point that every floor has in the same place, such as a corner of the house; lines the floors up. */
@@ -526,7 +551,7 @@ export interface Project {
   id: string;
   name: string;
   type: ProjectType;
-  settings: { wiring?: Partial<WiringSettings>; slabThickness?: number; /** The floor at level 0; without it, the lowest one. */ groundFloor?: string; /** Textures that are tiles, by the id of the texture. */ tiles?: Record<string, TileSetup>; windows?: WindowType[]; doors?: DoorType[] };
+  settings: { wiring?: Partial<WiringSettings>; slabThickness?: number; /** The floor at level 0; without it, the lowest one. */ groundFloor?: string; /** Textures that are tiles, by the id of the texture. */ tiles?: Record<string, TileSetup>; windows?: WindowType[]; doors?: DoorType[]; furniture?: FurnitureType[] };
   plot_file: string | null;
   plot_width: number | null;
   plot_height: number | null;

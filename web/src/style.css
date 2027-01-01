@@ -757,6 +757,16 @@ code { padding: 1px 5px; border-radius: var(--r-check); background: var(--well);
 .plan .stair.arriving .gap { fill: #0b121455; stroke: #d8c6a6; stroke-width: 1.6; vector-effect: non-scaling-stroke; }
 .plan .stair.arriving .steps { opacity: .5; }
 .plan .stair.arriving .arrival { stroke: #f0e6d2; stroke-width: 3; vector-effect: non-scaling-stroke; }
+.plan .furniture polygon { fill: none; stroke: #b9cbe2; stroke-width: 1.2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+.plan .furniture .body { fill: #93aacb2e; stroke-width: 1.7; }
+.plan .furniture .line { fill: #93aacb14; }
+.plan .furniture .under { stroke-dasharray: 2.5 1.5; opacity: .6; }
+.plan .furniture.editable { cursor: move; }
+.plan .furniture.editable:hover .body { fill: #93aacb52; }
+.plan .furniture.selected polygon { stroke: var(--accent); }
+.plan .furniture.selected .body { fill: color-mix(in srgb, var(--accent) 16%, transparent); }
+.plan .furniture.ghost { opacity: .75; pointer-events: none; }
+.plan .faint .furniture { opacity: .4; pointer-events: none; }
 .plan .beam polygon { fill: none; pointer-events: none; }
 .plan .beam .line { stroke: #d9b98a; stroke-width: 1.6; stroke-dasharray: 9 5; }
 .plan .beam .hit { stroke-width: 9; }
@@ -855,6 +865,16 @@ code { padding: 1px 5px; border-radius: var(--r-check); background: var(--well);
 .window-view { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-radius: var(--r-widget); background: var(--well); }
 .window-picture { display: block; margin: 0 auto; max-width: 100%; overflow: visible; }
 .stair-picture { width: 300px; height: auto; }
+/* Dark legs and screens have to stand out. */
+.furniture-picture { padding: 4%; border-radius: var(--r-control); background: #77868b; }
+.window-view:has(.furniture-picture) { padding: 0; }
+.gallery .furniture-picture { padding: 3px; }
+.gallery { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.gallery button { display: flex; flex-direction: column; align-items: center; justify-content: space-between; gap: 6px; min-width: 0; padding: 8px 4px; border: 0; border-radius: var(--r-control); background: var(--well); box-shadow: inset 0 0 0 1px #57666b; color: inherit; font: inherit; font-size: 12px; line-height: 15px; cursor: pointer; }
+.gallery button:hover { background: #20272a; }
+.gallery button[aria-pressed=true] { background: color-mix(in srgb, var(--accent) 9%, var(--well)); box-shadow: inset 0 0 0 1px var(--soft-line); }
+.edits:disabled .gallery button { cursor: default; }
+.edits:disabled .gallery button:not([aria-pressed=true]) { opacity: .5; }
 .window-picture text { font: 11.5px Inter, 'Segoe UI', system-ui, sans-serif; fill: var(--muted); text-anchor: middle; }
 .window-picture .size { fill: none; stroke: var(--muted); stroke-width: 1; opacity: .6; }
 .window-picture .line-edge { stroke: rgb(0 0 0 / .38); stroke-width: .8; stroke-linejoin: round; }

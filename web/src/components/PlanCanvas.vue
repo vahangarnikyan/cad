@@ -33,6 +33,10 @@ import { useEditor, type Mode, type SeparatorKind, type Tool } from '../stores/e
 import type { Dimension, El, ElKind, Pt, Stair, Wire } from '../types';
 import ElementSymbol from './ElementSymbol.vue';
 
+import { CATEGORIES, isCategory } from '../lib/furniture';
+import type { Side } from '../lib/furniture/place';
+import { useFurnitureDrag } from '../composables/useFurnitureDrag';
+import FurnitureSymbol from './FurnitureSymbol.vue';
 import OpeningSymbol from './OpeningSymbol.vue';
 import IconButton from './ui/IconButton.vue';
 import TextField from './ui/TextField.vue';
@@ -58,7 +62,7 @@ function wholeFloor() {
   if (!f || !size.w) return null;
   let b = { x: 0, y: 0, w: 2000, h: 1400 };
   // Everything drawn, and the plan image while it is shown.
-  const pts: Pt[] = [...f.design.elements, ...f.design.rooms, ...(f.design.separators ?? []).flatMap((s) => s.points), ...(f.design.columns ?? []).flatMap(columnOutline), ...(ed.stairways.get(f.id)?.own ?? []).flatMap((s) => s.shape.steps.flatMap((x) => x.outline.map((p) => ({ x: p.x / effectiveScale(f), y: p.y / effectiveScale(f) })))), ...beamShapes(f.design.beams).flatMap((b) => b.region.outline)];
+  const pts: Pt[] = [...f.design.elements, ...(f.design.furniture ?? []), ...f.design.rooms, ...(f.design.separators ?? []).flatMap((s) => s.points), ...(f.design.columns ?? []).flatMap(columnOutline), ...(ed.stairways.get(f.id)?.own ?? []).flatMap((s) => s.shape.steps.flatMap((x) => x.outline.map((p) => ({ x: p.x / effectiveScale(f), y: p.y / effectiveScale(f) })))), ...beamShapes(f.design.beams).flatMap((b) => b.region.outline)];
   for (const d of ed.view.dimensions ? f.design.dimensions ?? [] : []) {
     const { from, to } = layoutDimension(d);
     pts.push(d.a, d.b, from, to);
@@ -240,7 +244,7 @@ const KIND_LAYER: Record<ElKind, 'sockets' | 'lights' | 'fans' | 'switches' | 'm
 const showWiring = computed(() => ed.mode === 'wiring');
 const levels = computed(() => levelsOf(floor.value));
 /** The access doors in lowered ceilings. */
-const hatches = computed(() => (ed.mode !== 'plan' && ed.view.ceilings ? ed.hatchesOf(floor.value).map((h) => ({ id: h.boxes[0], points: pathOf(h.region.outline), fits: h.fits && !h.blocked })) : []));
+const hatches = computed(() => ((ed.mode === 'ceiling' || ed.mode === 'wiring') && ed.view.ceilings ? ed.hatchesOf(floor.value).map((h) => ({ id: h.boxes[0], points: pathOf(h.region.outline), fits: h.fits && !h.blocked })) : []));
 const elements = computed(() => (showWiring.value ? design.value.elements.filter((e) => ed.view[KIND_LAYER[e.kind]]) : []));
 /** Cables as drawn: those on a shared route lie side by side. */
 const wires = computed(() => {
@@ -344,6 +348,7 @@ type Drag =
   | { type: 'stair'; id: string; sx: number; sy: number; dx: number; dy: number; started: boolean }
   | { type: 'stairSide'; handle: StairHandle; was: Stair; dx: number; dy: number; started: boolean }
   | { type: 'dimension' }
+  | { type: 'furniture' }
   | { type: 'waypoint'; id: string; idx: number; started: boolean };
 let drag: Drag | null = null;
 const panning = ref(false);
@@ -431,7 +436,7 @@ const separatorDraft = computed(() => {
 });
 /** The separators that the mode is about, and the tool that draws them. */
 const separatorKind = computed<SeparatorKind>(() => (ed.mode === 'ceiling' ? 'ceilingSeparator' : 'separator'));
-const separatorHandles = computed(() => (ed.mode === 'wiring' ? [] : separatorDrags[separatorKind.value].handles.value));
+const separatorHandles = computed(() => (canEditBeams.value ? separatorDrags[separatorKind.value].handles.value : []));
 const separators = computed(() =>
   ed.mode === 'ceiling'
     ? (design.value.ceilingSeparators ?? []).map((s) => ({ id: s.id, points: pathOf(s.points), idle: !separatorSides(ed.ceilings, s).divides }))
@@ -503,6 +508,17 @@ const ghost = computed(() => {
   return { id: 'ghost', ...placing.value, x: m.pt.x, y: m.pt.y, rot: m.rot, boxType: ed.toolOpts.boxType, count: ed.toolOpts.count } as El;
 });
 
+// ---- furniture
+const furnitureDrag = useFurnitureDrag({ hover, reach: computed(() => (altDown.value ? 0 : snapR.value)) });
+const { ghost: furnitureGhost, shown: furniture, grips: furnitureGrips } = furnitureDrag;
+function turnFurniture() {
+  if (isCategory(ed.tool)) ed.toolOpts.quarter = (ed.toolOpts.quarter + 1) % 4;
+  else if (ed.selectedFurniture) ed.turnFurniture(ed.selectedFurniture.id, ed.selectedFurniture.rot + 90);
+}
+function onFurnitureGripDown(e: PointerEvent, side: Side) {
+  if (e.button === 0 && furnitureDrag.startSide(side, toWorld(e))) onHandleDown(e, { type: 'furniture' });
+}
+
 // ---- room labels
 const ROOM_NAMES = ['Kitchen', 'Living Room', 'Dining Room', 'Bedroom', 'Bathroom', 'Toilet', 'Hall', 'Entrance', 'Office', 'Laundry', 'Storage', 'Wardrobe', 'Balcony', 'Garage', 'Stairs', 'Utility Room'];
 /** The label being typed in, and where it goes. */
@@ -562,6 +578,7 @@ function onDown(e: PointerEvent) {
     const { stair } = ed.toolOpts;
     return ed.addStair(snapStair(p, stair, design.value.walls, altDown.value ? 0 : snapR.value, stairSetting.value, stair.rot / 90));
   }
+  if (isCategory(ed.tool)) return void ed.addFurniture(furnitureDrag.placedAt(p)!.at);
   if (ed.tool === 'separator') return separatorTool.click(p);
   if (ed.tool === 'ceilingSeparator') return ceilingTool.click(p);
   if (ed.tool === 'dimension') return dimensionTool.click(p);
@@ -592,7 +609,7 @@ function onDown(e: PointerEvent) {
   startPan(e);
 }
 
-function onItemDown(e: PointerEvent, type: 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator' | 'ceilingSeparator' | 'ceiling' | 'hatch' | 'column' | 'beam' | 'stair' | 'dimension', id: string, seg?: number) {
+function onItemDown(e: PointerEvent, type: 'element' | 'wall' | 'wire' | 'opening' | 'room' | 'area' | 'separator' | 'ceilingSeparator' | 'ceiling' | 'hatch' | 'column' | 'beam' | 'stair' | 'furniture' | 'dimension', id: string, seg?: number) {
   if (e.button !== 0 || spaceDown.value) return;
   if (type === 'element') {
     const el = byId(design.value, id)!;
@@ -630,7 +647,8 @@ function onItemDown(e: PointerEvent, type: 'element' | 'wall' | 'wire' | 'openin
     const { middle } = ed.selectedStair.shape;
     const p = toWorld(e);
     drag = { type: 'stair', id, sx: e.clientX, sy: e.clientY, dx: middle.x / scale.value - p.x, dy: middle.y / scale.value - p.y, started: false };
-  } else if (type === 'dimension' && dimensionDrag.start(id, toWorld(e), e)) drag = { type: 'dimension' };
+  } else if (type === 'furniture' && furnitureDrag.start(toWorld(e), e)) drag = { type: 'furniture' };
+  else if (type === 'dimension' && dimensionDrag.start(id, toWorld(e), e)) drag = { type: 'dimension' };
 }
 
 function onHandleDown(e: PointerEvent, d: Drag) {
@@ -720,6 +738,8 @@ function onMove(e: PointerEvent) {
     design.value.stairs = design.value.stairs?.map((s) => (s.id === was.id ? { ...was, ...pullStair(was, handle, { x: p.x + dx, y: p.y + dy }, stairSetting.value) } : s));
   } else if (drag.type === 'separator') {
     separatorDrags[drag.kind].move(p, e);
+  } else if (drag.type === 'furniture') {
+    furnitureDrag.move(p, e);
   } else if (drag.type === 'dimension') {
     dimensionDrag.move(p, e);
   } else if (drag.type === 'waypoint') {
@@ -738,6 +758,7 @@ function onUp(e?: PointerEvent) {
   else if (drag?.type === 'separator') separatorDrags[drag.kind].end();
   else if (drag?.type === 'beam') beamDrag.end();
   else if (drag?.type === 'dimension') dimensionDrag.end();
+  else if (drag?.type === 'furniture') furnitureDrag.end();
   drag = null;
   draggedColumn.value = null;
   panning.value = false;
@@ -798,6 +819,7 @@ watch(
     dimensionTool.cancel();
     resetCalib();
     cancelLabel();
+    ed.toolOpts.quarter = 0;
     ruler.a = ruler.b = null;
   },
 );
@@ -807,6 +829,7 @@ const SHORTCUTS: Record<Mode, Record<string, Tool>> = {
   plan: { v: 'select', w: 'wall', s: 'separator', k: 'column', b: 'beam', u: 'stair', d: 'door', n: 'window', o: 'roller', t: 'room', c: 'calibrate', r: 'ruler', l: 'dimension', m: 'anchor' },
   ceiling: { v: 'select', s: 'ceilingSeparator', b: 'beam', r: 'ruler' },
   wiring: { v: 'select', e: 'power_entry', m: 'main_box', b: 'local_box', s: 'socket', l: 'light', a: 'fan', k: 'switch', c: 'connect', r: 'ruler', u: 'riser' },
+  furniture: { v: 'select', s: 'sofa', c: 'coffeeTable', t: 'tv', r: 'ruler' },
 };
 function onKeyDown(e: KeyboardEvent) {
   if (e.key === 'Shift') shiftDown.value = true;
@@ -862,6 +885,7 @@ function onKeyDown(e: KeyboardEvent) {
     if (!e.repeat) toggleAlign();
   }
   else if ((key === 'e' || key === 'x') && ed.mode === 'plan' && (ed.tool === 'stair' || ed.selectedStair)) turnStair(key);
+  else if (key === 'e' && ed.mode === 'furniture') turnFurniture();
   else if (SHORTCUTS[ed.mode][key]) {
     const tool = SHORTCUTS[ed.mode][key];
     if ((tool !== 'riser' && tool !== 'anchor') || ed.project!.floors.length > 1) ed.setTool(tool);
@@ -889,6 +913,7 @@ const hint = computed(() => {
   if (ed.tool === 'wall') return wallTool.start.value ? 'Click to add a point · click an existing point or wall to finish · Esc to stop · Shift for free angle' : 'Click to start a wall';
   if (ed.tool === 'column') return 'Click to place a column · snaps to walls, beams and in line with other columns · hold Alt to place freely · Esc when done';
   if (ed.tool === 'stair') return 'Click to place the stairs · E turns, X mirrors · snaps to walls · hold Alt to place freely';
+  if (isCategory(ed.tool)) return `Click to place ${CATEGORIES[ed.tool].one} · E turns · snaps to walls · hold Alt to place freely · Esc when done`;
   if (ed.tool === 'beam') return beamTool.start.value ? 'Click to add a point · click a wall, column or beam to finish · Esc to stop · Shift for free angle' : 'Click the wall or column where the beam starts';
   if (ed.tool === 'separator') return separatorTool.start.value ? 'Click to add a bend · click a wall or another separator to finish · Esc to stop · Shift for free angle' : 'Click a wall where one area ends and the next begins';
   if (ed.tool === 'ceilingSeparator') return ceilingTool.start.value ? 'Click to add a bend · click a wall, beam or separator to finish · Esc to stop · Shift for free angle' : 'Click a wall where the ceiling changes its height';
@@ -916,7 +941,7 @@ const scaleBar = computed(() => {
   const nice = [1, 2, 5, 10].map((n) => n * pow).filter((n) => n <= target).pop() ?? pow;
   return { px: nice / metersPerPx, label: `${toUnit(nice, ed.prefs.units)} ${ed.prefs.units}` };
 });
-const canEditBeams = computed(() => ed.mode !== 'wiring');
+const canEditBeams = computed(() => ed.mode === 'plan' || ed.mode === 'ceiling');
 const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : ed.tool === 'select' ? 'default' : 'crosshair'));
 </script>
 
@@ -963,7 +988,7 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
       <g v-if="ed.mode === 'ceiling' ? ed.view.ceilings : ed.view.areas">
         <path v-for="a in ed.mode === 'ceiling' ? [] : areaShapes" :key="a.area.key" class="area" :class="{ selected: ed.selectedArea?.key === a.area.key }" :d="a.path" fill-rule="evenodd" />
         <path v-for="a in areaShapes.filter((x) => x.area.shaft)" :key="a.area.key + ' shaft'" class="shaft" :d="a.path" fill="url(#shaft-lines)" fill-rule="evenodd" />
-        <g v-for="s in separators" :key="s.id" class="separator" :class="{ selected: isSel(separatorKind, s.id), idle: s.idle, editable: ed.mode !== 'wiring' && ed.tool === 'select' }" @pointerdown="ed.mode !== 'wiring' && onItemDown($event, separatorKind, s.id)">
+        <g v-for="s in separators" :key="s.id" class="separator" :class="{ selected: isSel(separatorKind, s.id), idle: s.idle, editable: canEditBeams && ed.tool === 'select' }" @pointerdown="canEditBeams && onItemDown($event, separatorKind, s.id)">
           <polyline class="hit" :points="s.points" />
           <polyline class="line" :points="s.points" />
         </g>
@@ -1015,6 +1040,19 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
 
       <g v-if="ed.view.structure">
         <polygon v-for="c in columns" :key="c.id" class="column" :class="{ selected: isSel('column', c.id), editable: ed.mode === 'plan' && ed.tool === 'select' }" :points="c.points" @pointerdown="ed.mode === 'plan' && onItemDown($event, 'column', c.id)" />
+      </g>
+
+      <g v-if="ed.view.furniture" :class="{ faint: ed.mode !== 'furniture' }">
+        <FurnitureSymbol
+          v-for="x in furniture"
+          :key="x.item.id"
+          :at="x.at"
+          :look="x.look"
+          :scale="scale"
+          :class="{ selected: isSel('furniture', x.item.id), editable: ed.mode === 'furniture' && ed.tool === 'select' }"
+          @pointerdown="ed.mode === 'furniture' && onItemDown($event, 'furniture', x.item.id)"
+        />
+        <FurnitureSymbol v-if="furnitureGhost" :at="furnitureGhost.at" :look="furnitureGhost.look" :scale="scale" class="ghost" />
       </g>
 
       <g v-if="ed.view.openings">
@@ -1137,6 +1175,10 @@ const cursor = computed(() => (panning.value || spaceDown.value ? 'grabbing' : e
       <g v-for="g in stairGrips" :key="g.handle" @pointerdown="onStairGripDown($event, g.handle, g)">
         <circle class="handle-hit" :cx="g.x" :cy="g.y" :r="8 * upp" />
         <circle class="handle" :cx="g.x" :cy="g.y" :r="5 * upp" />
+      </g>
+      <g v-for="g in furnitureGrips" :key="g.side" @pointerdown="onFurnitureGripDown($event, g.side)">
+        <circle class="handle-hit" :cx="g.at.x" :cy="g.at.y" :r="8 * upp" />
+        <circle class="handle" :cx="g.at.x" :cy="g.at.y" :r="5 * upp" />
       </g>
       <g v-if="selectedDimension && ed.mode === 'plan' && ed.view.dimensions && !ed.readOnly">
         <g v-for="end in (['a', 'b'] as const)" :key="end" @pointerdown="onDimensionPointDown($event, selectedDimension.id, end)">

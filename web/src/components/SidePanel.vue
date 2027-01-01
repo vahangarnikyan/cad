@@ -1,7 +1,7 @@
 <script lang="ts">
 type Tab = 'item' | 'floor' | 'ceilings' | 'materials' | 'summary' | 'setup' | 'cables' | 'view';
 /** The tab of each stage to go back to from Item; kept until the page is reloaded. */
-const lastTab = reactive<Record<Mode, Tab>>({ plan: 'floor', ceiling: 'ceilings', wiring: 'summary' });
+const lastTab = reactive<Record<Mode, Tab>>({ plan: 'floor', ceiling: 'ceilings', wiring: 'summary', furniture: 'materials' });
 </script>
 <script setup lang="ts">
 import { areaOfElement, areaReport, separatorSides, sizeText, type Area } from '../lib/areas';
@@ -23,6 +23,9 @@ import HatchPanel from './HatchPanel.vue';
 import LengthInput from './LengthInput.vue';
 import MaterialsPanel from './MaterialsPanel.vue';
 import DoorPanel from './DoorPanel.vue';
+import { CATEGORIES, isCategory } from '../lib/furniture';
+import FurnitureGallery from './FurnitureGallery.vue';
+import FurniturePanel from './FurniturePanel.vue';
 import StairPanel from './StairPanel.vue';
 import WindowPanel from './WindowPanel.vue';
 import AppAlert from './ui/AppAlert.vue';
@@ -85,10 +88,11 @@ const TABS: Record<typeof ed.mode, [Tab, string][]> = {
   plan: [['item', 'Item'], ['floor', 'Floor'], ['materials', 'Materials'], ['view', 'View']],
   ceiling: [['item', 'Item'], ['ceilings', 'Ceilings'], ['materials', 'Materials'], ['view', 'View']],
   wiring: [['item', 'Item'], ['summary', 'Summary'], ['setup', 'Setup'], ['cables', 'Cables'], ['view', 'View']],
+  furniture: [['item', 'Item'], ['materials', 'Materials'], ['view', 'View']],
 };
 const side = ref<HTMLElement>();
 const TOOLS_WITH_OPTIONS = ['socket', 'light', 'fan', 'local_box'];
-const hasToolOptions = computed(() => ed.tool === 'column' || ed.tool === 'beam' || ed.tool === 'stair' || (ed.mode === 'wiring' && TOOLS_WITH_OPTIONS.includes(ed.tool)));
+const hasToolOptions = computed(() => ed.tool === 'column' || ed.tool === 'beam' || ed.tool === 'stair' || isCategory(ed.tool) || (ed.mode === 'wiring' && TOOLS_WITH_OPTIONS.includes(ed.tool)));
 /** What the Item tab is about; null for nothing. */
 const itemKey = computed(() => (ed.selection ? `${ed.selection.type} ${ed.selection.id}` : hasToolOptions.value ? ed.tool : null));
 const onItem = ref(!!itemKey.value);
@@ -159,7 +163,7 @@ function setSlab(v: number | null) {
 const clearArmed = ref(false);
 let clearTimer = 0;
 const hasWiring = computed(() => design.value.elements.some((e) => e.kind !== 'riser' && e.kind !== 'roller_motor') || design.value.wires.length > 0);
-const hasDrawing = computed(() => hasWiring.value || design.value.walls.length + design.value.openings.length + design.value.rooms.length + (design.value.separators?.length ?? 0) + (design.value.columns?.length ?? 0) + (design.value.beams?.length ?? 0) + (design.value.stairs?.length ?? 0) + (design.value.dimensions?.length ?? 0) > 0);
+const hasDrawing = computed(() => hasWiring.value || design.value.walls.length + design.value.openings.length + design.value.rooms.length + (design.value.separators?.length ?? 0) + (design.value.columns?.length ?? 0) + (design.value.beams?.length ?? 0) + (design.value.stairs?.length ?? 0) + (design.value.furniture?.length ?? 0) + (design.value.dimensions?.length ?? 0) > 0);
 function clearClick(scope: 'all' | 'wiring') {
   clearTimeout(clearTimer);
   if (!clearArmed.value) {
@@ -276,6 +280,17 @@ const separatorLength = computed(() => (selSeparator.value?.points ?? selCeiling
 const COLUMN_SHAPES = [{ value: 'rect' as const, label: 'Rectangular' }, { value: 'round' as const, label: 'Round' }];
 const selColumn = computed(() => (ed.selection?.type === 'column' ? design.value.columns?.find((c) => c.id === ed.selection!.id) : undefined));
 const selBeam = computed(() => (ed.selection?.type === 'beam' ? design.value.beams?.find((b) => b.id === ed.selection!.id) : undefined));
+// ---- furniture: what the tool places
+const toolChoice = computed(() => (isCategory(ed.tool) ? ed.furnitureChoice(ed.tool) : null));
+const toolTypes = computed(() => {
+  const category = ed.tool;
+  return isCategory(category) ? ed.furnitureTypesOf(category).map((t) => ({ value: t.id, label: t.name, detail: ed.lookOfFurniture({ category, type: t.id }).model.label })) : [];
+});
+function chooseType(id: string) {
+  const type = ed.furnitureTypes.find((t) => t.id === id);
+  if (type && isCategory(ed.tool)) ed.chooseFurniture(ed.tool, type.model, id);
+}
+
 // ---- stairs
 const stairAbove = computed(() => floorAbove(ed.project!, floor.value));
 const stairSetting = computed(() => ({ height: stairHeight(ed.project!, floor.value), scale: scale.value }));
@@ -452,6 +467,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
   ['rooms', 'Room names'],
   ['areas', 'Areas'],
   ['dimensions', 'Dimensions'],
+  ['furniture', 'Furniture'],
   ['wires', 'Wiring'],
   ['sockets', 'Sockets'],
   ['lights', 'Lights'],
@@ -466,7 +482,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
 
 <template>
   <div ref="side" class="side-in">
-    <TabBar :label="{ plan: 'Plan panel', ceiling: 'Ceiling panel', wiring: 'Wiring panel' }[ed.mode]" :tabs="TABS[ed.mode].map(([value, label]) => ({ value, label, ...(value === 'summary' && issues ? { badge: issues, badgeTitle: `${issues} to look at` } : {}) }))" :model-value="tab" @update:model-value="openTab" />
+    <TabBar :label="{ plan: 'Plan panel', ceiling: 'Ceiling panel', wiring: 'Wiring panel', furniture: 'Furniture panel' }[ed.mode]" :tabs="TABS[ed.mode].map(([value, label]) => ({ value, label, ...(value === 'summary' && issues ? { badge: issues, badgeTitle: `${issues} to look at` } : {}) }))" :model-value="tab" @update:model-value="openTab" />
     <div :key="ed.mode + tab" class="scroll" role="tabpanel">
     <template v-if="tab === 'item'">
     <section v-if="selFace && faceInfo" class="panel">
@@ -707,6 +723,11 @@ const LAYERS: [keyof typeof ed.view, string][] = [
       </template>
     </section>
 
+    <section v-else-if="ed.selectedFurniture" class="panel">
+      <h3>{{ CATEGORIES[ed.selectedFurniture.category]?.label ?? 'Furniture' }}</h3>
+      <FurniturePanel :key="ed.selectedFurniture.id" :item="ed.selectedFurniture" />
+    </section>
+
     <section v-else-if="selCeiling" class="panel">
       <h3>Ceiling · {{ selCeiling.name }}</h3>
       <div class="two">
@@ -813,7 +834,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
     </section>
 
     <section v-if="hasToolOptions" class="panel">
-      <h3>{{ ed.tool === 'column' ? 'Column' : ed.tool === 'beam' ? 'Beam' : ed.tool === 'stair' ? 'Stairs' : KIND_LABEL[ed.tool as ElKind] }} tool</h3>
+      <h3>{{ ed.tool === 'column' ? 'Column' : ed.tool === 'beam' ? 'Beam' : ed.tool === 'stair' ? 'Stairs' : isCategory(ed.tool) ? CATEGORIES[ed.tool].label : KIND_LABEL[ed.tool as ElKind] }} tool</h3>
       <template v-if="ed.tool === 'column'">
         <ChoiceGroup v-model="ed.toolOpts.column.shape" label="Shape" :options="COLUMN_SHAPES" />
         <div class="two">
@@ -822,6 +843,15 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         </div>
       </template>
       <StairPanel v-else-if="ed.tool === 'stair'" :stair="ed.toolOpts.stair" @change="(patch) => Object.assign(ed.toolOpts.stair, patch)" />
+      <template v-else-if="isCategory(ed.tool)">
+        <template v-if="toolTypes.length">
+          <h3>In this project</h3>
+          <SelectField label="Type" :options="toolTypes" :model-value="toolChoice!.type?.id ?? ''" empty="A new one" @update:model-value="chooseType" />
+        </template>
+        <h3>New, by model</h3>
+        <FurnitureGallery :category="ed.tool" :chosen="toolChoice!.type ? null : toolChoice!.look.model.id" @choose="(model) => isCategory(ed.tool) && ed.chooseFurniture(ed.tool, model)" />
+        <p class="hint">Sizes, colors and the rest can be set once it is placed.</p>
+      </template>
       <div v-else-if="ed.tool === 'beam'" class="two">
         <LengthInput label="Width" :value="ed.toolOpts.beam.width" :min="0.05" :max="3" :step="0.05" @change="(m) => { if (inRange(m, 0.05, 3)) ed.toolOpts.beam.width = m; }" />
         <LengthInput label="Depth" title="Down from the slab" :value="ed.toolOpts.beam.depth" :min="0.05" :max="deepest" :step="0.05" @change="(m) => { if (inRange(m, 0.05, deepest)) ed.toolOpts.beam.depth = m; }" />
@@ -839,7 +869,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
     </section>
     <section v-if="!itemKey" class="panel">
       <h3>Nothing selected</h3>
-      <p class="muted">{{ ed.mode === 'plan' ? 'Click a wall, separator, column, beam, stair, dimension, door, window, area or room name on the plan to see and change it here.' : ed.mode === 'ceiling' ? 'Click a part of the ceiling to lower it, or a separator, beam or access door to change it.' : 'Click a socket, light, switch, box or cable on the plan to see and change it here.' }}</p>
+      <p class="muted">{{ ed.mode === 'plan' ? 'Click a wall, separator, column, beam, stair, dimension, door, window, area or room name on the plan to see and change it here.' : ed.mode === 'ceiling' ? 'Click a part of the ceiling to lower it, or a separator, beam or access door to change it.' : ed.mode === 'furniture' ? 'Choose what to place on the left, or click furniture on the plan to see and change it here.' : 'Click a socket, light, switch, box or cable on the plan to see and change it here.' }}</p>
     </section>
     </fieldset>
     <!-- Ways to other places stay when nothing can be changed. -->
@@ -847,6 +877,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
       <button v-if="canOpen" type="button" class="btn small" @click="ed.toggleDoor(selOpening.id)">{{ ed.isDoorOpen(selOpening.id) ? 'Close door' : 'Open door' }}</button>
       <button type="button" class="btn small" @click="ed.showOpeningOnPlan()">Show on plan</button>
     </div>
+    <div v-else-if="ed.readOnly && ed.space && ed.selectedFurniture" class="panel buttons"><button type="button" class="btn small" @click="ed.showOpeningOnPlan()">Show on plan</button></div>
     <div v-else-if="ed.readOnly && el?.kind === 'main_box'" class="panel"><button type="button" class="btn small block" @click="ed.openPanel('main_box', el.id)">Show breakers</button></div>
     <div v-else-if="ed.readOnly && selWire?.through?.leg" class="panel"><button type="button" class="btn small block" @click="ed.setFloor(selWire.through.leg.floor)">Open {{ through?.start.name }}</button></div>
     </template>
@@ -862,7 +893,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         </div>
         <dl class="values"><div><dt>Floor level</dt><dd>{{ elevation < 0 ? '−' : '+' }}{{ len(Math.abs(elevation)) }}</dd></div></dl>
         <div class="buttons">
-          <button type="button" class="btn small danger" :class="{ quiet: !clearArmed }" :disabled="!hasDrawing" title="Removes walls, columns, beams, stairs, openings, separators, dimensions, room labels and wiring. The plan image and scale stay." @click="clearClick('all')">{{ clearArmed ? 'Click again to clear' : 'Clear floor' }}</button>
+          <button type="button" class="btn small danger" :class="{ quiet: !clearArmed }" :disabled="!hasDrawing" title="Removes walls, columns, beams, stairs, furniture, openings, separators, dimensions, room labels and wiring. The plan image and scale stay." @click="clearClick('all')">{{ clearArmed ? 'Click again to clear' : 'Clear floor' }}</button>
           <button type="button" class="btn small quiet danger" :disabled="(ed.project?.floors.length ?? 0) < 2" :title="(ed.project?.floors.length ?? 0) < 2 ? 'The last floor of a project cannot be deleted.' : 'Removes the whole floor from the project.'" @click="deletingFloor = true">Delete floor…</button>
         </div>
         <DeleteFloorDialog v-if="deletingFloor" :floor="floor" @close="deletingFloor = false" />

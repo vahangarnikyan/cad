@@ -11,7 +11,7 @@ import { carrySeparators } from '../lib/walls/separators';
 import { alignSquare, alignToContacts, AXES, crossingOnSegment, restingOn, snapToBody, snapToContact, squareOnSegment, type Axis } from '../lib/walls/snapping';
 import { connectedNodes, contactPos, findTies, keepTies, nodeOf, placeByContact, releaseVertex, type Placement, type Ties } from '../lib/walls/ties';
 import { useEditor } from '../stores/editor';
-import type { Dimension, El, Finish, Opening, Pt, Separator, Wall, WallCut, WallSeg } from '../types';
+import type { Dimension, El, Finish, Furniture, Opening, Pt, Separator, Wall, WallCut, WallSeg } from '../types';
 
 interface Session {
   /** The contact that was grabbed. */
@@ -21,7 +21,7 @@ interface Session {
   /** What was connected when the drag began, minus whatever Alt has pulled free. */
   ties: Ties;
   /** The drawing when the drag began. Openings and wiring elements are carried from here, so squeezing a wall and pulling it back loses nothing. */
-  before: { walls: Wall[]; openings: Opening[]; elements: El[]; separators?: Separator[]; ceilingSeparators?: Separator[]; floorCuts?: Separator[]; ceilingCuts?: Separator[]; wallCuts?: WallCut[]; dimensions?: Dimension[]; finishes?: Finish[] };
+  before: { walls: Wall[]; openings: Opening[]; elements: El[]; furniture?: Furniture[]; separators?: Separator[]; ceilingSeparators?: Separator[]; floorCuts?: Separator[]; ceilingCuts?: Separator[]; wallCuts?: WallCut[]; dimensions?: Dimension[]; finishes?: Finish[] };
   /** The segment this end rests on and slides along. */
   host: { id: string; index: number } | null;
 }
@@ -72,7 +72,7 @@ export function useWallDrag(o: { joints: Ref<Joints>; upp: Ref<number>; reach: R
     const grabbed = [...handles.value].sort((a, b) => dist(p, a.p) - dist(p, b.p))[0];
     if (!grabbed) return false;
     const self: ContactRef = { id: grabbed.id, idx: grabbed.idx, part: grabbed.part };
-    session = { self, from: { clientX: e.clientX, clientY: e.clientY }, started: false, ties: findTies(walls), before: JSON.parse(JSON.stringify({ walls, openings: ed.design!.openings, elements: ed.design!.elements, separators: ed.design!.separators, ceilingSeparators: ed.design!.ceilingSeparators, floorCuts: ed.design!.floorCuts, ceilingCuts: ed.design!.ceilingCuts, wallCuts: ed.design!.wallCuts, dimensions: ed.design!.dimensions, finishes: ed.design!.finishes })), host: null };
+    session = { self, from: { clientX: e.clientX, clientY: e.clientY }, started: false, ties: findTies(walls), before: JSON.parse(JSON.stringify({ walls, openings: ed.design!.openings, elements: ed.design!.elements, furniture: ed.design!.furniture, separators: ed.design!.separators, ceilingSeparators: ed.design!.ceilingSeparators, floorCuts: ed.design!.floorCuts, ceilingCuts: ed.design!.ceilingCuts, wallCuts: ed.design!.wallCuts, dimensions: ed.design!.dimensions, finishes: ed.design!.finishes })), host: null };
     if (canRest(session)) {
       const seg = restingOn(wall.value!.points[self.idx], walls.filter((w) => w.id !== self.id));
       session.host = seg && { id: seg.wall.id, index: seg.index };
@@ -124,6 +124,7 @@ export function useWallDrag(o: { joints: Ref<Joints>; upp: Ref<number>; reach: R
     moveWalls(s, walls, p, e);
     ed.design!.openings = carryOpenings(s.before.openings, s.before.walls, walls);
     ed.design!.elements = carryElements(s.before.elements, s.before.walls, walls);
+    if (s.before.furniture) ed.design!.furniture = ed.carryFurniture(s.before.furniture, s.before.walls, walls);
     if (s.before.separators) ed.design!.separators = carrySeparators(s.before.separators, s.before.walls, walls);
     if (s.before.ceilingSeparators) ed.design!.ceilingSeparators = carrySeparators(s.before.ceilingSeparators, s.before.walls, walls);
     if (s.before.floorCuts) ed.design!.floorCuts = carrySeparators(s.before.floorCuts, s.before.walls, walls);

@@ -97,6 +97,15 @@ const TOOLS: Record<Mode, { id: Tool; label: string; key: string; icon: IconName
     ],
     [{ id: 'ruler', label: 'Ruler', key: 'R', icon: 'ruler' }],
   ],
+  furniture: [
+    [{ id: 'select', label: 'Select', key: 'V', icon: 'select' }],
+    [
+      { id: 'sofa', label: 'Sofa', key: 'S', icon: 'sofa' },
+      { id: 'coffeeTable', label: 'Coffee table', key: 'C', icon: 'table' },
+      { id: 'tv', label: 'TV', key: 'T', icon: 'tv' },
+    ],
+    [{ id: 'ruler', label: 'Ruler', key: 'R', icon: 'ruler' }],
+  ],
 };
 /** Some tools only make sense with more than one floor. */
 const usable = (t: { id: Tool }) => (ed.readOnly ? t.id === 'select' || t.id === 'ruler' : (t.id !== 'riser' && t.id !== 'anchor') || (ed.project?.floors.length ?? 0) > 1);
@@ -114,6 +123,7 @@ const STEPS = [
   { value: 'plan' as const, label: '1 · Plan' },
   { value: 'ceiling' as const, label: '2 · Ceiling' },
   { value: 'wiring' as const, label: '3 · Wiring' },
+  { value: 'furniture' as const, label: '4 · Furniture' },
 ];
 const VIEWS = [
   { value: false, label: '2D' },
@@ -189,7 +199,7 @@ async function uploadPlot(file?: File) {
     </div>
 
     <div v-else-if="ed.floor" class="workspace">
-      <div v-if="!ed.space || (ed.mode !== 'wiring' && !ed.readOnly)" class="toolbar" role="toolbar" aria-orientation="vertical" :aria-label="{ plan: 'Plan tools', ceiling: 'Ceiling tools', wiring: 'Wiring tools' }[ed.mode]">
+      <div v-if="!ed.space || (ed.mode !== 'wiring' && ed.mode !== 'furniture' && !ed.readOnly)" class="toolbar" role="toolbar" aria-orientation="vertical" :aria-label="{ plan: 'Plan tools', ceiling: 'Ceiling tools', wiring: 'Wiring tools', furniture: 'Furniture tools' }[ed.mode]">
         <template v-for="(group, i) in tools" :key="ed.mode + i">
           <hr v-if="i" />
           <button v-for="t in group" :key="t.id" type="button" class="tool" :aria-pressed="ed.tool === t.id" :aria-keyshortcuts="t.key" :title="`${t.label} (${t.key})`" @click="ed.setTool(t.id)">

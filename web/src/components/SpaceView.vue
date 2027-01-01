@@ -32,6 +32,11 @@ import { areaAt, footprint, type Area } from '../lib/areas';
 import { EYE, beforeDoor, doorsNear, freeNear, gapBarriers, levelAt, shifted, stairWay, walkBy, walkWorld, wayOf, widestView, type Storey, type WalkWorld } from '../lib/space/walk';
 import { guardPieces, stairPieces, trianglesOf, type Slant } from '../lib/space/stairs';
 import { guardEdges, openEdges } from '../lib/stairs';
+import type { Shade } from '../lib/picture';
+import { trianglesIn, type Piece } from '../lib/furniture/pieces';
+import { AGAINST, furniturePrisms, piecesAt } from '../lib/furniture/place';
+import { wallSegments } from '../lib/walls/model';
+import { mountAt } from '../lib/walls/mounts';
 import type { Face } from '../lib/walls/faces';
 import { hitPatch } from '../lib/walls/patches';
 import { asWalls } from '../lib/walls/separators';
@@ -115,6 +120,8 @@ interface Part {
   stairs: { id: string; pieces: Slant[] }[];
   /** Around the openings of those that arrive here. */
   guards: Slant[];
+  /** wall: where it hangs, with its floor. */
+  furniture: { id: string; pieces: Piece[]; wall?: string }[];
   cables: SpaceCable[];
 }
 /** The openings for stairs in the floor, in meters. */
@@ -143,8 +150,34 @@ const buildings = computed<Part[]>(() =>
     doors: doorParts(f, ed.doorTypes),
     stairs: (ed.stairways.get(f.id)?.own ?? []).map(({ stair, shape }) => ({ id: stair.id, pieces: stairPieces(stair, shape) })),
     guards: guardsOf(f),
+    furniture: [],
     cables: [],
   })),
+);
+/** Apart from the building, which then does not have to be made again when a color changes. */
+const furnishings = computed<Part[]>(() =>
+  floors.value.map((f) => {
+    const scale = effectiveScale(f);
+    const segs = wallSegments(f.design.walls);
+    return {
+      key: f.id + ':furniture',
+      floor: f.id,
+      prisms: [],
+      ceilings: { scale: 1, list: [], doors: [] },
+      solids: [],
+      arches: [],
+      plates: [],
+      doors: [],
+      stairs: [],
+      guards: [],
+      furniture: (f.design.furniture ?? []).map((item) => {
+        const look = ed.lookOfFurniture(item);
+        const on = look.model.mounted ? mountAt(item, segs, AGAINST / scale) : null;
+        return { id: item.id, pieces: piecesAt(item, look, scale), ...(on && { wall: `${f.id} ${wallKey(on.seg)}` }) };
+      }),
+      cables: [],
+    };
+  }),
 );
 const wirings = computed<Part[]>(() => {
   if (!showWiring.value) return [];
@@ -160,6 +193,7 @@ const wirings = computed<Part[]>(() => {
       doors: [],
       stairs: [],
       guards: [],
+      furniture: [],
       solids: elementSolids(f, design, ed.wiring, view.value.symbolScale, ed.project!.settings.slabThickness),
       cables: spaceCables(f, design, ed.wiring, ed.routesOf(f, design)),
     };
@@ -286,14 +320,21 @@ function plateMeshes(list: Plate[]) {
   });
 }
 
-function slantGeometry(pieces: Slant[]) {
+const slantGeometry = (pieces: Slant[]) => coloredGeometry(pieces.map((p) => ({ color: p.color, triangles: trianglesOf(p) })));
+const pieceGeometry = (pieces: Piece[]) => coloredGeometry(pieces.map((p) => ({ color: p.color, triangles: trianglesIn(p) })));
+function furnitureMesh({ id, pieces, wall }: Part['furniture'][number], floor: string) {
+  const mesh = new THREE.Mesh(pieceGeometry(pieces), materials.window);
+  mesh.userData = { layer: 'furniture', own: true, furniture: { floor, id }, wall };
+  return mesh;
+}
+function coloredGeometry(pieces: Shade[]) {
   const at: number[] = [];
   const normals: number[] = [];
   const colors: number[] = [];
   const [u, v] = [new THREE.Vector3(), new THREE.Vector3()];
   for (const piece of pieces) {
     const { r, g, b } = new THREE.Color(piece.color);
-    for (const corners of trianglesOf(piece)) {
+    for (const corners of piece.triangles) {
       const [p, q, s] = corners.map(({ x, y, z }) => new THREE.Vector3(x, z, y));
       const n = u.subVectors(q, p).cross(v.subVectors(s, p)).normalize();
       for (const c of [p, q, s]) {
@@ -412,7 +453,7 @@ function cableMeshes(cables: SpaceCable[]) {
 
 // ---- wall faces and floors: pointing at one lights it up, a click selects it
 interface Spot {
-  type: 'face' | 'ground' | 'cover' | 'ceilingSide' | 'hatch' | 'opening' | 'stair';
+  type: 'face' | 'ground' | 'cover' | 'ceilingSide' | 'hatch' | 'opening' | 'stair' | 'furniture';
   floor: string;
   key: string;
 }
@@ -687,7 +728,7 @@ const solidParts = (openings: boolean): THREE.Object3D[] => [
     group.children.flatMap((o) => {
       if (!o.visible) return [];
       if (o.userData.kind === 'wall') return seeThrough.value ? [] : o.children.filter((mesh) => !hidden.has(mesh.userData.wall));
-      return o.userData.kind === 'slab' || o.userData.layer === 'structure' || o.userData.layer === 'ceilings' || (openings && o.userData.layer === 'openings') ? [o] : [];
+      return o.userData.kind === 'slab' || o.userData.layer === 'structure' || o.userData.layer === 'furniture' || o.userData.layer === 'ceilings' || (openings && o.userData.layer === 'openings') ? [o] : [];
     }),
   ),
 ];
@@ -804,6 +845,8 @@ function faceAt(e: PointerEvent): Spot | null {
   if (opening && (there < nearest || (seeThrough.value && best?.type === 'face')) && !(first && first.distance < there - 0.05)) return opening;
   const stair = first?.object.userData.stair as { floor: string; id: string } | undefined;
   if (stair && first!.distance < nearest) return { type: 'stair', floor: stair.floor, key: stair.id };
+  const furniture = first?.object.userData.furniture as { floor: string; id: string } | undefined;
+  if (furniture && first!.distance < nearest) return { type: 'furniture', floor: furniture.floor, key: furniture.id };
   // The wall that the face is on counts as well, and may be a hair in front of it.
   if (first && first.distance < nearest - 0.05) return null;
   hitAt = nearest;
@@ -1250,6 +1293,15 @@ function mark() {
       marks.add(mesh);
       return;
     }
+    if (spot.type === 'furniture') {
+      const own = furnishings.value.find((p) => p.floor === spot.floor)?.furniture.find((x) => x.id === spot.key);
+      if (!on || !own || !view.value.furniture || (own.wall && hidden.has(own.wall))) return;
+      const mesh = new THREE.Mesh(pieceGeometry(own.pieces), selected ? markMaterials.selected : markMaterials.hover);
+      mesh.position.set(on.at.x, on.at.z, on.at.y);
+      mesh.renderOrder = 1;
+      marks.add(mesh);
+      return;
+    }
     const ground = spot.type === 'ground' && on?.grounds.find((g) => g.area.key === spot.key);
     if (on && ground) {
       const lay = (regions: Region[], material: THREE.Material) => {
@@ -1325,6 +1377,8 @@ function mark() {
     ? { type: 'opening', key: ed.selection.id }
     : ed.selectedStair
     ? { type: 'stair', key: ed.selectedStair.stair.id }
+    : ed.selectedFurniture
+    ? { type: 'furniture', key: ed.selectedFurniture.id }
     : ed.selectedPatch
     ? { type: 'face', key: ed.selectedPatch.key }
     : ed.selectedHatch
@@ -1427,7 +1481,7 @@ function dispose(root: THREE.Object3D) {
 /** What is in the scene, with what it was made from: a floor that did not change is left alone. */
 const drawn = new Map<string, { made: string; group: THREE.Group; leaves: Leaf[] }>();
 function update() {
-  const parts = [...buildings.value, ...wirings.value];
+  const parts = [...buildings.value, ...furnishings.value, ...wirings.value];
   const keep = new Set(parts.map((p) => p.key));
   for (const [key, { group }] of drawn) {
     if (keep.has(key)) continue;
@@ -1436,7 +1490,7 @@ function update() {
     drawn.delete(key);
   }
   for (const part of parts) {
-    const made = JSON.stringify([part.prisms, part.ceilings, part.solids, part.arches, part.plates, part.doors, part.stairs, part.guards, part.cables]);
+    const made = JSON.stringify([part.prisms, part.ceilings, part.solids, part.arches, part.plates, part.doors, part.stairs, part.guards, part.furniture, part.cables]);
     let known = drawn.get(part.key);
     if (known?.made !== made) {
       if (known) {
@@ -1450,7 +1504,7 @@ function update() {
         mesh.userData = { own: true, kind: 'wall', wall: `${part.floor} ${arch.wall}` };
         walls.find((g) => g.userData.kind === 'wall')!.add(mesh);
       }
-      group.add(...walls, ...solidMeshes(part.solids.filter((s) => !s.opening)));
+      for (const o of [...walls, ...solidMeshes(part.solids.filter((s) => !s.opening))]) group.add(o);
       // Those in one wall together: they are left out along with it.
       const wallOf = new Map(floors.value.find((f) => f.id === part.floor)!.design.openings.map((o) => [o.id, `${part.floor} ${o.wall}:${o.seg}`]));
       const plates = [...part.plates, ...part.doors.flatMap((d) => d.plates.filter((p) => p.leaf === undefined))];
@@ -1472,6 +1526,7 @@ function update() {
       if (leaves.length) group.add(...leaves.map((l) => l.group));
       for (const s of part.stairs) group.add(slantMesh(s.pieces, { floor: part.floor, id: s.id }));
       if (part.guards.length) group.add(slantMesh(part.guards));
+      for (const x of part.furniture) group.add(furnitureMesh(x, part.floor));
       if (part.ceilings.list.length) group.add(ceilingMesh(part.ceilings));
       if (part.cables.length) group.add(...cableMeshes(part.cables));
       building.add(group);
@@ -1787,7 +1842,8 @@ function worldOf(f: Floor): WalkWorld | null {
   const scale = effectiveScale(f);
   // One can go out of the house where there is ground, not from higher up.
   const bounds = f.id === groundFloor(ed.project!)?.id ? null : footprint({ walls: f.design.walls }).map((ring) => ring.map((p) => toMeters(p, scale)));
-  return walkWorld(part.prisms.filter((p) => p.kind === 'wall' || p.kind === 'column').flatMap((p) => p.list), openingSpots(f), part.doors, bounds);
+  const furniture = view.value.furniture ? (f.design.furniture ?? []).flatMap((x) => furniturePrisms(x, ed.lookOfFurniture(x), scale)) : [];
+  return walkWorld([...part.prisms.filter((p) => p.kind === 'wall' || p.kind === 'column').flatMap((p) => p.list), ...furniture], openingSpots(f), part.doors, bounds);
 }
 /** The floors that one gets to by the stairs of the one where one is. */
 const beside = computed(() => {
@@ -2156,10 +2212,10 @@ function onKeyDown(e: KeyboardEvent) {
   } else if (e.code === 'KeyG' && !empty.value) return void (camera.value = 'walk');
   if (key === 'escape') ed.tool === 'select' ? ed.selectSurface(null) : ed.setTool('select');
   else if (key === 'delete' || key === 'backspace') {
-    if (ed.selection?.type === 'opening' || ed.selection?.type === 'stair' || ed.selectedCut) ed.removeSelection();
+    if (ed.selection?.type === 'opening' || ed.selection?.type === 'stair' || ed.selection?.type === 'furniture' || ed.selectedCut) ed.removeSelection();
   } else if (key === 'f') zoomIn();
   else if (key === 'l') faceIt();
-  else if (key === 'v' || (key === 'c' && ed.mode !== 'wiring')) ed.setTool(KEYS[key]);
+  else if (key === 'v' || (key === 'c' && ed.mode !== 'wiring' && ed.mode !== 'furniture')) ed.setTool(KEYS[key]);
   else if (ed.mode === 'plan' && KEYS[key]) ed.setTool(KEYS[key]);
 }
 /** The tools that work here, with the same keys as on the plan. */
@@ -2184,7 +2240,7 @@ onMounted(() => {
   controls.zoomToCursor = true;
   controls.addEventListener('change', redraw);
   canvas.value!.addEventListener('webglcontextrestored', redraw);
-  watch([buildings, wirings, offsets], update, { immediate: true });
+  watch([buildings, furnishings, wirings, offsets], update, { immediate: true });
   watch(() => {
     const ground = groundFloor(ed.project!);
     return ground ? gapRings(ground) : [];
@@ -2192,7 +2248,7 @@ onMounted(() => {
   watch([() => ({ ...view.value }), wallLook], () => (dress(), dressCoats()));
   const finishes = () => JSON.stringify(floors.value.map((f) => [f.design.finishes, f.design.flooring, f.design.ceilings, f.design.ceilingLooks, f.design.ceilingSides]));
   watch([faces, finishes, () => ed.textures, () => JSON.stringify(ed.project?.settings.tiles)], coat, { immediate: true });
-  watch([faces, finishes, hover, () => ed.selectedPatch, () => ed.selectedGround, () => ed.selectedCover, () => ed.selectedSide, () => ed.selectedHatch, () => view.value.walls, () => view.value.ceilings, () => view.value.openings, () => view.value.structure, () => ed.selectedStair, () => ed.selection, work.draft, dragging, () => ed.doorTypes], mark, { immediate: true });
+  watch([faces, finishes, hover, () => ed.selectedPatch, () => ed.selectedGround, () => ed.selectedCover, () => ed.selectedSide, () => ed.selectedHatch, () => view.value.walls, () => view.value.ceilings, () => view.value.openings, () => view.value.structure, () => view.value.furniture, furnishings, () => ed.selectedStair, () => ed.selection, work.draft, dragging, () => ed.doorTypes], mark, { immediate: true });
   watch(work.tool, () => (work.point(null), setHover(null), redraw()));
   watch(cut.active, (on) => {
     setHover(null);

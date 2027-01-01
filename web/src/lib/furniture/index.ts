@@ -1,0 +1,48 @@
+import type { Furniture, FurnitureCategory, FurnitureType, FurnitureValues } from '../../types';
+import { COFFEE_TABLES } from './coffeeTable';
+import { valuesFor, type Model } from './model';
+import { SOFAS } from './sofa';
+import { TVS } from './tv';
+
+/**
+ * Furniture: a category has models, each with a shape of its own, and a model has values that can be set. What was set is
+ * kept as a type of the project (SF1, TV1, ...), as with doors and windows: all of one type are the same.
+ */
+interface Category {
+  label: string;
+  /** What the names of its types begin with. */
+  letters: string;
+  /** In the middle of a sentence. */
+  one: string;
+  /** The first one is what it starts with. */
+  models: readonly Model[];
+}
+export const CATEGORIES: Record<FurnitureCategory, Category> = {
+  sofa: { label: 'Sofa', letters: 'SF', one: 'a sofa', models: SOFAS },
+  coffeeTable: { label: 'Coffee table', letters: 'CT', one: 'a coffee table', models: COFFEE_TABLES },
+  tv: { label: 'TV', letters: 'TV', one: 'a TV', models: TVS },
+};
+export const CATEGORY_IDS = Object.keys(CATEGORIES) as FurnitureCategory[];
+export const isCategory = (x: string): x is FurnitureCategory => Object.hasOwn(CATEGORIES, x);
+const MODELS = new Map(CATEGORY_IDS.flatMap((c) => CATEGORIES[c].models).map((m) => [m.id, m]));
+export const modelById = (id: string): Model | undefined => MODELS.get(id);
+
+/** What a piece of furniture looks like. */
+export interface Look {
+  model: Model;
+  values: FurnitureValues;
+}
+export const plainLook = (category: FurnitureCategory, model = CATEGORIES[category].models[0]): Look => ({ model, values: valuesFor(model) });
+/** One whose type is gone, or not known here, is as plain as its category allows. */
+export function lookOf(item: Pick<Furniture, 'category' | 'type'>, types: FurnitureType[]): Look {
+  const type = types.find((t) => t.id === item.type);
+  const model = type && modelById(type.model);
+  return model ? { model, values: valuesFor(model, type.values) } : plainLook(isCategory(item.category) ? item.category : CATEGORY_IDS[0]);
+}
+export const categoryOf = (type: Pick<FurnitureType, 'model'>) => modelById(type.model)?.category;
+/** The first of SF1, SF2, ... that is not taken. */
+export function nextFurnitureName(category: FurnitureCategory, types: Pick<FurnitureType, 'name'>[]): string {
+  for (let n = 1; ; n++) if (!types.some((t) => t.name === CATEGORIES[category].letters + n)) return CATEGORIES[category].letters + n;
+}
+/** How high its underside is. */
+export const liftOf = (item: Pick<Furniture, 'lift'>, { model, values }: Look) => (model.lift ? item.lift ?? model.lift(values) : 0);

@@ -1,4 +1,4 @@
-import type { El, Wall, WallSeg } from '../../types';
+import type { El, Pt, Wall, WallSeg } from '../../types';
 import { isWallMounted } from '../elements';
 import type { FollowSegment } from './edit';
 import { along, clamp, lengthOf, placeFollower, usableRange } from './follow';
@@ -20,8 +20,12 @@ export interface Mount {
  * The wall an element is mounted on, or null if it stands free. It may also be inside the wall, or up to
  * half the wall's thickness in front of it: that is where it ends up when only the thickness changed.
  */
-export function findMount(el: El, segs: WallSeg[]): Mount | null {
-  if (!isWallMounted(el)) return null;
+export const findMount = (el: El, segs: WallSeg[]): Mount | null => (isWallMounted(el) ? mountAt(el, segs) : null);
+
+/** Something with a back, and the direction that it points away from it in degrees. */
+type Backed = Pt & { rot: number };
+/** The wall that the back of something is on. most: how far in front of the wall it may be, in plan units; without it, half its thickness. */
+export function mountAt(el: Backed, segs: WallSeg[], most = Infinity): Mount | null {
   const angle = (el.rot * Math.PI) / 180;
   let best: Mount | null = null;
   let bestGap = Infinity;
@@ -39,7 +43,7 @@ export function findMount(el: El, segs: WallSeg[]): Mount | null {
     if (pos < -SAME || pos > len + SAME) continue;
     const half = seg.thickness / 2;
     const gap = (y * dx - x * dy) * side - half;
-    if (gap < -2 * half - SAME || gap > half + SAME || Math.abs(gap) >= bestGap) continue;
+    if (gap < -2 * half - SAME || gap > Math.min(half, most) + SAME || Math.abs(gap) >= bestGap) continue;
     bestGap = Math.abs(gap);
     best = { seg, pos: clamp(pos, 0, len), side };
   }
@@ -47,7 +51,7 @@ export function findMount(el: El, segs: WallSeg[]): Mount | null {
 }
 
 /** The element put on the wall's face; the same object if it is there already. */
-function mount(el: El, { seg, pos, side }: Mount): El {
+function mount<T extends Backed>(el: T, { seg, pos, side }: Mount): T {
   const len = lengthOf(seg) || 1;
   const n = { x: (-(seg.b.y - seg.a.y) / len) * side, y: ((seg.b.x - seg.a.x) / len) * side };
   const c = along(seg, pos);
@@ -62,11 +66,17 @@ function mount(el: El, { seg, pos, side }: Mount): El {
  * The elements after the walls changed: mounted ones move with their wall, on the same side.
  * The others stay, and so do those whose segment was removed.
  */
-export function carryElements(elements: El[], before: Wall[], after: Wall[], follow?: FollowSegment): El[] {
+export const carryElements = (elements: El[], before: Wall[], after: Wall[], follow?: FollowSegment): El[] => carry(elements, findMount, before, after, follow);
+
+/** The same for furniture that stands with its back to a wall, or hangs there. hasBack: whether it has one; most: as above. */
+export const carryBacked = <T extends Backed>(items: T[], hasBack: (item: T) => boolean, most: number, before: Wall[], after: Wall[], follow?: FollowSegment): T[] =>
+  carry(items, (item, segs) => (hasBack(item) ? mountAt(item, segs, most) : null), before, after, follow);
+
+function carry<T extends Backed>(items: T[], mountOf: (item: T, segs: WallSeg[]) => Mount | null, before: Wall[], after: Wall[], follow?: FollowSegment): T[] {
   const segs = wallSegments(before);
   const find = placeFollower(before, after, follow);
-  return elements.map((el) => {
-    const was = findMount(el, segs);
+  return items.map((el) => {
+    const was = mountOf(el, segs);
     const at = was && find(was.seg.wall.id, was.seg.index, was.pos);
     if (!was || !at) return el;
     // Keep clear of the walls at the segment's ends, unless it was not clear of them before.

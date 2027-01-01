@@ -11,6 +11,8 @@ import { useEditor } from '../stores/editor';
 import type { DoorType, WindowType } from '../types';
 import AppAlert from './ui/AppAlert.vue';
 import ChoiceGroup from './ui/ChoiceGroup.vue';
+import { CATEGORIES, type Look as FurnitureLook } from '../lib/furniture';
+import FurniturePicture from './FurniturePicture.vue';
 import DoorPicture from './DoorPicture.vue';
 import WindowPicture from './WindowPicture.vue';
 
@@ -76,6 +78,24 @@ const windows = computed(() => {
     .map((x) => ({ ...x, glass: glassSize({ ...x.look, width: x.width, height: x.height, arch: x.type?.arch }) }))
     .sort((a, b) => Number(!!b.type) - Number(!!a.type) || names.compare(a.type?.name ?? '', b.type?.name ?? '') || b.n - a.n);
 });
+/** Furniture by type; without one, it is as plain as its category. */
+const furniture = computed(() => {
+  const found = new Map<string, { key: string; name: string; look: FurnitureLook; n: number }>();
+  for (const f of floors.value) for (const x of f.design.furniture ?? []) {
+    const type = ed.furnitureTypes.find((t) => t.id === x.type);
+    const key = type?.id ?? x.category;
+    const known = found.get(key);
+    if (known) known.n++;
+    else found.set(key, { key, name: type?.name ?? 'No type yet', look: ed.lookOfFurniture(x), n: 1 });
+  }
+  const order = Object.keys(CATEGORIES);
+  const names = new Intl.Collator(undefined, { numeric: true });
+  return [...found.values()].sort((a, b) => order.indexOf(a.look.model.category) - order.indexOf(b.look.model.category) || names.compare(a.name, b.name));
+});
+const sizeOfLook = ({ model, values }: FurnitureLook) => {
+  const { width, depth, height } = model.size(values);
+  return [width, depth, height].map(len).join(' × ');
+};
 const allGlass = computed(() => windows.value.reduce((sum, x) => sum + x.glass * x.n, 0));
 /** Walls, floors and ceilings apart, those that there are. */
 const sizesOf = (m: Material) => [{ label: 'Walls', size: m.walls }, { label: 'Floors', size: m.floors }, { label: 'Ceilings', size: m.ceilings }].filter((x) => x.size > 0);
@@ -152,6 +172,18 @@ const len = (m: number) => lengthText(m, ed.prefs.units);
       </span>
     </div>
     <dl class="values"><div><dt>All glass</dt><dd>{{ allGlass.toFixed(1) }} m²</dd></div></dl>
+  </section>
+  <section v-if="furniture.length" class="panel">
+    <h3>Furniture</h3>
+    <div v-for="x in furniture" :key="x.key" class="window-row">
+      <span class="thumb"><FurniturePicture :look="x.look" :size="[50, 40]" /></span>
+      <span>
+        <strong>{{ x.name }}</strong> · {{ x.n }} {{ x.n === 1 ? 'piece' : 'pieces' }}<br />
+        {{ sizeOfLook(x.look) }}<br />
+        <span class="hint">{{ CATEGORIES[x.look.model.category].label }}, {{ x.look.model.label.toLowerCase() }}</span>
+      </span>
+    </div>
+    <p class="hint">Width, depth and height.</p>
   </section>
   <section v-if="tiles.length" class="panel">
     <p class="hint">Pieces are cut from leftovers where they fit, with 3 mm for the saw. Floors go on to the middle of a doorway. Sides of window and door openings are not included.</p>
