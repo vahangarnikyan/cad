@@ -344,20 +344,22 @@ export interface Look {
       /** For random: another number gives another arrangement. */
       seed?: number;
     };
+    /** On a piece that cuts make: from the corner of all that is divided, not of the piece, so that it goes on across the cuts. */
+    whole?: boolean;
   };
 }
-/** What the floor of an area is covered with: the area around this point wears it, see lib/flooring. */
+/** What a floor or a ceiling is covered with: the piece around this point wears it, see lib/patches. */
 export interface Flooring extends Look {
   id: string;
   x: number;
   y: number;
 }
-/** The ceiling around this point: how far it is lowered, and what it is covered with, see lib/ceilings. */
-export interface Ceiling extends Look {
+/** The ceiling around this point: how far it is lowered, see lib/ceilings. What it is covered with is kept apart, in ceilingLooks. */
+export interface Ceiling {
   id: string;
   x: number;
   y: number;
-  /** From the slab down to the top of the ceiling, in meters; 0 for a finish on the slab itself. */
+  /** From the slab down to the top of the ceiling, in meters. */
   drop: number;
   /** Below that, when it is lowered, in meters; without it, a board. */
   thickness?: number;
@@ -384,6 +386,20 @@ export interface Finish extends Look {
   side: 1 | -1;
   /** Distance from the segment's start, in plan units. */
   pos: number;
+  /** Above the floor, in meters, for a piece of a face that is cut. */
+  height?: number;
+}
+/** Divides one side of a wall for its finishes, and nothing else: see lib/walls/patches. It goes through this place. */
+export interface WallCut {
+  id: string;
+  wall: string;
+  seg: number;
+  side: 1 | -1;
+  pos: number;
+  /** In meters. */
+  height: number;
+  /** along: level, from side to side; up: upright. */
+  dir: 'along' | 'up';
 }
 
 /**
@@ -435,6 +451,11 @@ export interface FloorDesign {
   dimensions?: Dimension[];
   finishes?: Finish[];
   flooring?: Flooring[];
+  ceilingLooks?: Flooring[];
+  /** These only divide finishes; see lib/patches. Without any list, the project is from before there were cuts. */
+  floorCuts?: Separator[];
+  ceilingCuts?: Separator[];
+  wallCuts?: WallCut[];
   shafts?: Shaft[];
   stairs?: Stair[];
   elements: El[];

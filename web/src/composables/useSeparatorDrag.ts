@@ -2,14 +2,14 @@ import { computed, type Ref } from 'vue';
 import { dist } from '../lib/geometry';
 import { carryDimensions } from '../lib/dimensions';
 import { dragPoint, snapSeparator } from '../lib/walls/separators';
-import { SEPARATORS, useEditor, type SeparatorKind } from '../stores/editor';
+import { SEPARATORS, useEditor, type LineKind } from '../stores/editor';
 import type { Dimension, Pt, Separator, Wall } from '../types';
 
 /**
  * Dragging the points of the selected separator. They snap to walls, to other separators and square to their neighbours.
  * reach: snap distance in plan units. more: what else to snap to, as walls.
  */
-export function useSeparatorDrag(o: { kind: SeparatorKind; reach: Ref<number>; more: () => Wall[] }) {
+export function useSeparatorDrag(o: { kind: LineKind; reach: Ref<number>; more: () => Wall[] }) {
   const ed = useEditor();
   const list = SEPARATORS[o.kind];
   let session: { id: string; idx: number; from: { clientX: number; clientY: number }; before: Separator[]; dimensions?: Dimension[] | false; started: boolean } | null = null;

@@ -147,11 +147,12 @@ describe('an editable project', () => {
     expect(ed.ceilings).toHaveLength(2);
     ed.setCeilingThickness(ed.ceilings[0], 0.05);
     expect(ed.ceilings.map((c) => [c.drop, c.thickness])).toEqual([[0.3, 0.05], [0.3, 0.012]]);
-    ed.setCeilingLook(ed.ceilings, { color: '#ffffff' });
+    ed.setCeilingLook(ed.coversOf(ed.floor!), { color: '#ffffff' });
     expect(ed.ceilings.map((c) => c.thickness)).toEqual([0.05, 0.012]);
     expect([...ed.ceilingLooksOf(ed.floor!).values()].map((l) => l.color)).toEqual(['#ffffff', '#ffffff']);
     ed.setCeilingDrop(ed.ceilings[0], 0);
-    expect(ed.design!.ceilings!.map((c) => [c.drop, c.color])).toContainEqual([0, '#ffffff']);
+    expect(ed.ceilings.map((c) => c.drop).sort()).toEqual([0, 0.3]);
+    expect([...ed.ceilingLooksOf(ed.floor!).values()].map((l) => l.color)).toEqual(['#ffffff', '#ffffff']);
   });
   it('keeps the finish of an upright face of the ceiling when its separator is dragged, until the face is gone', async () => {
     editable = true;
@@ -329,13 +330,14 @@ describe('the floor of an area selected in 3D', () => {
     await ed.load('p');
     ed.setSpace(true);
     ed.mutate((d) => (d.walls = [{ id: 'o', points: [{ x: 0, y: 0 }, { x: 600, y: 0 }, { x: 600, y: 300 }, { x: 0, y: 300 }, { x: 0, y: 0 }], thickness: [10, 10, 10, 10] }]));
-    ed.selectSurface({ type: 'area', floor: 'f', key: ed.areas[0].key });
+    ed.selectSurface({ type: 'ground', floor: 'f', key: ed.floorPatchesOf(ed.floor!)[0].key });
     return ed;
   };
-  const worn = (ed: ReturnType<typeof useEditor>) => ed.areas.map((a) => ed.flooringOf(ed.floor!).get(a.key)?.color);
+  const floors = (ed: ReturnType<typeof useEditor>) => ed.floorPatchesOf(ed.floor!);
+  const worn = (ed: ReturnType<typeof useEditor>) => floors(ed).map((a) => ed.flooringOf(ed.floor!).get(a.key)?.color);
   it('stays with undo and in the other step, and goes on a click beside it', async () => {
     const ed = await open();
-    ed.setFlooring([ed.selectedArea!], { color: '#f00' });
+    ed.setFlooring([ed.selectedGround!], { color: '#f00' });
     expect(worn(ed)).toEqual(['#f00']);
     ed.setMode('wiring');
     ed.undo();
@@ -346,18 +348,18 @@ describe('the floor of an area selected in 3D', () => {
   it('takes no finish as a shaft, and has its old ones back as a room', async () => {
     const ed = await open();
     const walls = () => ed.finishesOf(ed.floor!).size;
-    const inside = () => ed.facesOf(ed.floor!).filter((f) => f.area);
-    ed.setFlooring(ed.areas, { color: '#f00' });
-    ed.setFinish(ed.facesOf(ed.floor!), { color: '#0f0' });
+    const inside = () => ed.wallPatchesOf(ed.floor!).filter((p) => p.face.area);
+    ed.setFlooring(floors(ed), { color: '#f00' });
+    ed.setFinish(ed.wallPatchesOf(ed.floor!), { color: '#0f0' });
     const all = walls();
     ed.setShaft(ed.selectedArea!, true);
     expect([ed.selectedArea?.name, worn(ed), walls()]).toEqual(['Hall', [undefined], all - inside().length]);
     const before = JSON.stringify(ed.design);
-    ed.setFlooring(ed.areas, { color: '#00f' });
+    ed.setFlooring(floors(ed), { color: '#00f' });
     ed.setFinish(inside(), { color: '#00f' });
     expect(JSON.stringify(ed.design)).toBe(before);
     // The outside of its walls is still painted, without losing what is hidden.
-    ed.setFinish(ed.facesOf(ed.floor!).filter((f) => !f.area), { color: '#00f' });
+    ed.setFinish(ed.wallPatchesOf(ed.floor!).filter((p) => !p.face.area), { color: '#00f' });
     ed.setShaft(ed.selectedArea!, false);
     expect([ed.selectedArea?.name, worn(ed), walls()]).toEqual(['Hall', ['#f00'], all]);
     ed.undo();
@@ -373,9 +375,13 @@ describe('the floor of an area selected in 3D', () => {
   });
   it('keeps its finish when it is divided, also by a drag, and undo brings it back', async () => {
     const ed = await open();
-    ed.setFlooring(ed.areas, { color: '#f00' });
+    ed.setFlooring(floors(ed), { color: '#f00' });
     ed.addSeparatorPiece({ x: 200, y: 0 }, { x: 200, y: 300 });
-    expect(worn(ed)).toEqual(['#f00', '#f00']);
+    // A separator makes two areas, with one floor.
+    expect([ed.areas.length, worn(ed)]).toEqual([2, ['#f00']]);
+    ed.undo();
+    ed.addSeparatorPiece({ x: 200, y: 0 }, { x: 200, y: 300 }, 'floorCut');
+    expect([ed.areas.length, worn(ed)]).toEqual([1, ['#f00', '#f00']]);
     ed.undo();
     expect([ed.design!.flooring!.length, worn(ed)]).toEqual([1, ['#f00']]);
     ed.beginGesture();

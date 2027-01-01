@@ -60,7 +60,7 @@ describe("a user's textures", () => {
     expect((await p.get(`/api/projects/${p.project}`)).data.assets).toMatchObject([{ id: used.id }]);
     expect((await p.get(`/uploads/${used.file}`)).statusCode).toBe(200);
   });
-  it.each(['flooring', 'ceilings', 'ceilingSides'])('stay on floors and ceilings as well (%s)', async (list) => {
+  it.each(['flooring', 'ceilings', 'ceilingLooks', 'ceilingSides'])('stay on floors and ceilings as well (%s)', async (list) => {
     const p = await subscriber();
     const { data } = await upload(p);
     await p.patch(`/api/floors/${p.floor}`, { design: { [list]: [{ id: 'f', x: 1, y: 1, texture: { asset: data.id } }] } });

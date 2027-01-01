@@ -1,4 +1,4 @@
-import { ClipType, FillRule, PolyTree64, area as signedArea, booleanOpWithPolyTree, type Path64, type Paths64, type PolyPath64 } from 'clipper2-ts';
+import { ClipType, EndType, FillRule, JoinType, PolyTree64, area as signedArea, booleanOpWithPolyTree, inflatePaths, type Path64, type Paths64, type PolyPath64 } from 'clipper2-ts';
 import type { Pt } from '../types';
 
 /** Shapes on the plan, and what is left of them when others are taken away. All in plan units. */
@@ -46,6 +46,11 @@ export const region = (outline: Pt[]): Region => ({ outline, holes: [] });
 export function without(regions: Region[], others: Region[]): Region[] {
   const near = others.filter((o) => mayMeet(regions, [o]));
   return near.length ? regionsOf(ClipType.Difference, regions.flatMap(pathsOf), near.flatMap(pathsOf)) : regions;
+}
+/** All in one, with gaps closed that are narrower than twice this, in plan units. */
+export function fuse(regions: Region[], gap: number): Region[] {
+  const grow = (paths: Paths64, by: number) => inflatePaths(paths, by * STEPS, JoinType.Miter, EndType.Polygon);
+  return regions.length ? regionsOf(ClipType.Union, grow(grow(regions.flatMap(pathsOf), gap), -gap), null) : [];
 }
 /** What both have. */
 export const common = (regions: Region[], others: Region[]): Region[] => (mayMeet(regions, others) ? regionsOf(ClipType.Intersection, regions.flatMap(pathsOf), others.flatMap(pathsOf)) : []);

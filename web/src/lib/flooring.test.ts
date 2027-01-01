@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Floor, Flooring, Look, Opening, Separator, Wall } from '../types';
 import { areaAt, findAreas, type Area } from './areas';
 import { carryFlooring, carryShafts, flooringOn, groundsOf, hitGround, inFrame, perimeterOf, rimOf, withFlooring } from './flooring';
+import { wholePatch } from './walls/patches';
 import { TILE_DEFAULTS, layFloor, materialsOf } from './tiles';
 
 /** 1 plan unit is 1 cm, walls are 20 thick. */
@@ -110,7 +111,7 @@ describe('tiles on a floor', () => {
     const face = { key: 'w', area: null, a: { x: 0, y: 0 }, b: { x: 80, y: 0 }, normal: { x: 0, y: 1 }, segs: [], openings: [], tops: [{ from: 0, to: 80, top: 0.3 }] };
     const finish = { texture: { ...placed } };
     const setups = { x: { ...TILE_DEFAULTS, reserve: 0 } };
-    const [line, ...more] = materialsOf([{ floor: { ...wide, ceiling_height: 0.3 } as Floor, face, finish }, { floor: wide, ground: grounds(wide)[0], finish }], setups, () => 0.5);
+    const [line, ...more] = materialsOf([{ floor: { ...wide, ceiling_height: 0.3 } as Floor, patch: wholePatch(face, 0.01), finish }, { floor: wide, ground: grounds(wide)[0], finish }], setups, () => 0.5);
     expect(more).toEqual([]);
     expect(line.count).toMatchObject({ whole: 11, cut: 2, tiles: 12 });
     expect([+line.walls.toFixed(2), +line.floors.toFixed(2)]).toEqual([0.24, 1.86]);

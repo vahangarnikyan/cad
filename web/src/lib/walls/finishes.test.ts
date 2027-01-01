@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import type { Finish, Floor, Wall } from '../../types';
+import type { Finish, Floor, Look, Wall } from '../../types';
 import { findAreas } from '../areas';
 import { panelPoints, rimPanels, startsLeft, texturePoint } from '../space/coats';
 import { splitWall } from './edit';
 import { editWalls } from './ties';
 import { wallFaces, type Face } from './faces';
-import { carryFinishes, finishesOn, placeOn, withFinish } from './finishes';
+import * as on from './finishes';
+import { wholePatch } from './patches';
 
 /** 1 plan unit is 1 cm, walls are 20 thick. */
 const wall = (id: string, ...c: number[]): Wall => {
@@ -20,6 +21,12 @@ const facesOf = (...walls: Wall[]) => {
   return wallFaces(f, findAreas(f.design, 0.01));
 };
 const face = (faces: Face[], area: string | null, x: number, y: number) => faces.find((f) => (f.area?.name ?? null) === area && f.normal.x * x + f.normal.y * y > 0.99)!;
+/** Faces in one piece each. */
+const whole = (faces: Face[]) => faces.map((f) => wholePatch(f, 0.01));
+const finishesOn = (faces: Face[], finishes: Finish[]) => on.finishesOn(whole(faces), finishes);
+const withFinish = (finishes: Finish[], faces: Face[], these: Face[], look: Look | null) => on.withFinish(finishes, whole(faces), whole(these), look);
+const placeOn = (face: Face) => on.placeOn(wholePatch(face, 0.01));
+const { carryFinishes } = on;
 const red = { color: '#f00' };
 const seen = (faces: Face[], finishes: Finish[]) => [...finishesOn(faces, finishes)].map(([key, f]) => [faces.find((x) => x.key === key)!.area?.name ?? 'outside', f.color]);
 
@@ -27,8 +34,8 @@ describe('finishes', () => {
   it('are on one face only: not on its back, nor on the next room', () => {
     const faces = facesOf(outline, middle);
     for (const f of faces) {
-      const on = finishesOn(faces, withFinish([], faces, [f], red));
-      expect([...on.keys()]).toEqual([f.key]);
+      const worn = finishesOn(faces, withFinish([], faces, [f], red));
+      expect([...worn.keys()]).toEqual([f.key]);
     }
   });
   it('are replaced and removed, and leave others alone', () => {
@@ -54,10 +61,10 @@ describe('finishes', () => {
     expect(seen(facesOf(outline, back), carryFinishes(list, [middle], [back], (id, idx) => ({ id, idx, flipped: true })))).toEqual([['B', '#f00']]);
     // Cut in two at a point on it; the finish is on the second half.
     const bent = { ...middle, points: [middle.points[0], { x: 300, y: 100 }, middle.points[1]], thickness: [20, 20] };
-    const whole = facesOf(outline, bent);
+    const before = facesOf(outline, bent);
     const { walls, follow } = editWalls([outline, bent], splitWall('m', 1));
     expect(walls).toHaveLength(3);
-    expect(seen(facesOf(...walls), carryFinishes(withFinish([], whole, [face(whole, 'B', 1, 0)], red), [outline, bent], walls, follow))).toEqual([['B', '#f00']]);
+    expect(seen(facesOf(...walls), carryFinishes(withFinish([], before, [face(before, 'B', 1, 0)], red), [outline, bent], walls, follow))).toEqual([['B', '#f00']]);
   });
   it('go with a segment that is removed', () => {
     const faces = facesOf(outline, middle);

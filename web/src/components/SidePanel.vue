@@ -16,6 +16,8 @@ import { groundFloor, linedUp, risersOf, sourceThrough, supplyFloor } from '../l
 import { ROLE_LABEL, cableCores, groupOf, switchRole } from '../lib/switches';
 import DeleteFloorDialog from './DeleteFloorDialog.vue';
 import { perimeterOf } from '../lib/flooring';
+import { startsLeft } from '../lib/space/coats';
+import { panelSize } from '../lib/space/faces';
 import FacePaint from './FacePaint.vue';
 import HatchPanel from './HatchPanel.vue';
 import LengthInput from './LengthInput.vue';
@@ -196,6 +198,25 @@ function setWallThickness(meters: number | null, whole: boolean) {
 }
 /** The wall face that was clicked in 3D. */
 const selFace = computed(() => ed.selectedFace);
+const selPatch = computed(() => ed.selectedPatch);
+/** A cut of a wall, with how far it is from both edges of the piece that it divides; or one of a floor or a ceiling, with its length. All in meters. */
+const selCut = computed(() => {
+  const cut = ed.selectedCut;
+  if (!cut) return null;
+  if (cut.type !== 'wallCut') return { on: cut.type === 'floorCut' ? 'floor' : 'ceiling', length: cut.line.points.reduce((sum, p, i, all) => (i ? sum + dist(all[i - 1], p) : 0), 0) * scale.value };
+  const { cut: { dir, id }, at, within: w, face } = cut.line;
+  const flat = dir === 'along';
+  const ends: { label: string; value: number; to: (m: number) => number }[] = [
+    { label: flat ? 'From below' : 'From the left', value: at - (flat ? w.bottom : w.from), to: (m) => (flat ? w.bottom : w.from) + m },
+    { label: flat ? 'From above' : 'From the right', value: (flat ? w.top : w.to) - at, to: (m) => (flat ? w.top : w.to) - m },
+  ];
+  // As seen from in front of the wall.
+  if (!flat && !startsLeft(face)) {
+    [ends[0].label, ends[1].label] = [ends[1].label, ends[0].label];
+    ends.reverse();
+  }
+  return { on: 'wall', id, flat, height: at, ends };
+});
 const faceInfo = computed(() => {
   const face = selFace.value;
   if (!face) return null;
@@ -446,8 +467,16 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         <ChoiceGroup caption label="This side is in a" :options="AREA_KINDS" :model-value="true" :disabled="ed.readOnly" @update:model-value="ed.setShaft(selFace.area, $event)" />
         <p class="hint">{{ SHAFT_HINT }}</p>
       </template>
-      <FacePaint v-else :key="selFace.key" :face="selFace" />
-      <h3>Size</h3>
+      <FacePaint v-else-if="selPatch" :key="selPatch.key" :patch="selPatch" />
+      <template v-if="selPatch?.divided">
+        <h3>This piece</h3>
+        <dl class="values">
+          <div><dt>Length</dt><dd>{{ len(selPatch.length, !!floor.scale) }}</dd></div>
+          <div><dt>Height</dt><dd>{{ len(selPatch.height) }}</dd></div>
+          <div><dt>Surface</dt><dd>{{ sizeText(selPatch.panels.reduce((sum, p) => sum + panelSize(p), 0), floor) }}</dd></div>
+        </dl>
+      </template>
+      <h3>{{ selPatch?.divided ? 'Whole wall face' : 'Size' }}</h3>
       <dl class="values">
         <div><dt>Area</dt><dd>{{ selFace.area?.name ?? 'Outside' }}</dd></div>
         <div><dt>Floor</dt><dd>{{ floor.name }}</dd></div>
@@ -482,6 +511,32 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         <div><dt>Surface</dt><dd>{{ sizeText(selSide.length * selSide.height, floor) }}</dd></div>
       </dl>
       <div class="buttons"><button type="button" class="btn small" @click="ed.selection = { type: 'ceiling', id: selSide.side.part }">Select its ceiling</button></div>
+    </section>
+    <section v-else-if="selCut" class="panel">
+      <h3>Cut of a {{ selCut.on }}</h3>
+      <template v-if="selCut.ends">
+        <div class="two"><LengthInput v-for="e in selCut.ends" :key="`${selCut.id} ${e.label}`" :label="e.label" :value="e.value" :min="0.01" :step="0.01" @change="(m) => m !== null && ed.moveWallCut(e.to(m))" /></div>
+        <dl v-if="selCut.flat" class="values"><div><dt>Above the floor</dt><dd>{{ len(selCut.height) }}</dd></div></dl>
+      </template>
+      <dl v-else class="values"><div><dt>Length</dt><dd>{{ len(selCut.length!, !!floor.scale) }}</dd></div></dl>
+      <p class="hint">Only divides the finish of this {{ selCut.on }}: each piece can have its own color or texture. Drag {{ selCut.ends ? 'it' : 'its points' }} to change it.</p>
+      <div class="buttons"><button type="button" class="btn small quiet danger" @click="ed.removeSelection()">Delete</button></div>
+    </section>
+    <section v-else-if="ed.selection?.type === 'ground' && ed.selectedGround && !selArea" class="panel">
+      <h3>Floor · {{ ed.selectedGround.name }}</h3>
+      <FacePaint :key="ed.selectedGround.key" :ground="ed.selectedGround" />
+      <h3>Size</h3>
+      <dl class="values"><div><dt>Surface</dt><dd>{{ sizeText(ed.selectedGround.size, floor) }}</dd></div></dl>
+    </section>
+    <section v-else-if="ed.selection?.type === 'cover' && ed.selectedCover && !selCeiling" class="panel">
+      <h3>Ceiling · {{ ed.selectedCover.name }}</h3>
+      <FacePaint :key="ed.selectedCover.key" :ceiling="ed.selectedCover" />
+      <h3>Size</h3>
+      <dl class="values">
+        <div><dt>Height under it</dt><dd>{{ len(ed.selectedCover.level) }}</dd></div>
+        <div><dt>Surface</dt><dd>{{ sizeText(ed.selectedCover.laid.size, floor) }}</dd></div>
+      </dl>
+      <p class="hint">To change its height, select one of its parts in 2D.</p>
     </section>
     <fieldset v-else class="edits" :disabled="ed.readOnly">
     <!-- selection -->
@@ -588,7 +643,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         <template v-if="separated.divides"><div v-for="a in separated.areas" :key="a.key"><dt>{{ a.name }}</dt><dd>{{ sizeText(a.size, floor) }}</dd></div></template>
         <div><dt>Length</dt><dd>{{ len(separatorLength, !!floor.scale) }}</dd></div>
       </dl>
-      <p class="hint">Only divides areas. Cables, sockets and doors ignore it. Drag its points to change it.</p>
+      <p class="hint">Only divides areas. Cables, sockets, doors and finishes ignore it. To give parts of a floor or a wall another finish, cut them in 3D. Drag its points to change it.</p>
       <div class="buttons"><button type="button" class="btn small quiet danger" @click="ed.removeSelection()">Delete</button></div>
     </section>
 
@@ -651,7 +706,8 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         <div><dt>Surface</dt><dd>{{ sizeText(selCeiling.laid.size, floor) }}</dd></div>
       </dl>
       <p class="hint how">0 for no lowered ceiling. To give a part of the room another height, divide it with a separator first.</p>
-      <FacePaint :key="selCeiling.key" :ceiling="selCeiling" />
+      <FacePaint v-if="ed.selectedCover" :key="ed.selectedCover.key" :ceiling="ed.selectedCover" />
+      <p v-if="ed.selectedCover && ed.selectedCover.parts.length > 1" class="hint">The finish goes on over all ceilings beside it at this height. To divide it, cut it in 3D.</p>
     </section>
 
     <section v-else-if="ed.selectedHatch" class="panel">
@@ -665,7 +721,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         <template v-if="ceilingSeparated.divides"><div v-for="c in ceilingSeparated.areas" :key="c.key"><dt>{{ c.name }}</dt><dd>{{ levelText(c) }}</dd></div></template>
         <div><dt>Length</dt><dd>{{ len(separatorLength, !!floor.scale) }}</dd></div>
       </dl>
-      <p class="hint">Only divides the ceiling, not the room. Drag its points to change it.</p>
+      <p class="hint">Only divides the ceiling into heights, not the room. To give parts of it another finish, cut it in 3D. Drag its points to change it.</p>
       <div class="buttons"><button type="button" class="btn small quiet danger" @click="ed.removeSelection()">Delete</button></div>
     </section>
 
@@ -688,7 +744,11 @@ const LAYERS: [keyof typeof ed.view, string][] = [
       <template v-if="selArea">
         <ChoiceGroup caption label="Used as" :options="AREA_KINDS" :model-value="selArea.shaft" :disabled="ed.readOnly" @update:model-value="ed.setShaft(selArea, $event)" />
         <p v-if="selArea.shaft" class="hint">{{ SHAFT_HINT }}</p>
-        <FacePaint v-else :key="selArea.key" :area="selArea" />
+        <template v-else-if="ed.selectedGround">
+          <FacePaint :key="ed.selectedGround.key" :ground="ed.selectedGround" />
+          <p v-if="ed.selectedGround.areas.length > 1" class="hint">The finish goes on over {{ ed.selectedGround.areas.map((a) => a.name).join(', ') }}. To divide it, cut the floor in 3D.</p>
+          <dl v-if="ed.selectedGround.divided" class="values"><div><dt>Surface of this piece</dt><dd>{{ sizeText(ed.selectedGround.size, floor) }}</dd></div></dl>
+        </template>
         <h3>Size</h3>
         <dl class="values">
           <div v-if="selArea.labels.length"><dt>Area</dt><dd>{{ selArea.name }}</dd></div>

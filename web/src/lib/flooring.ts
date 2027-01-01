@@ -20,10 +20,14 @@ export interface Laid {
   size: number;
   /** Where a pattern goes, and the rectangle around the area that way, without the doorways. */
   frame: Frame;
+  /** That of all that it is a piece of, when cuts divide it. */
+  whole?: Frame;
 }
-/** The floor of an area as it is laid: with the half of each doorway that is on its side. */
-export interface Ground extends Laid {
-  area: Area;
+/** The same for a texture: some go on from piece to piece. */
+export const laidFor = <T extends Laid>(laid: T, { texture }: Look): T => (texture?.whole && laid.whole ? { ...laid, frame: laid.whole } : laid);
+/** The floor of an area, or of a piece of it, as it is laid: with the half of each doorway that is on its side. */
+export interface Ground<A extends Area = Area> extends Laid {
+  area: A;
 }
 export interface Frame {
   scale: number;
@@ -67,8 +71,8 @@ export const fromBelow = ({ right, from, ...f }: Frame): Frame => ({ ...f, right
 /** Where a point of the plan is in a frame: to the right and up from its lower left corner, in meters. */
 export const inFrame = ({ scale, right, up, from }: Frame, p: Pt): Pt => ({ x: dot(p, right) * scale - from.x, y: dot(p, up) * scale - from.y });
 
-/** The floors of all areas. areas: those of the floor. gaps: the openings for stairs in it, on the plan. */
-export function groundsOf(floor: Floor, areas: Area[], gaps: Region[] = []): Ground[] {
+/** The floors of all areas, or of the pieces that they are in. areas: those of the floor. gaps: the openings for stairs in it, on the plan. */
+export function groundsOf<A extends Area & { whole?: AreaShape }>(floor: Floor, areas: A[], gaps: Region[] = []): Ground<A>[] {
   const scale = effectiveScale(floor);
   const doorways = new Map<Area, Path64[]>();
   for (const { opening, seg, a, b, mid } of placeOpenings(floor.design.openings, floor.design.walls)) {
@@ -86,7 +90,7 @@ export function groundsOf(floor: Floor, areas: Area[], gaps: Region[] = []): Gro
   return areas.map((area) => {
     const regions = without(regionsOf(ClipType.Union, [...pathsOf(area), ...(doorways.get(area) ?? [])], null), gaps);
     const size = areaPaths(regions.flatMap(pathsOf)) * (scale / STEPS) ** 2;
-    return { area, regions, size, frame: frameOf(area, scale) };
+    return { area, regions, size, frame: frameOf(area, scale), ...(area.whole && { whole: frameOf(area.whole, scale) }) };
   });
 }
 
@@ -159,11 +163,12 @@ export function wornBy<T extends Pt>(areas: (AreaShape & { key: string })[], lis
   }
   return out;
 }
-/** The finish of each area, by its key. */
-export const flooringOn = (areas: Area[], list: Flooring[]) => wornBy(areas, list);
+type Piece = AreaShape & { key: string };
+/** The finish of each area or piece, by its key. */
+export const flooringOn = (areas: Piece[], list: Flooring[]) => wornBy(areas, list);
 export const textureCopy = (texture: NonNullable<Look['texture']>) => ({ ...texture });
 /** The finishes with these areas done in another way, or in none. areas: all of the floor. */
-export function withFlooring(list: Flooring[], areas: Area[], on: Area[], look: Look | null): Flooring[] {
+export function withFlooring(list: Flooring[], areas: Piece[], on: Piece[], look: Look | null): Flooring[] {
   const seen = new Set([...flooringOn(areas, list)].filter(([key]) => !on.some((a) => a.key === key)).map(([, f]) => f));
   const added = look ? on.map(({ at }): Flooring => ({ id: uid(), x: at.x, y: at.y, ...(look.color && { color: look.color }), ...(look.texture && { texture: textureCopy(look.texture) }) })) : [];
   // Those in no area wait for their walls to be closed again.

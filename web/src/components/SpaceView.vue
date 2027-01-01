@@ -3,7 +3,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
-import { hitGround, inFrame, reachOf, rimOf, withinRect, type Ground, type Laid } from '../lib/flooring';
+import { hitGround, inFrame, laidFor, reachOf, rimOf, withinRect, type Laid } from '../lib/flooring';
 import type { Hatch } from '../lib/hatches';
 import { isInside, ringsOf, type Region } from '../lib/regions';
 import { DEFAULT_SLAB, floorAbove } from '../lib/floors';
@@ -13,7 +13,7 @@ import { spaceCables, type SpaceCable } from '../lib/space/cables';
 import { elementSolids } from '../lib/space/elements';
 import { floorOffset, toMeters, type Plate, type Prism, type Solid, type SpaceLayer } from '../lib/space/place';
 import { panelPoints, rimPanels, rowPanels, startsLeft, texturePoint, withJoints, type Side } from '../lib/space/coats';
-import { facePanels, footOf, heightOf, hitFace, type Panel } from '../lib/space/faces';
+import { footOf, heightOf, hitFace, type Panel } from '../lib/space/faces';
 import { slabPrisms } from '../lib/space/slabs';
 import { leafPose, type LeafMove } from '../lib/space/leaves';
 import { gapsBeside, hitOpening, openingSpots, wallPoint, type Edge, type OpeningSpot } from '../lib/space/openings';
@@ -21,7 +21,10 @@ import { beamPrisms, columnPrisms, doorParts, openingSolids, wallArches, wallPri
 import { underArch } from '../lib/arch';
 import { doorTypeOf } from '../lib/doors';
 import { lengthText } from '../lib/units';
+import { projectOnSegment } from '../lib/geometry';
+import { useCutInSpace, type CutSurface } from '../composables/useCutInSpace';
 import { useOpeningInSpace, type Draft, type Sight } from '../composables/useOpeningInSpace';
+import { useSeparatorDrag } from '../composables/useSeparatorDrag';
 import { canCount, tileGrid } from '../lib/patterns';
 import { JOINT_COLOR, tileSize } from '../lib/tiles';
 import { effectiveScale } from '../lib/wiring';
@@ -30,6 +33,9 @@ import { EYE, beforeDoor, doorsNear, freeNear, gapBarriers, levelAt, shifted, st
 import { guardPieces, stairPieces, trianglesOf, type Slant } from '../lib/space/stairs';
 import { guardEdges, openEdges } from '../lib/stairs';
 import type { Face } from '../lib/walls/faces';
+import { layingOf, type CutLine } from '../lib/walls/patches';
+import { asWalls } from '../lib/walls/separators';
+import { columnsAsWalls } from '../lib/structure';
 import { useEditor, type Tool } from '../stores/editor';
 import type { Floor, Look, Pt, Pt3, TileSetup } from '../types';
 import { cutWalls, roomPoints, wallKey, wallsInFront, type Eye } from '../lib/space/cutaway';
@@ -406,16 +412,16 @@ function cableMeshes(cables: SpaceCable[]) {
 
 // ---- wall faces and floors: pointing at one lights it up, a click selects it
 interface Spot {
-  type: 'face' | 'area' | 'ceiling' | 'ceilingSide' | 'hatch' | 'opening' | 'stair';
+  type: 'face' | 'ground' | 'cover' | 'ceilingSide' | 'hatch' | 'opening' | 'stair';
   floor: string;
   key: string;
 }
 const hover = shallowRef<Spot | null>(null);
-/** Every face on the floors that are shown, with its panels, and the floors of their areas. */
+/** Every piece of a wall, a floor or a ceiling on the floors that are shown. */
 const faces = computed(() =>
   floors.value.map((f) => {
     const scale = effectiveScale(f);
-    return { floor: f.id, scale, at: offsets.value.get(f.id)!, list: ed.facesOf(f).map((face) => ({ face, panels: facePanels(face, scale) })), grounds: ed.groundsIn(f), ceilings: ed.ceilingsOf(f).filter((c) => !c.shaft), hatches: ed.hatchesOf(f), openings: openingSpots(f) };
+    return { floor: f.id, scale, at: offsets.value.get(f.id)!, faces: ed.facesOf(f), list: ed.wallPatchesOf(f), areas: ed.areasOf(f), grounds: ed.groundsIn(f), ceilings: ed.ceilingsOf(f).filter((c) => !c.shaft), covers: ed.coversOf(f), hatches: ed.hatchesOf(f), openings: openingSpots(f) };
   }),
 );
 
@@ -590,17 +596,17 @@ function coat() {
     for (const ground of on.grounds) {
       const finish = flooring.get(ground.area.key);
       const paint = finish && paintOf(finish, 'floor');
-      if (paint) put(groundCoat(on, ground, laidOut(finish), COAT), paint);
+      if (paint) put(groundCoat(on, laidFor(ground, finish), laidOut(finish), COAT), paint);
     }
     for (const { leaf, level, color } of on.hatches) {
       const paint = color && paintOf({ color }, 'ceiling');
       if (paint) put(turned(groundSheet(on, leaf, level - COAT)), paint);
     }
-    for (const { key, covered, level, steps } of on.ceilings) {
+    for (const { key, covered, level, steps } of on.covers) {
       const edges = edgesAt(steps, on.scale);
       const flat = looks.get(key);
       const paint = flat && paintOf(flat, 'ceiling');
-      if (paint && covered.regions.length) put(turned(groundCoat(on, { ...covered, regions: [...covered.regions, ...[...edges.values()].map((x) => x.strip)] }, laidOut(flat), level - COAT)), paint);
+      if (paint && covered.regions.length) put(turned(groundCoat(on, { ...laidFor(covered, flat), regions: [...covered.regions, ...[...edges.values()].map((x) => x.strip)] }, laidOut(flat), level - COAT)), paint);
       for (const s of steps) {
         const finish = s.own ?? flat;
         const paint = finish && paintOf(finish, 'ceiling');
@@ -609,10 +615,12 @@ function coat() {
         put(faceCoat({ ...on, at: { ...on.at, z: on.at.z + s.bottom } }, s, [panel], laidOut(finish), length, height, edges.get(s.key)!.grow), paint);
       }
     }
-    for (const { face, panels } of on.list) {
-      const finish = finishes.get(face.key);
+    for (const patch of on.list) {
+      const finish = finishes.get(patch.key);
       const paint = finish && paintOf(finish, 'wall');
-      if (paint) put(faceCoat(on, face, panels, laidOut(finish), Math.hypot(face.b.x - face.a.x, face.b.y - face.a.y) * on.scale, heightOf(face)), paint, `${on.floor} ${wallKey(face.segs[0])}`);
+      if (!paint) continue;
+      const { side, panels, length, height, bottom } = layingOf(patch, finish.texture?.whole, on.scale);
+      put(faceCoat({ ...on, at: { ...on.at, z: on.at.z + bottom } }, side, panels, laidOut(finish), length, height), paint, `${on.floor} ${wallKey(patch.face.segs[0])}`);
     }
   }
   // Every other size or joint makes a new picture: the old ones go.
@@ -642,6 +650,8 @@ function aim(e: { clientX: number; clientY: number }): Sight {
   const r = canvas.value!.getBoundingClientRect();
   ray.far = Infinity;
   ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2), cameraOf());
+  // What is left out in front is not there for the pointer either.
+  ray.near = sliced ? cameraOf().near / ray.ray.direction.dot(cameraOf().getWorldDirection(new THREE.Vector3())) : 0;
   const { origin: o, direction: d } = ray.ray;
   return { eye: { x: o.x, y: o.z, z: o.y }, way: { x: d.x, y: d.z, z: d.y } };
 }
@@ -661,15 +671,17 @@ const solidParts = (openings: boolean): THREE.Object3D[] => [
 /** The walls that are left out now, with their floor. */
 let hidden = new Set<string>();
 const isHidden = (floor: string, seg: Parameters<typeof wallKey>[0]) => hidden.has(`${floor} ${wallKey(seg)}`);
-const cuts = computed(() => faces.value.map(({ floor, at, list }) => ({ floor, at, walls: cutWalls(floors.value.find((f) => f.id === floor)!, list.map((x) => x.face)) })));
+const cuts = computed(() => faces.value.map((on) => ({ floor: on.floor, at: on.at, walls: cutWalls(floors.value.find((f) => f.id === on.floor)!, on.faces) })));
 /** The room in the middle of the view. While the view is turned it stays the same one, so that walls do not come and go. */
 let room: { floor: string; key: string } | null = null;
 const findRoom = () => findRoomFrom(cameraOf().position, cameraOf().getWorldDirection(new THREE.Vector3()));
 function findRoomFrom(eye: THREE.Vector3, way: THREE.Vector3) {
   let nearest = Infinity;
-  for (const { floor, at, grounds } of faces.value) for (const g of grounds) {
+  for (const { floor, at, scale, areas, grounds } of faces.value) for (const g of grounds) {
     const t = hitGround(g, { x: eye.x - at.x, y: eye.z - at.y, z: eye.y - at.z }, { x: way.x, y: way.z, z: way.y });
-    if (t !== null && t < nearest) [room, nearest] = [{ floor, key: g.area.key }, t];
+    if (t === null || t >= nearest) continue;
+    const area = areaAt(areas, { x: (eye.x + way.x * t - at.x) / scale, y: (eye.z + way.z * t - at.y) / scale }) ?? g.area.areas[0];
+    if (area) [room, nearest] = [{ floor, key: area.key }, t];
   }
 }
 /** What should be in sight: what is selected, or else that room. keep: the wall that it is on. */
@@ -687,10 +699,10 @@ function focusOf(towards: Pt3): { floor: string; points: Pt3[]; keep: string[] }
     const point = (k: number, z: number) => ({ x: (face.a.x + (face.b.x - face.a.x) * k) * scale + face.normal.x * 0.1, y: (face.a.y + (face.b.y - face.a.y) * k) * scale + face.normal.y * 0.1, z });
     return { floor: ed.floor.id, points: [0.1, 0.5, 0.9].flatMap((k) => [point(k, 0.2), point(k, heightOf(face) - 0.1)]), keep: face.segs.map(wallKey) };
   }
-  const at = ed.selectedArea && ed.floor ? { floor: ed.floor.id, key: ed.selectedArea.key } : room;
+  const at = (ed.selectedGround || ed.selectedArea) && ed.floor ? { floor: ed.floor.id, key: ed.selectedArea?.key } : room;
   const on = at && faces.value.find((f) => f.floor === at.floor);
-  const ground = on?.grounds.find((g) => g.area.key === at!.key);
-  return on && ground ? { floor: on.floor, points: roomPoints(ground.area.outline, on.scale), keep: [] } : null;
+  const area = ed.selectedGround ?? on?.areas.find((a) => a.key === at!.key);
+  return on && area ? { floor: on.floor, points: roomPoints(area.outline, on.scale), keep: [] } : null;
 }
 function cutAway() {
   const next = new Set<string>();
@@ -711,6 +723,8 @@ function cutAway() {
   dress();
   dressCoats();
 }
+/** How far away that was, for faceAt. */
+let hitAt = 0;
 /** The face or floor under the pointer: the nearest one that points this way and that nothing solid is in front of. */
 function faceAt(e: PointerEvent): Spot | null {
   if (!controls) return null;
@@ -720,34 +734,35 @@ function faceAt(e: PointerEvent): Spot | null {
   let nearest = Infinity;
   let opening: Spot | null = null;
   let there = Infinity;
-  for (const { floor, scale, at, list, grounds, ceilings, hatches, openings } of faces.value) {
+  const seen = (t: number | null): t is number => t !== null && t >= ray.near && t < nearest;
+  for (const { floor, scale, at, list, grounds, covers, hatches, openings } of faces.value) {
     const from = { x: eye.x - at.x, y: eye.z - at.y, z: eye.y - at.z };
     for (const ground of grounds) {
       const t = hitGround(ground, from, { x: way.x, y: way.z, z: way.y });
-      if (t !== null && t < nearest) [best, nearest] = [{ type: 'area', floor, key: ground.area.key }, t];
+      if (seen(t)) [best, nearest] = [{ type: 'ground', floor, key: ground.area.key }, t];
     }
     const sight = { x: way.x, y: way.z, z: way.y };
     if (view.value.openings) for (const o of openings) {
       if (isHidden(floor, o.seg)) continue;
       const t = hitOpening(o, from, sight);
-      if (t !== null && t < there) [opening, there] = [{ type: 'opening', floor, key: o.opening.id }, t];
+      if (t !== null && t >= ray.near && t < there) [opening, there] = [{ type: 'opening', floor, key: o.opening.id }, t];
     }
     if (view.value.ceilings) for (const { boxes, region, level, thickness } of hatches) {
       const t = hitCeiling({ level, thickness, drop: 1, laid: { regions: [region], frame: { scale } } }, from, sight);
-      if (t !== null && t < nearest) [best, nearest] = [{ type: 'hatch', floor, key: boxes[0] }, t];
+      if (seen(t)) [best, nearest] = [{ type: 'hatch', floor, key: boxes[0] }, t];
     }
-    if (view.value.ceilings) for (const c of ceilings) {
+    if (view.value.ceilings) for (const c of covers) {
       const t = hitCeiling(c, from, sight);
-      if (t !== null && t < nearest) [best, nearest] = [{ type: 'ceiling', floor, key: c.key }, t];
+      if (seen(t)) [best, nearest] = [{ type: 'cover', floor, key: c.key }, t];
       for (const s of c.steps) {
         const t = hitFace(s, [stepAt(s, scale)], scale, from, sight);
-        if (t !== null && t < nearest) [best, nearest] = [{ type: 'ceilingSide', floor, key: s.key }, t];
+        if (seen(t)) [best, nearest] = [{ type: 'ceilingSide', floor, key: s.key }, t];
       }
     }
-    if (view.value.walls) for (const { face, panels } of list) {
+    if (view.value.walls) for (const { key, face, side, panels, rect } of list) {
       if (isHidden(floor, face.segs[0])) continue;
-      const t = hitFace(face, panels, scale, from, { x: way.x, y: way.z, z: way.y });
-      if (t !== null && t < nearest) [best, nearest] = [{ type: 'face', floor, key: face.key }, t];
+      const t = hitFace(side, panels, scale, { ...from, z: from.z - rect.bottom }, sight);
+      if (seen(t)) [best, nearest] = [{ type: 'face', floor, key }, t];
     }
   }
   const hits = ray.intersectObjects(solidParts(true), true);
@@ -764,7 +779,9 @@ function faceAt(e: PointerEvent): Spot | null {
   const stair = first?.object.userData.stair as { floor: string; id: string } | undefined;
   if (stair && first!.distance < nearest) return { type: 'stair', floor: stair.floor, key: stair.id };
   // The wall that the face is on counts as well, and may be a hair in front of it.
-  return first && first.distance < nearest - 0.05 ? null : best;
+  if (first && first.distance < nearest - 0.05) return null;
+  hitAt = nearest;
+  return best;
 }
 
 // ---- doors and windows: placing, moving and resizing
@@ -800,6 +817,258 @@ function letGo(keep = false) {
   else work.cancel();
 }
 
+// ---- cutting finishes
+const cut = useCutInSpace({
+  at: (id) => offsets.value.get(id)!,
+  pixel: (away) => (hasDepth() ? (2 * Math.tan((perspective.fov * Math.PI) / 360) * away) / size.h : (2 * reach) / parallel.zoom / size.h),
+});
+/** How far a point of a cut snaps, in plan units. */
+const cutReach = ref(0);
+const cutDrags = {
+  floorCut: useSeparatorDrag({ kind: 'floorCut', reach: cutReach, more: () => [...columnsAsWalls(ed.design!.columns), ...asWalls(ed.design!.separators ?? [])] }),
+  ceilingCut: useSeparatorDrag({ kind: 'ceilingCut', reach: cutReach, more: () => [...columnsAsWalls(ed.design!.columns), ...asWalls(ed.design!.ceilingSeparators ?? [])] }),
+};
+type CutPoints = keyof typeof cutDrags;
+/** The cut that was taken hold of: all of it, or one of its points. */
+let cutHeld: { x: number; y: number; points: CutPoints | null; started: boolean } | null = null;
+/** The cut under the pointer, of what is being cut. */
+function cutUnder(e: { clientX: number; clientY: number }): string | null {
+  const r = canvas.value!.getBoundingClientRect();
+  const [x, y] = [e.clientX - r.left, e.clientY - r.top];
+  let best: { id: string; off: number } | null = null;
+  for (const c of overlay.value?.cuts ?? []) {
+    if (c.draft) continue;
+    const { d } = projectOnSegment({ x, y }, { x: c.x1, y: c.y1 }, { x: c.x2, y: c.y2 });
+    if (d < 7 && (!best || d < best.off)) best = { id: c.id, off: d };
+  }
+  return best?.id ?? null;
+}
+const CUT_TYPE = { face: 'wallCut', ground: 'floorCut', cover: 'ceilingCut' } as const;
+function selectCut(e: PointerEvent): boolean {
+  const s = cut.on.value;
+  const id = s && !cut.start.value && cutUnder(e);
+  if (!s || !id) return false;
+  ed.selectSurface({ type: CUT_TYPE[s.type], floor: s.floor, key: id });
+  return true;
+}
+function keepCamera(e: PointerEvent) {
+  flight = null;
+  grabbed = null;
+  pressed = null;
+  if (!walking.value) controls!.enabled = false;
+  canvas.value!.setPointerCapture(e.pointerId);
+}
+function holdCut(e: PointerEvent): boolean {
+  if (!cut.active.value || !controls || e.button !== 0 || !e.isPrimary || spaceDown.value || e.ctrlKey || e.metaKey || !selectCut(e)) return false;
+  cut.point(null);
+  setHover(null);
+  cut.hold(aim(e));
+  cutHeld = { x: e.clientX, y: e.clientY, points: null, started: false };
+  keepCamera(e);
+  return true;
+}
+function holdPoint(idx: number, e: PointerEvent) {
+  const type = ed.selectedCut?.type;
+  if (e.button !== 0 || !controls || (type !== 'floorCut' && type !== 'ceilingCut') || !cutDrags[type].start(idx, e)) return;
+  cutHeld = { x: e.clientX, y: e.clientY, points: type, started: false };
+  keepCamera(e);
+}
+function dragCut(e: PointerEvent) {
+  if (!cutHeld || (!cutHeld.started && Math.hypot(e.clientX - cutHeld.x, e.clientY - cutHeld.y) <= STILL)) return;
+  cutHeld.started = true;
+  const sight = aim(e);
+  if (!cutHeld.points) return cut.move(sight, e.shiftKey);
+  const p = cut.spotOn(sight);
+  if (!p) return;
+  cutReach.value = (10 * (hasDepth() ? (2 * Math.tan((perspective.fov * Math.PI) / 360) * p.away) / size.h : (2 * reach) / parallel.zoom / size.h)) / effectiveScale(ed.floor!);
+  cutDrags[cutHeld.points].move({ x: p.x, y: p.y }, e);
+}
+function letCutGo(keep: boolean) {
+  if (!cutHeld) return;
+  const { points } = cutHeld;
+  cutHeld = null;
+  if (controls && !walking.value) controls.enabled = true;
+  if (points) {
+    cutDrags[points].end();
+    ed.endGesture();
+  } else cut.letGo(keep);
+}
+/** What is pointed at, when it can be cut and is not what is being cut already. */
+function otherSurface(e: PointerEvent): Spot | null {
+  if (cut.start.value) return null;
+  // At the edge of a floor one aims at the wall, to start there.
+  if (cut.startsHere(aim(e))) return null;
+  const spot = faceAt(e);
+  const s = cut.on.value;
+  if (spot?.type === 'face' || spot?.type === 'ground' || spot?.type === 'cover') {
+    const on = faces.value.find((f) => f.floor === spot.floor)!;
+    if (spot.type === 'face' ? on.list.find((p) => p.key === spot.key)?.face.area?.shaft : spot.type === 'ground' && on.grounds.find((g) => g.area.key === spot.key)?.area.shaft) return null;
+    if (!s || s.type !== spot.type || s.floor !== spot.floor) return spot;
+    if (s.type === 'face') return on.list.find((p) => p.key === spot.key)?.face.key === s.key ? null : spot;
+    if (s.type === 'cover') {
+      const level = cut.levelOf(spot.floor, spot.key);
+      if (level !== s.level) cut.on.value = { ...s, level };
+    }
+  }
+  return null;
+}
+/** Whether a click here goes on with what is being cut. */
+const isOnCut = (e: PointerEvent) => !!cut.on.value && (cut.on.value.type !== 'face' || cut.isOnFace(aim(e)));
+const overCut = ref(false);
+function pointCut(e: PointerEvent) {
+  if (e.buttons) return setHover(null), cut.point(null);
+  overCut.value = !cut.start.value && !!cutUnder(e);
+  const other = overCut.value ? null : otherSurface(e);
+  setHover(other);
+  cut.point(overCut.value || other || !isOnCut(e) ? null : aim(e), e.shiftKey);
+}
+function clickCut(e: PointerEvent) {
+  const other = otherSurface(e);
+  if (!other) return isOnCut(e) ? cut.click(aim(e), e.shiftKey) : undefined;
+  setHover(null);
+  const point = ray.ray.at(hitAt, new THREE.Vector3());
+  ed.selectSurface(other);
+  startCut(other, point);
+}
+/** Begins with a surface, and turns to it. at: where it was clicked. */
+function startCut(spot: Pick<Spot, 'type' | 'floor' | 'key'>, at?: THREE.Vector3) {
+  const on = faces.value.find((f) => f.floor === spot.floor);
+  if (!on) return;
+  if (spot.type === 'face') {
+    const face = on.list.find((p) => p.key === spot.key)?.face;
+    if (!face || face.area?.shaft) return;
+    cut.choose({ type: 'face', floor: spot.floor, key: face.key });
+    if (!walking.value) void faceIt();
+    return;
+  }
+  if (spot.type !== 'ground' && spot.type !== 'cover') return;
+  const level = spot.type === 'cover' ? cut.levelOf(spot.floor, spot.key) : 0;
+  cut.choose(spot.type === 'cover' ? { type: 'cover', floor: spot.floor, level } : { type: 'ground', floor: spot.floor });
+  if (walking.value) return;
+  const own = spot.type === 'cover' ? on.covers.find((c) => c.key === spot.key) : on.grounds.find((g) => g.area.key === spot.key)?.area;
+  const shape = (at && cut.around(spot.floor, spot.type, { x: (at.x - on.at.x) / on.scale, y: (at.z - on.at.y) / on.scale })) ?? own;
+  if (shape) void faceFlat(on, shape.outline, level, spot.type === 'cover');
+}
+/** Straight above a floor, or below a ceiling, with the top of the plan up. */
+async function faceFlat({ at, scale }: { at: Pt3; scale: number }, outline: Pt[], level: number, below: boolean) {
+  if (below) await leaveTop();
+  if (!controls) return;
+  const [xs, ys] = [outline.map((p) => p.x * scale), outline.map((p) => p.y * scale)];
+  const [x1, x2, y1, y2] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const target = new THREE.Vector3(at.x + (x1 + x2) / 2, at.z + level, at.y + (y1 + y2) / 2);
+  goTo(target, new THREE.Vector3(0, below ? -1 : 1, below ? -2e-3 : 2e-3), { w: ((x2 - x1) / 2) * 1.2, h: ((y2 - y1) / 2) * 1.2 });
+}
+/** Nearest that the camera shows, as it is without slicing. */
+let nearest = 0.1;
+/** Whether the building is cut open, to see all of what is being cut at once. */
+let sliced = false;
+/** What it is open for. It stays so after cutting, to choose finishes for the pieces, until the view is turned. */
+let openFor: { s: CutSurface; face: Face | null } | null = null;
+function slice(cam: THREE.PerspectiveCamera | THREE.OrthographicCamera) {
+  if (walking.value) openFor = null;
+  else if (cut.on.value) openFor = { s: cut.on.value, face: cut.face.value?.face ?? null };
+  const s = openFor?.s;
+  const at = s && offsets.value.get(s.floor);
+  let near = nearest;
+  if (at && s?.type === 'face' && openFor?.face) {
+    // Only what is close to the wall stays.
+    const { a, normal } = openFor.face;
+    const scale = effectiveScale(floors.value.find((f) => f.id === s.floor)!);
+    const look = cam.getWorldDirection(new THREE.Vector3());
+    if (-(look.x * normal.x + look.z * normal.y) > 0.9999) near = Math.max(near, (cam.position.x - at.x - a.x * scale) * normal.x + (cam.position.z - at.y - a.y * scale) * normal.y - 0.4);
+  } else if (s && at && s.type !== 'face') {
+    const up = cam.getWorldDirection(new THREE.Vector3()).y * (s.type === 'cover' ? 1 : -1);
+    if (up > 0.9999) {
+      const levels = faces.value.find((f) => f.floor === s.floor)?.ceilings.map((c) => c.level) ?? [];
+      const plane = at.z + (s.type === 'cover' ? 0.05 : Math.min(2, ...levels) - 0.05);
+      near = Math.max(near, (plane - cam.position.y) * (s.type === 'cover' ? 1 : -1));
+    }
+  }
+  sliced = near !== nearest;
+  if (!sliced && !flight && !cut.on.value) openFor = null;
+  if (cam.near === near) return;
+  cam.near = near;
+  cam.updateProjectionMatrix();
+}
+/** A line on the screen, as far as it is in front of the camera. */
+function lineOnScreen(a: THREE.Vector3, b: THREE.Vector3) {
+  const cam = cameraOf();
+  const [p, q] = [a, b].map((v) => v.clone().applyMatrix4(cam.matrixWorldInverse));
+  const edge = -cam.near - 1e-3;
+  if (p.z > edge && q.z > edge) return null;
+  for (const [u, v] of [[p, q], [q, p]]) if (u.z > edge) u.lerp(v, (u.z - edge) / (u.z - v.z));
+  const [s, t] = [p, q].map((v) => v.applyMatrix4(cam.projectionMatrix));
+  return { x1: ((s.x + 1) / 2) * size.w, y1: ((1 - s.y) / 2) * size.h, x2: ((t.x + 1) / 2) * size.w, y2: ((1 - t.y) / 2) * size.h };
+}
+/** The cuts of what is being cut, and where the next one goes. */
+function layOverCuts(): Overlay | null {
+  const s = cut.on.value;
+  const at = s && offsets.value.get(s.floor);
+  const f = s && floors.value.find((x) => x.id === s.floor);
+  if (!cut.active.value || !s || !at || !f) return null;
+  const scale = effectiveScale(f);
+  const next: Overlay & { cuts: NonNullable<Overlay['cuts']> } = { handles: [], lines: [], size: null, pivot: null, cuts: [], points: [] };
+  const inSpace = (p: Pt3) => new THREE.Vector3(at.x + p.x, at.z + p.z, at.y + p.y);
+  const text = (m: number) => lengthText(m, ed.prefs.units);
+  const chosen = ed.selectedCut;
+  const now = cut.draft.value;
+  const measure = (a: THREE.Vector3, b: THREE.Vector3, m: number) => {
+    const l = lineOnScreen(a, b);
+    if (l) next.lines.push({ ...l, text: text(m) });
+  };
+  if (s.type === 'face') {
+    if (!cut.face.value) return null;
+    const { face, lines } = cut.face.value;
+    const length = Math.hypot(face.b.x - face.a.x, face.b.y - face.a.y);
+    const point = (along: number, up: number) => inSpace({ x: face.a.x * scale + ((face.b.x - face.a.x) / length) * along + face.normal.x * LIFT, y: face.a.y * scale + ((face.b.y - face.a.y) / length) * along + face.normal.y * LIFT, z: up });
+    const ends = (dir: 'along' | 'up', v: number, w: CutLine['within']) => (dir === 'along' ? [point(w.from, v), point(w.to, v)] : [point(v, w.bottom), point(v, w.top)]);
+    const gaps = (dir: 'along' | 'up', v: number, w: CutLine['within']) => {
+      if (dir === 'along') {
+        const mid = (w.from + w.to) / 2;
+        measure(point(mid, w.bottom), point(mid, v), v - w.bottom);
+        measure(point(mid, v), point(mid, w.top), w.top - v);
+      } else {
+        const mid = (w.bottom + w.top) / 2;
+        measure(point(w.from, mid), point(v, mid), v - w.from);
+        measure(point(v, mid), point(w.to, mid), w.to - v);
+      }
+    };
+    for (const { cut: c, within, at: v } of lines) {
+      const [a, b] = ends(c.dir, v, within);
+      const l = lineOnScreen(a, b);
+      const own = chosen?.type === 'wallCut' && chosen.line.cut.id === c.id;
+      if (l) next.cuts.push({ id: c.id, ...l, chosen: own });
+      if (own && cutHeld) gaps(c.dir, v, within);
+    }
+    if (now?.dir) {
+      const [a, b] = ends(now.dir, now.at, now.patch.rect);
+      const l = lineOnScreen(a, b);
+      if (l) next.cuts.push({ id: '', ...l, draft: true });
+      gaps(now.dir, now.at, now.patch.rect);
+    }
+    return next;
+  }
+  const point = (p: Pt) => inSpace({ x: p.x * scale, y: p.y * scale, z: s.type === 'cover' ? s.level - LIFT : LIFT });
+  for (const c of (s.type === 'cover' ? f.design.ceilingCuts : f.design.floorCuts) ?? []) {
+    const own = !!chosen && chosen.type !== 'wallCut' && chosen.line.id === c.id;
+    c.points.slice(1).forEach((p, i) => {
+      const l = lineOnScreen(point(c.points[i]), point(p));
+      if (l) next.cuts.push({ id: c.id, ...l, chosen: own });
+    });
+  }
+  if (chosen && chosen.type !== 'wallCut') cutDrags[chosen.type].handles.value.forEach((p, idx) => {
+    const q = onScreen(point(p));
+    if (q) next.points!.push({ idx, ...q });
+  });
+  if (now && !now.dir) {
+    if (now.from) measure(point(now.from), point(now.to), Math.hypot(now.to.x - now.from.x, now.to.y - now.from.y) * scale);
+    const q = onScreen(point(now.to));
+    // Where a click lands: a short cross.
+    if (q) next.cuts.push({ id: '', x1: q.x - 7, y1: q.y, x2: q.x + 7, y2: q.y, draft: true }, { id: '', x1: q.x, y1: q.y - 7, x2: q.x, y2: q.y + 7, draft: true });
+  }
+  return next;
+}
+
 /** Between two handles there is at least this much, in pixels. */
 const ROOM = 34;
 /** Handles and distances, brought in line with the camera whenever something is drawn. */
@@ -818,6 +1087,7 @@ function layOver() {
   if (pivot) overlay.value = { ...(overlay.value ?? { handles: [], lines: [], size: null }), pivot };
 }
 function layOverOpening() {
+  if (cut.active.value) return void (overlay.value = layOverCuts());
   if (walking.value) return void (overlay.value = null);
   const now: Draft | null = work.draft.value ?? work.selected.value;
   const at = now && offsets.value.get(now.floor);
@@ -863,6 +1133,7 @@ function layOverOpening() {
       if (!p || !(edge === 'a' || edge === 'b' ? wide : high)) continue;
       const away = hasDepth() ? v.distanceTo(cam.position) : 1000;
       ray.set(hasDepth() ? cam.position : v.clone().addScaledVector(look, -away), hasDepth() ? v.clone().sub(cam.position).normalize() : look);
+      ray.near = 0;
       ray.far = away - 0.05;
       if (!ray.intersectObjects(parts, true).length) next.handles.push({ edge, ...p, cursor: 'move' });
     }
@@ -970,7 +1241,7 @@ function mark() {
       marks.add(mesh);
       return;
     }
-    const ground = spot.type === 'area' && on?.grounds.find((g: Ground) => g.area.key === spot.key);
+    const ground = spot.type === 'ground' && on?.grounds.find((g) => g.area.key === spot.key);
     if (on && ground) {
       const lay = (regions: Region[], material: THREE.Material) => {
         const mesh = new THREE.Mesh(groundSheet(on, regions, LIFT), material);
@@ -994,11 +1265,10 @@ function mark() {
       };
       if (!selected) return lay([door.region], markMaterials.hover);
       lay(rimOf([door.region], RIM / 2 / on.scale), markMaterials.rim);
-      const part = on.ceilings.find((c) => c.key === door.part)?.ceiling;
-      if (!door.color && !part?.color && !part?.texture) lay([door.region], markMaterials.selected);
+      if (!door.color && !on.covers.find((c) => c.parts.includes(door.part))?.look) lay([door.region], markMaterials.selected);
       return;
     }
-    const side = spot.type === 'ceilingSide' && on?.ceilings.flatMap((c) => c.steps).find((s) => s.key === spot.key);
+    const side = spot.type === 'ceilingSide' && on?.covers.flatMap((c) => c.steps).find((s) => s.key === spot.key);
     if (on && side) {
       if (!view.value.ceilings) return;
       const { panel, length, height } = stepPanel(side, on.scale);
@@ -1009,11 +1279,10 @@ function mark() {
       };
       if (!selected) return lay([panel], markMaterials.hover);
       lay(rimPanels([panel], length, [{ from: 0, to: length, top: height }], RIM / 2), markMaterials.rim);
-      const part = on.ceilings.find((c) => c.key === side.part)?.ceiling;
-      if (!side.own && !part?.color && !part?.texture) lay([panel], markMaterials.selected);
+      if (!side.own && !on.covers.find((c) => c.steps.some((s) => s.key === side.key))?.look) lay([panel], markMaterials.selected);
       return;
     }
-    const ceiling = spot.type === 'ceiling' && on?.ceilings.find((c) => c.key === spot.key);
+    const ceiling = spot.type === 'cover' && on?.covers.find((c) => c.key === spot.key);
     if (on && ceiling) {
       if (!view.value.ceilings) return;
       const put = (geometry: THREE.BufferGeometry, material: THREE.Material) => {
@@ -1028,36 +1297,34 @@ function mark() {
       };
       if (!selected) return all(markMaterials.hover);
       for (const lift of sides) put(groundSheet(on, rimOf(ceiling.laid.regions, RIM / on.scale), ceiling.level - lift), markMaterials.rim);
-      if (!ceiling.ceiling?.color && !ceiling.ceiling?.texture) all(markMaterials.selected);
+      if (!ceiling.look) all(markMaterials.selected);
       return;
     }
-    const found = spot.type === 'face' && on?.list.find((x) => x.face.key === spot.key);
+    const found = spot.type === 'face' && on?.list.find((x) => x.key === spot.key);
     if (!on || !found || !view.value.walls) return;
     const put = (panels: Panel[], material: THREE.Material) => {
-      const mesh = new THREE.Mesh(sheet(on, found.face, panels, LIFT), material);
+      const mesh = new THREE.Mesh(sheet({ ...on, at: { ...on.at, z: on.at.z + found.rect.bottom } }, found.side, panels, LIFT), material);
       mesh.renderOrder = 1;
       marks.add(mesh);
     };
     if (!selected) return put(found.panels, markMaterials.hover);
     const f = floors.value.find((x) => x.id === spot.floor)!;
-    const { a, b } = found.face;
-    const tops = found.face.tops.map((t) => ({ from: t.from * on.scale, to: t.to * on.scale, top: t.top }));
-    put(rimPanels(found.panels, Math.hypot(b.x - a.x, b.y - a.y) * on.scale, tops, RIM), markMaterials.rim);
+    put(rimPanels(found.panels, found.length, found.tops, RIM), markMaterials.rim);
     if (!ed.finishesOf(f).has(spot.key)) put(found.panels, markMaterials.selected);
   };
   const chosen: Omit<Spot, 'floor'> | null = ed.selection?.type === 'opening' && !dragging.value
     ? { type: 'opening', key: ed.selection.id }
     : ed.selectedStair
     ? { type: 'stair', key: ed.selectedStair.stair.id }
-    : ed.selectedFace
-    ? { type: 'face', key: ed.selectedFace.key }
+    : ed.selectedPatch
+    ? { type: 'face', key: ed.selectedPatch.key }
     : ed.selectedHatch
       ? { type: 'hatch', key: ed.selectedHatch.boxes[0] }
-      : ed.selectedCeiling
-        ? { type: 'ceiling', key: ed.selectedCeiling.key }
+      : ed.selectedCover
+        ? { type: 'cover', key: ed.selectedCover.key }
         : ed.selectedSide
           ? { type: 'ceilingSide', key: ed.selectedSide.key }
-          : ed.selectedArea && { type: 'area', key: ed.selectedArea.key };
+          : ed.selectedGround && { type: 'ground', key: ed.selectedGround.key };
   const selected: Spot | null = chosen && ed.activeFloorId ? { ...chosen, floor: ed.activeFloorId } : null;
   if (selected) add(selected, true);
   chosenBox = marks.children.length && selected ? new THREE.Box3().setFromObject(marks) : null;
@@ -1073,6 +1340,7 @@ let pressed: { id: number; x: number; y: number } | null = null;
 const chosen: { time: number; x: number; y: number; was: { selection: typeof ed.selection; floor: string | null } } = { time: -Infinity, x: 0, y: 0, was: { selection: null, floor: null } };
 const STILL = 5;
 function onDown(e: PointerEvent) {
+  if (holdCut(e)) return;
   // This is heard before the camera hears it.
   if (walking.value) {
     grabbed = { id: e.pointerId, x: e.clientX, y: e.clientY };
@@ -1104,18 +1372,22 @@ function onDown(e: PointerEvent) {
 function onMove(e: PointerEvent) {
   if (pressed && Math.hypot(e.clientX - pressed.x, e.clientY - pressed.y) > STILL) pressed = null;
   if (held) return drag(e);
+  if (cutHeld) return dragCut(e);
   if (grabbed?.id === e.pointerId) return turn(e);
   if (e.pointerType === 'touch') return;
+  if (cut.active.value) return pointCut(e);
   if (!work.tool.value) return setHover(e.buttons ? null : faceAt(e));
   const sight = aim(e);
   work.point(e.buttons ? null : sight, reachAt());
 }
 function onUp(e: PointerEvent) {
-  const moved = dragging.value || isTurning.value;
+  const moved = dragging.value || isTurning.value || !!cutHeld;
   stopTurning();
   letGo(true);
+  letCutGo(true);
   if (!moved && pressed?.id === e.pointerId) {
-    if (work.tool.value) {
+    if (cut.active.value) clickCut(e);
+    else if (work.tool.value) {
       const sight = aim(e);
       work.place(sight, reachAt());
     } else {
@@ -1130,6 +1402,8 @@ function onUp(e: PointerEvent) {
 function onLeave() {
   stopTurning();
   letGo();
+  letCutGo(true);
+  cut.point(null);
   pressed = null;
   setHover(null);
   if (work.tool.value) work.point(null);
@@ -1242,6 +1516,7 @@ function redraw() {
     lamp.position.copy(cam.position);
     lamp.target.position.copy(controls!.target);
     cam.updateMatrixWorld();
+    slice(cam);
     cutAway();
     renderer.value.render(scene, cam);
     layOver();
@@ -1271,7 +1546,7 @@ function fit() {
   const cam = cameraOf();
   reach = radius / narrow;
   parallel.zoom = 1;
-  cam.near = hasDepth() ? Math.max(radius / 200, 0.02) : -radius * 20;
+  cam.near = nearest = hasDepth() ? Math.max(radius / 200, 0.02) : -radius * 20;
   cam.far = radius * 40;
   shapeCameras();
   cam.position.copy(ball.center).addScaledVector(FROM[camera.value as keyof typeof FROM], away);
@@ -1464,10 +1739,11 @@ async function faceIt() {
   }
   // Not from behind what is in the way: that would hide it. Walls that make way do not count.
   ray.set(target.clone().addScaledVector(from, start), from);
+  ray.near = 0;
   ray.far = Infinity;
   const parts = solidParts(true).filter((o) => wallLook.value === 'solid' || (o.userData.kind !== 'wall' && o.userData.layer !== 'openings'));
   const free = ray.intersectObjects(parts, true)[0]?.distance ?? Infinity;
-  goTo(target, from, { w: half.w * 1.45, h: half.h * 1.45 }, free + start - 0.25);
+  goTo(target, from, { w: half.w * 1.45, h: half.h * 1.45 }, cut.active.value && !walking.value ? Infinity : free + start - 0.25);
 }
 
 // ---- walking inside
@@ -1576,6 +1852,12 @@ function startIn(floor: string, area?: Area): typeof me {
   const free = freeNear(world.value, wall ? toMeters(wall, scale) : { x: 0, y: 0 }, 5);
   return free && { floor, at: free, z: 0, eyes: 0, heading: widestView(world.value, free), pitch: 0 };
 }
+/** The area that a wall face is in, or the one at its middle when it is in several. */
+function areaBefore(face: Face | null) {
+  if (!face?.area || !ed.floor) return null;
+  const off = 0.05 / effectiveScale(ed.floor);
+  return areaAt(ed.areas, { x: (face.a.x + face.b.x) / 2 + face.normal.x * off, y: (face.a.y + face.b.y) / 2 + face.normal.y * off });
+}
 function goIn(was: Camera) {
   if (!controls) return;
   const cam = controls.object;
@@ -1586,7 +1868,7 @@ function goIn(was: Camera) {
   const way = cam.getWorldDirection(new THREE.Vector3());
   findRoomFrom(cam.position, way);
   const door = work.selected.value;
-  const own = ed.selectedArea?.key ?? ed.selectedFace?.area?.key;
+  const own = ed.selectedArea?.key ?? ed.selectedGround?.areas[0]?.key ?? areaBefore(ed.selectedFace)?.key;
   const seen = room as { floor: string; key: string } | null;
   if (door || own) {
     if (ed.activeFloorId) ed.spaceFloorId = ed.activeFloorId;
@@ -1619,7 +1901,7 @@ function goIn(was: Camera) {
   fresh.value = true;
   controls.object = perspective;
   controls.enabled = false;
-  perspective.near = 0.04;
+  perspective.near = nearest = 0.04;
   perspective.far = Math.max(GROUND * 2, whole.radius * 40);
   scene.background = sky;
   earth.visible = offsets.value.get(floor)!.z > -0.01;
@@ -1790,7 +2072,7 @@ async function toFloor(id: string | null) {
 }
 /** Goes to the spot on the floor that was clicked twice, as far as the way there is free. */
 function onDouble(e: MouseEvent) {
-  if (!walking.value || !me || work.tool.value) return;
+  if (!walking.value || !me || work.tool.value || cut.active.value) return;
   const at = offsets.value.get(me.floor)!;
   const point = seenAt(e);
   if (!point || !world.value) return;
@@ -1834,6 +2116,10 @@ function onKeyDown(e: KeyboardEvent) {
   }
   if (e.altKey || t.closest('input:not([type=radio]), textarea, [role=combobox], [contenteditable], dialog')) return;
   const key = e.key.toLowerCase();
+  if (cutHeld) {
+    if (key === 'escape') letCutGo(false);
+    return;
+  }
   if (held) {
     if (key === 'escape') letGo();
     return;
@@ -1846,6 +2132,10 @@ function onKeyDown(e: KeyboardEvent) {
     return;
   }
   hurry = e.shiftKey;
+  if (cut.active.value) {
+    if (key === 'escape' && cut.stop()) return;
+    if (key === 'x') return cut.turn();
+  }
   if (walking.value) {
     // Arrows choose between options where those have the focus.
     if (STEPS[e.code] && !(e.code.startsWith('Arrow') && t.closest('input, [role=tab], [role=separator]'))) {
@@ -1858,14 +2148,26 @@ function onKeyDown(e: KeyboardEvent) {
   } else if (e.code === 'KeyG' && !empty.value) return void (camera.value = 'walk');
   if (key === 'escape') ed.tool === 'select' ? ed.selectSurface(null) : ed.setTool('select');
   else if (key === 'delete' || key === 'backspace') {
-    if (ed.selection?.type === 'opening' || ed.selection?.type === 'stair') ed.removeSelection();
+    if (ed.selection?.type === 'opening' || ed.selection?.type === 'stair' || ed.selectedCut) ed.removeSelection();
   } else if (key === 'f') zoomIn();
   else if (key === 'l') faceIt();
+  else if (key === 'v' || (key === 'c' && ed.mode !== 'wiring')) ed.setTool(KEYS[key]);
   else if (ed.mode === 'plan' && KEYS[key]) ed.setTool(KEYS[key]);
 }
 /** The tools that work here, with the same keys as on the plan. */
-const KEYS: Record<string, Tool> = { v: 'select', d: 'door', n: 'window', o: 'roller' };
+const KEYS: Record<string, Tool> = { v: 'select', d: 'door', n: 'window', o: 'roller', c: 'cut' };
 const TOOL_NAME = { door: 'a door', window: 'a window', roller: 'a roller door' };
+
+const CUT_WAYS = [
+  { value: 'along' as const, label: 'Horizontal' },
+  { value: 'up' as const, label: 'Vertical' },
+];
+const cutHint = computed(() => {
+  const s = cut.on.value;
+  if (!s) return 'Click the wall, floor or ceiling that you want to cut · Esc when done';
+  if (s.type === 'face') return `Click to cut · X for ${cut.dir.value === 'along' ? 'vertical' : 'horizontal'} cuts · Drag a cut to move it · Shift to place it freely · Esc when done`;
+  return cut.start.value ? 'Click to add a bend · click a wall or another cut to finish · Esc to stop' : 'Click where the cut starts · click a cut to change it · Shift to place it freely · Esc when done';
+});
 
 let observer: ResizeObserver | null = null;
 onMounted(() => {
@@ -1885,10 +2187,28 @@ onMounted(() => {
     return ground ? gapRings(ground) : [];
   }, (now, was) => JSON.stringify(now) !== JSON.stringify(was) && digUp(now), { immediate: true });
   watch([() => ({ ...view.value }), wallLook], () => (dress(), dressCoats()));
-  const finishes = () => JSON.stringify(floors.value.map((f) => [f.design.finishes, f.design.flooring, f.design.ceilings, f.design.ceilingSides]));
+  const finishes = () => JSON.stringify(floors.value.map((f) => [f.design.finishes, f.design.flooring, f.design.ceilings, f.design.ceilingLooks, f.design.ceilingSides]));
   watch([faces, finishes, () => ed.textures, () => JSON.stringify(ed.project?.settings.tiles)], coat, { immediate: true });
-  watch([faces, finishes, hover, () => ed.selectedFace, () => ed.selectedArea, () => ed.selectedCeiling, () => ed.selectedSide, () => ed.selectedHatch, () => view.value.walls, () => view.value.ceilings, () => view.value.openings, () => view.value.structure, () => ed.selectedStair, () => ed.selection, work.draft, dragging, () => ed.doorTypes], mark, { immediate: true });
+  watch([faces, finishes, hover, () => ed.selectedPatch, () => ed.selectedGround, () => ed.selectedCover, () => ed.selectedSide, () => ed.selectedHatch, () => view.value.walls, () => view.value.ceilings, () => view.value.openings, () => view.value.structure, () => ed.selectedStair, () => ed.selection, work.draft, dragging, () => ed.doorTypes], mark, { immediate: true });
   watch(work.tool, () => (work.point(null), setHover(null), redraw()));
+  watch(cut.active, (on) => {
+    setHover(null);
+    if (!on) {
+      if (ed.selectedCut) ed.selectSurface(null);
+      cut.choose(null);
+      overCut.value = false;
+      return redraw();
+    }
+    const spot = ed.selectedPatch ? { type: 'face' as const, key: ed.selectedPatch.key } : ed.selectedGround ? { type: 'ground' as const, key: ed.selectedGround.key } : ed.selectedCover && { type: 'cover' as const, key: ed.selectedCover.key };
+    if (spot && ed.activeFloorId) startCut({ ...spot, floor: ed.activeFloorId });
+    redraw();
+  });
+  watch([cut.on, cut.draft, cut.start, cut.face, () => ed.selectedCut, () => JSON.stringify([ed.design?.floorCuts, ed.design?.ceilingCuts])], redraw);
+  // The face is gone, or another storey is worked on.
+  watch([cut.face, () => ed.activeFloorId, floors], () => {
+    const s = cut.on.value;
+    if (s && ((s.type === 'face' && !cut.face.value) || !floors.value.some((f) => f.id === s.floor))) cut.choose(null);
+  });
   watch([() => ed.doorsOpen, () => floors.value.map((f) => f.design.openings.map((o) => isOpen(o.id)).join()).join()], swingDoors);
   watch(
     [camera, scope, () => ed.spaceFloorId],
@@ -1965,16 +2285,18 @@ onBeforeUnmount(() => {
   <main class="drawing" aria-label="3D view">
     <div v-if="failed" class="message"><AppAlert tone="warning" title="3D is not available">This browser cannot show 3D (WebGL). Try turning on hardware acceleration in its settings, or another browser.</AppAlert></div>
     <template v-else>
-      <canvas ref="canvas" class="space" tabindex="-1" :class="{ pointing: hover, placing: work.tool.value, own: hover?.type === 'opening' && hover.key === ed.selection?.id && !ed.readOnly, dragging, free: spaceDown, turning: isTurning }" role="img" aria-label="The building in 3D" @wheel="onWheel" @dblclick="onDouble" @contextmenu.prevent @mousedown.middle.prevent @pointerdown="onDown" @pointermove="onMove" @pointerup="onUp" @pointercancel="onLeave" @pointerleave="onLeave"></canvas>
-      <SpaceHandles v-if="overlay" :overlay="overlay" @grab="hold" />
+      <canvas ref="canvas" class="space" tabindex="-1" :class="{ pointing: hover, placing: work.tool.value || cut.draft.value, 'moving-up': overCut && cut.dir.value === 'along', 'moving-along': overCut && cut.dir.value === 'up', own: hover?.type === 'opening' && hover.key === ed.selection?.id && !ed.readOnly, dragging, free: spaceDown, turning: isTurning }" role="img" aria-label="The building in 3D" @wheel="onWheel" @dblclick="onDouble" @contextmenu.prevent @mousedown.middle.prevent @pointerdown="onDown" @pointermove="onMove" @pointerup="onUp" @pointercancel="onLeave" @pointerleave="onLeave"></canvas>
+      <SpaceHandles v-if="overlay" :overlay="overlay" @grab="hold" @point="holdPoint" />
       <SpaceCube v-if="axes && !empty && !walking" :axes="axes" @look="lookFrom" @start="grabCube" @turn="turnCube" @stop="dropCube" />
       <div v-if="dragging" class="hint-bar floating" role="status">Hold Shift to move it freely · Esc to put it back</div>
       <div v-else-if="work.tool.value && !empty" class="hint-bar floating" role="status">Click a wall to put {{ TOOL_NAME[work.tool.value] }} there · Esc when done</div>
+      <div v-else-if="cut.active.value && !empty" class="hint-bar floating" role="status">{{ cutHint }}</div>
       <div v-else-if="empty" class="hint-bar floating" role="status">Nothing to show yet: draw walls in 2D first</div>
       <div v-else-if="walking && fresh" class="hint-bar floating" role="status">Drag to look around · W A S D to walk, faster with Shift · Double-click the floor to go there{{ hasStairs ? ' · Stairs take you to other floors' : '' }} · Esc to leave</div>
       <div v-else-if="loose.length && !walking" class="hint-bar floating" role="status">The place of {{ loose.join(', ') }} is a guess: line up the floors in 1 · Plan</div>
       <div class="views">
         <ChoiceGroup v-model="camera" class="floating" label="Camera" :options="empty ? CAMERAS.slice(0, 3) : CAMERAS" />
+        <ChoiceGroup v-if="cut.active.value && cut.on.value?.type === 'face'" v-model="cut.dir.value" class="floating" label="Cut" :options="CUT_WAYS" />
         <template v-if="walking"><SelectField v-if="levels.length > 1" class="floating walk-floor" label="Floor" :options="levels" :model-value="ed.spaceFloorId" @update:model-value="toFloor" /></template>
         <template v-else>
         <ChoiceGroup v-if="ed.project!.floors.length > 1" v-model="scope" class="floating" label="Floors" :options="SCOPES" />

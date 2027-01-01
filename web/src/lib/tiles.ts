@@ -1,10 +1,10 @@
 import type { Floor, Look, Project, TileSetup } from '../types';
 import { ceilingSize, stepPanel, stepSize, type CeilingSheet, type CeilingStep } from './ceilings';
-import { cutter, reachOf, type Ground, type Laid } from './flooring';
+import { cutter, laidFor, reachOf, type Ground, type Laid } from './flooring';
 import { canCount, tileGrid, type Piece, type Rect } from './patterns';
 import { panelRect, rectPanel, type Side } from './space/coats';
-import { cutPanel, facePanels, heightOf, panelSize, type Panel } from './space/faces';
-import type { Face } from './walls/faces';
+import { cutPanel, panelSize, type Panel } from './space/faces';
+import { layingOf, type FacePatch } from './walls/patches';
 import { effectiveScale } from './wiring';
 
 /**
@@ -148,20 +148,20 @@ export interface Material {
   count?: TileCount;
 }
 interface Surfaces {
-  face: Face;
+  patch: FacePatch;
   ground: Ground;
   ceiling: CeilingSheet;
   /** Between two levels of the ceiling. */
   side: CeilingStep;
 }
-/** A wall face, the floor of an area, a part of the ceiling, or an upright face of one: one of the four. */
+/** A wall face, a floor, a ceiling, or a piece of one of them, or an upright face between two ceilings: one of the four. */
 export type Surface = { [K in keyof Surfaces]: Pick<Surfaces, K> & { [Other in Exclude<keyof Surfaces, K>]?: undefined } }[keyof Surfaces];
 export type FinishedSurface = Surface & { floor: Floor; finish: Look };
 
 /** What these surfaces take. Leftovers of one are used on the others. ratioOf: height for a width of 1; undefined when the picture is gone. */
 export function materialsOf(list: FinishedSurface[], setups: Project['settings']['tiles'], ratioOf: (asset: string) => number | undefined): Material[] {
   const out = new Map<string, Material & { layouts: Layout[]; setup?: TileSetup }>();
-  for (const { floor, face, ground, ceiling, side, finish } of list) {
+  for (const { floor, patch, ground, ceiling, side, finish } of list) {
     const t = finish.texture;
     const ratio = t && ratioOf(t.asset);
     const setup = t && setups?.[t.asset];
@@ -172,7 +172,7 @@ export function materialsOf(list: FinishedSurface[], setups: Project['settings']
     const counted = t && tile && canCount(tile);
     if (ground) {
       line.floors += ground.size;
-      if (counted) line.layouts.push(layFloor(ground, t, tile, setup?.joint));
+      if (counted) line.layouts.push(layFloor(laidFor(ground, finish), t, tile, setup?.joint));
       continue;
     }
     const scale = effectiveScale(floor);
@@ -188,15 +188,13 @@ export function materialsOf(list: FinishedSurface[], setups: Project['settings']
     }
     if (ceiling) {
       line.ceilings += ceilingSize(ceiling);
-      if (counted) line.layouts.push(layFloor(ceiling.covered, t, tile, setup?.joint));
+      if (counted) line.layouts.push(layFloor(laidFor(ceiling.covered, finish), t, tile, setup?.joint));
       for (const s of ceiling.steps) if (!s.own) laySide(s);
       continue;
     }
-    const height = heightOf(face);
-    const length = Math.hypot(face.b.x - face.a.x, face.b.y - face.a.y) * scale;
-    const panels = facePanels(face, scale);
+    const { side: on, panels, length, height } = layingOf(patch, t?.whole, scale);
     line.walls += panels.reduce((sum, p) => sum + panelSize(p), 0);
-    if (counted) line.layouts.push(layTiles(face, panels, t, tile, length, height, setup?.joint));
+    if (counted) line.layouts.push(layTiles(on, panels, t, tile, length, height, setup?.joint));
   }
   return [...out.values()]
     .map(({ layouts, setup, ...line }) => ({ ...line, ...(line.tile && setup && layouts.length && { count: countTiles(layouts, line.tile, setup) }) }))

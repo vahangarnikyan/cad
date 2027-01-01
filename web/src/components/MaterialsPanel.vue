@@ -24,9 +24,9 @@ const surfaces = computed(() =>
   floors.value.flatMap((floor): FinishedSurface[] => {
     const [walls, grounds, ceilings] = [ed.finishesOf(floor), ed.flooringOf(floor), ed.ceilingLooksOf(floor)];
     return [
-      ...ed.facesOf(floor).flatMap((face) => (walls.has(face.key) ? [{ floor, face, finish: walls.get(face.key)! }] : [])),
+      ...ed.wallPatchesOf(floor).flatMap((patch) => (walls.has(patch.key) ? [{ floor, patch, finish: walls.get(patch.key)! }] : [])),
       ...ed.groundsIn(floor).flatMap((ground) => (grounds.has(ground.area.key) ? [{ floor, ground, finish: grounds.get(ground.area.key)! }] : [])),
-      ...ed.ceilingsOf(floor).flatMap((ceiling) => (ceilings.has(ceiling.key) ? [{ floor, ceiling, finish: ceilings.get(ceiling.key)! }] : [])),
+      ...ed.coversOf(floor).flatMap((ceiling) => (ceilings.has(ceiling.key) ? [{ floor, ceiling, finish: ceilings.get(ceiling.key)! }] : [])),
       ...ed.ceilingsOf(floor).flatMap((ceiling) => ceiling.steps.flatMap((side) => (side.own ? [{ floor, side, finish: side.own }] : []))),
     ];
   }),

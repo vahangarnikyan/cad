@@ -699,6 +699,11 @@ code { padding: 1px 5px; border-radius: var(--r-check); background: var(--well);
 .space-handles .handle { pointer-events: all; fill: var(--well); stroke: var(--accent); stroke-width: 2.5; }
 .space-handles .handle:hover { fill: var(--accent); }
 .space-handles path { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 5 4; fill: none; }
+.space-handles path.cut { stroke: #fff; stroke-width: 2; stroke-dasharray: 7 5; filter: drop-shadow(0 0 1.5px #000); }
+.space-handles path.cut.chosen { stroke: var(--accent); stroke-width: 3; }
+.space-handles path.cut.draft { stroke: var(--accent); }
+.drawing > .space.moving-up { cursor: ns-resize; }
+.drawing > .space.moving-along { cursor: ew-resize; }
 .space-handles text { fill: #fff; font-size: 13px; font-weight: 600; text-anchor: middle; paint-order: stroke; stroke: #182022; stroke-width: 4px; stroke-linejoin: round; font-variant-numeric: tabular-nums; }
 .drawing > .space { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; outline: none; }
 

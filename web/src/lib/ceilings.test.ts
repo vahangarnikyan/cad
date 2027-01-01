@@ -74,7 +74,7 @@ describe('the thickness of a ceiling', () => {
     expect([sheet.beam, sheet.laid.regions[0].holes.length]).toEqual([0, 0]);
   });
   it('is not there where the ceiling is not lowered', () => {
-    const [sheet] = sheets(floor({ ceilings: [ceiling(100, 150, 0, { thickness: 0.05, color: '#fff' })] }));
+    const [sheet] = sheets(floor({ ceilings: [ceiling(100, 150, 0, { thickness: 0.05 })] }));
     expect([sheet.thickness, sheet.level]).toEqual([0, 3]);
   });
   it('is met on top from above', () => expect(hitCeiling(sheets(f(0.1))[0], { x: 1, y: 1, z: 5 }, { x: 0, y: 0, z: -1 })).toBeCloseTo(2.4));
@@ -177,11 +177,9 @@ describe('levels', () => {
     const again = ceilingParts(floor({ ceilingSeparators: [middle], ceilings: list }));
     const both = withCeiling(list, again, again[1], { drop: 0.1 });
     expect(ceilingParts(floor({ ceilingSeparators: [middle], ceilings: both })).map((p) => p.drop)).toEqual([0.3, 0.1]);
-    const painted = withCeiling(list, again, again[0], { look: { color: '#fff' } });
-    expect(painted).toMatchObject([{ id: list[0].id, drop: 0.3, color: '#fff' }]);
-    // A finish on the slab itself stays.
-    const [, ...none] = [0, ...withCeiling(painted, ceilingParts(floor({ ceilingSeparators: [middle], ceilings: painted })), again[0], { drop: 0, look: null })];
-    expect(none).toEqual([]);
+    const lower = withCeiling(list, again, again[0], { drop: 0.4 });
+    expect(lower).toMatchObject([{ id: list[0].id, drop: 0.4 }]);
+    expect(withCeiling(list, again, again[0], { drop: 0 })).toEqual([]);
   });
   it('stay when a part is divided, and when walls move', () => {
     const shapes = (d: Partial<FloorDesign>) => ceilingShapes({ walls: [box], ...d }, 0.01);

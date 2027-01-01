@@ -1,8 +1,8 @@
 import type { Panel } from './space/faces';
-import type { Ceiling, CeilingSide, El, Floor, FloorDesign, Look, Pt } from '../types';
+import type { Ceiling, CeilingSide, El, Floor, FloorDesign, Pt } from '../types';
 import { areaAt, areaShapes, type Area, type AreaShape } from './areas';
 import { isFree } from './elements';
-import { carryPoints, frameOf, fromBelow, textureCopy, wornBy, type Laid } from './flooring';
+import { carryPoints, frameOf, fromBelow, wornBy, type Laid } from './flooring';
 import { sidesOn, type Sides } from './ceilingSides';
 import { uid } from './geometry';
 import type { Hatch } from './hatches';
@@ -239,15 +239,14 @@ export function hitCeiling({ laid, level, drop, thickness }: Flat, eye: Pt & { z
 }
 
 // ---- which part has what
-/** The ceilings with one part changed. parts: all of the floor. look: null takes the finish away. */
-export function withCeiling(list: Ceiling[], parts: CeilingPart[], part: CeilingPart, change: { drop?: number; thickness?: number; look?: Look | null }): Ceiling[] {
+/** The ceilings with one part changed. parts: all of the floor. */
+export function withCeiling(list: Ceiling[], parts: CeilingPart[], part: CeilingPart, change: { drop?: number; thickness?: number }): Ceiling[] {
   const own = part.ceiling;
   const drop = change.drop ?? own?.drop ?? 0;
   const thickness = change.thickness ?? own?.thickness;
-  const { color, texture } = (change.look === undefined ? own : change.look) ?? {};
   const others = list.filter((c) => areaAt(parts, c)?.key !== part.key);
-  if (!drop && !color && !texture) return others;
-  return [...others, { id: own?.id ?? uid(), x: part.at.x, y: part.at.y, drop, ...(thickness != null && { thickness }), ...(color && { color }), ...(texture && { texture: textureCopy(texture) }) }];
+  if (!drop) return others;
+  return [...others, { id: own?.id ?? uid(), x: part.at.x, y: part.at.y, drop, ...(thickness != null && { thickness }) }];
 }
 /** The ceilings after the parts changed. */
-export const carryCeilings = (list: Ceiling[], before: AreaShape[], after: AreaShape[]) => carryPoints(list, before, after, (c) => ({ ...c, ...(c.texture && { texture: textureCopy(c.texture) }) }));
+export const carryCeilings = (list: Ceiling[], before: AreaShape[], after: AreaShape[]) => carryPoints(list, before, after, (c) => ({ ...c }));

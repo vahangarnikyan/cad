@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Finish, Floor, TileSetup } from '../types';
 import { texturePoint, withJoints } from './space/coats';
 import type { Panel } from './space/faces';
+import { wholePatch } from './walls/patches';
 import { TILE_DEFAULTS, countTiles, layTiles, materialsOf, tileSize, tilesForPieces } from './tiles';
 import type { Face } from './walls/faces';
 
@@ -127,7 +128,7 @@ describe('the summary', () => {
   const floor = { ceiling_height: 0.3, scale: 0.01, design: { walls: [] } } as unknown as Floor;
   const wall = (length: number): Face => ({ ...face, key: String(length), area: null, b: { x: length * 100, y: 0 }, segs: [], openings: [], tops: [{ from: 0, to: length * 100, top: 0.3 }] });
   /** A picture of 1.2 by 0.6 with four tiles. */
-  const tiled = (length: number, width = 1.2) => ({ floor, face: wall(length), finish: { texture: { ...placed, width } } as Finish });
+  const tiled = (length: number, width = 1.2) => ({ floor, patch: wholePatch(wall(length), 0.01), finish: { texture: { ...placed, width } } as Finish });
 
   it('finds the size of a tile in the picture', () => expect(tileSize(1.2, 0.5, setup)).toEqual(tile));
   it('uses leftovers of one wall on another', () => {
@@ -142,7 +143,7 @@ describe('the summary', () => {
     expect(line).toMatchObject({ joint: 0.003, count: { whole: 4, cut: 1, tiles: 5 } });
   });
   it('has a line for each size, and only m² for the rest', () => {
-    const color = { floor, face: wall(1), finish: { color: '#f00' } as Finish };
+    const color = { floor, patch: wholePatch(wall(1), 0.01), finish: { color: '#f00' } as Finish };
     expect(materialsOf([tiled(0.6), tiled(0.6, 0.6), color], { x: setup }, () => 0.5).map((m) => [m.asset ?? m.color, m.count?.tiles])).toEqual([['x', 1], ['x', 4], ['#f00', undefined]]);
     expect(materialsOf([tiled(0.6), tiled(0.6, 0.6)], {}, () => 0.5)).toMatchObject([{ asset: 'x', walls: 0.36, floors: 0, ceilings: 0 }]);
   });

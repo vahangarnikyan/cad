@@ -32,10 +32,10 @@ export interface Area extends AreaShape {
 /** Smaller spaces, in m², are leftovers between walls. */
 const MIN_SIZE = 0.1;
 /** Half the width of a separator, in plan units: just enough to keep both sides apart. */
-const HAIRLINE = 0.05;
+export const HAIRLINE = 0.05;
 
 /** Every piece of a separator as a strip, a little longer than the piece, so that strips overlap at bends. */
-const strips = ({ points }: Separator) =>
+export const strips = ({ points }: Separator) =>
   points.slice(1).map((b, i) => {
     const a = points[i];
     const len = Math.hypot(b.x - a.x, b.y - a.y) || 1;
@@ -92,7 +92,7 @@ export function areaShapes(design: Outlines, scale: number): AreaShape[] {
 
 const ROWS = 16;
 /** The center of the outline where that is well inside, else about the spot farthest from any wall. */
-function middle(outline: Pt[], holes: Pt[][]): Pt {
+export function middle(outline: Pt[], holes: Pt[][]): Pt {
   const rings = [outline, ...holes];
   const clearance = (p: Pt) => Math.min(...edgesOf(rings).map(([a, b]) => projectOnSegment(p, a, b).d));
   const xs = outline.map((p) => p.x);

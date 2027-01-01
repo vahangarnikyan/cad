@@ -1,70 +1,97 @@
-import type { Finish, Look, Pt, Wall } from '../../types';
+import type { Finish, Look, Wall } from '../../types';
 import { uid } from '../geometry';
 import type { FollowSegment } from './edit';
-import type { Face } from './faces';
 import { clamp, lengthOf, placeFollower, segmentLookup } from './follow';
+import { alongFace, placeAlong, type FacePatch } from './patches';
 
 /**
- * Colors and textures of wall faces. Faces are worked out anew from the walls all the time, so a finish is not tied to
- * one, but to a place on a side of a wall, as doors and sockets are. The face at that place wears it.
+ * Colors and textures of wall faces, and of the pieces that cuts make of them. Faces are worked out anew from the walls
+ * all the time, so a finish is not tied to one, but to a place on a side of a wall, as doors and sockets are. The piece at
+ * that place wears it.
  */
 
-const sub = (p: Pt, q: Pt): Pt => ({ x: p.x - q.x, y: p.y - q.y });
-const dot = (p: Pt, q: Pt) => p.x * q.x + p.y * q.y;
-type Side = Finish['side'];
-/** The side of a wall that points along n: 1 for that of its normal (-dy, dx). */
-const sideOf = (s: { a: Pt; b: Pt }, n: Pt): Side => (dot({ x: -(s.b.y - s.a.y), y: s.b.x - s.a.x }, n) > 0 ? 1 : -1);
+const lookOf = ({ color, texture }: Look): Look => ({ ...(color && { color }), ...(texture && { texture: { ...texture } }) });
 
-/** The finish of each face, by the key of the face. When there are several for one, the first at a place in it counts. */
-export function finishesOn(faces: Face[], finishes: Finish[]): Map<string, Finish> {
+/** The finish of each piece, by its key. When there are several for one, the first at a place in it counts. */
+export function finishesOn(patches: FacePatch[], finishes: Finish[]): Map<string, Finish> {
   const out = new Map<string, Finish>();
   const near: { key: string; finish: Finish; off: number }[] = [];
+  const scales = new Map(patches.map((p) => [p, p.rect.to > p.rect.from ? lengthOf(p.side) / (p.rect.to - p.rect.from) : 1]));
   for (const finish of finishes) {
     let best: { key: string; off: number } | null = null;
-    for (const face of faces) {
-      const seg = face.segs.find((s) => s.wall.id === finish.wall && s.index === finish.seg);
-      if (!seg || sideOf(seg, face.normal) !== finish.side) continue;
-      const len = lengthOf(seg) || 1;
-      const dir = { x: (seg.b.x - seg.a.x) / len, y: (seg.b.y - seg.a.y) / len };
-      const ends = [dot(sub(face.a, seg.a), dir), dot(sub(face.b, seg.a), dir)];
-      const off = Math.max(0, Math.min(...ends) - finish.pos, finish.pos - Math.max(...ends));
-      if (!best || off < best.off) best = { key: face.key, off };
+    for (const patch of patches) {
+      const at = alongFace(patch.face, finish);
+      if (at === null) continue;
+      const { from, to, bottom, top } = patch.rect;
+      const perMeter = scales.get(patch)!;
+      const side = Math.max(0, from * perMeter - at, at - to * perMeter);
+      const up = finish.height === undefined ? 0 : Math.max(0, bottom - finish.height, finish.height - top) * perMeter;
+      const off = Math.hypot(side, up);
+      if (!best || off < best.off - 1e-9) best = { key: patch.key, off };
     }
     if (best) near.push({ ...best, finish });
   }
   // A wall that was put right at the place leaves it in no face: then the nearest one has it, unless that has its own.
-  for (const { key, finish } of near.sort((a, b) => Number(a.off > 0) - Number(b.off > 0))) if (!out.has(key)) out.set(key, finish);
+  for (const { key, finish } of near.sort((a, b) => Number(a.off > 1e-6) - Number(b.off > 1e-6))) if (!out.has(key)) out.set(key, finish);
   return out;
 }
 
-/** The place that ties a finish to a face: in the middle of the wall it is most on. */
-export function placeOn(face: Face): Pick<Finish, 'wall' | 'seg' | 'side' | 'pos'> {
+/** The place that ties a finish to a piece: in the middle of it, or of the wall that it is most on. */
+export function placeOn({ face, rect, divided, side }: FacePatch): Pick<Finish, 'wall' | 'seg' | 'side' | 'pos' | 'height'> {
+  if (divided) return { ...placeAlong(face, ((rect.from + rect.to) / 2) * (lengthOf(side) / (rect.to - rect.from))), height: (rect.bottom + rect.top) / 2 };
   const [seg] = face.segs;
   const len = lengthOf(seg) || 1;
   const dir = { x: (seg.b.x - seg.a.x) / len, y: (seg.b.y - seg.a.y) / len };
-  const ends = [dot(sub(face.a, seg.a), dir), dot(sub(face.b, seg.a), dir)].map((d) => clamp(d, 0, len));
-  return { wall: seg.wall.id, seg: seg.index, side: sideOf(seg, face.normal), pos: (ends[0] + ends[1]) / 2 };
+  const ends = [face.a, face.b].map((p) => clamp((p.x - seg.a.x) * dir.x + (p.y - seg.a.y) * dir.y, 0, len));
+  const pos = (ends[0] + ends[1]) / 2;
+  const { side: way } = placeAlong({ ...face, segs: [seg] }, 0);
+  return { wall: seg.wall.id, seg: seg.index, side: way, pos };
 }
+export const finishOn = (patch: FacePatch, look: Look, id: string = uid()): Finish => ({ id, ...placeOn(patch), ...lookOf(look) });
 
-/** The finishes with these faces done in another way, or in none. faces: all of the floor. */
-export function withFinish(finishes: Finish[], faces: Face[], on: Face[], look: Look | null): Finish[] {
-  const now = finishesOn(faces, finishes);
+/** The finishes with these pieces done in another way, or in none. patches: all of the floor. */
+export function withFinish(finishes: Finish[], patches: FacePatch[], on: FacePatch[], look: Look | null): Finish[] {
+  const now = finishesOn(patches, finishes);
   // Only what is seen somewhere is kept: a finish behind another one would show up when that is removed.
-  const kept = new Set([...now].filter(([key]) => !on.some((f) => f.key === key)).map(([, finish]) => finish));
-  const added = look ? on.map((face): Finish => ({ id: uid(), ...placeOn(face), ...(look.color && { color: look.color }), ...(look.texture && { texture: { ...look.texture } }) })) : [];
+  const kept = new Set([...now].filter(([key]) => !on.some((p) => p.key === key)).map(([, finish]) => finish));
+  const added = look ? on.map((patch) => finishOn(patch, look)) : [];
   return [...finishes.filter((f) => kept.has(f)), ...added];
 }
 
-/** The finishes after their walls changed. Those whose segment was removed are gone; those on columns stay. */
-export function carryFinishes(finishes: Finish[], before: Wall[], after: Wall[], follow?: FollowSegment): Finish[] {
-  if (!finishes.length) return finishes;
+/** The finishes after the cuts changed, on the same faces: each piece wears what most of it wore before. */
+export function recutFinishes(finishes: Finish[], before: FacePatch[], after: FacePatch[]): Finish[] {
+  const worn = finishesOn(before, finishes);
+  const taken = new Set<string>();
+  const same = new Set(before.map((p) => p.key));
+  return after.flatMap((patch) => {
+    if (same.has(patch.key)) return worn.get(patch.key) ?? [];
+    let from: FacePatch | null = null;
+    let most = 0;
+    for (const old of before) {
+      if (old.face.key !== patch.face.key) continue;
+      const [a, b] = [old.rect, patch.rect];
+      const shared = Math.max(0, Math.min(a.to, b.to) - Math.max(a.from, b.from)) * Math.max(0, Math.min(a.top, b.top) - Math.max(a.bottom, b.bottom));
+      if (shared > most) [most, from] = [shared, old];
+    }
+    const finish = from && worn.get(from.key);
+    if (!finish) return [];
+    // The other faces that it is on, if any, keep it.
+    const id = taken.has(finish.id) ? uid() : finish.id;
+    taken.add(id);
+    return [finishOn(patch, finish, id)];
+  });
+}
+
+/** What is tied to a side of a wall, after the walls changed. What was on a segment that was removed is gone; on columns it stays. */
+export function carryFinishes<T extends Pick<Finish, 'wall' | 'seg' | 'side' | 'pos'>>(list: T[], before: Wall[], after: Wall[], follow?: FollowSegment): T[] {
+  if (!list.length) return list;
   const find = placeFollower(before, after, follow);
   const was = segmentLookup(before);
   const walls = new Set(before.map((w) => w.id));
-  return finishes.flatMap((f) => {
+  return list.flatMap((f) => {
     if (!walls.has(f.wall)) return [f];
     const at = was(f.wall, f.seg) && find(f.wall, f.seg, f.pos);
     if (!at) return [];
-    return [{ ...f, wall: at.seg.wall.id, seg: at.seg.index, pos: clamp(at.pos, 0, lengthOf(at.seg)), side: (at.flipped ? -f.side : f.side) as Side }];
+    return [{ ...f, wall: at.seg.wall.id, seg: at.seg.index, pos: clamp(at.pos, 0, lengthOf(at.seg)), side: (at.flipped ? -f.side : f.side) as Finish['side'] }];
   });
 }

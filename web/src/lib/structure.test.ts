@@ -9,6 +9,7 @@ import type { Prism } from './space/place';
 import { columnGuides, snapColumn, structureAt } from './structure';
 import { faceSize, wallFaces } from './walls/faces';
 import { carryFinishes, finishesOn, withFinish } from './walls/finishes';
+import { wholePatch } from './walls/patches';
 import { placeOpenings } from './walls/openings';
 
 /** 1 plan unit is 1 cm. The room inside is 4 by 3 m. */
@@ -17,6 +18,7 @@ const column = (x: number, y: number, more: Partial<Column> = {}): Column => ({ 
 const beam = (x1: number, y1: number, x2: number, y2: number, more: Partial<Beam> = {}): Beam => ({ id: 'b', a: { x: x1, y: y1 }, b: { x: x2, y: y2 }, width: 20, depth: 0.4, ...more });
 const floor = (design: Partial<FloorDesign>) => ({ id: 'f', idx: 0, name: 'f', ceiling_height: 3, scale: 0.01, design: { walls: [box], openings: [], rooms: [], elements: [], wires: [], ...design } }) as unknown as Floor;
 const facesOf = (f: Floor) => wallFaces(f, findAreas(f.design, 0.01));
+const patchesOf = (f: Floor) => facesOf(f).map((x) => wholePatch(x, 0.01));
 const inside = (f: Floor) => facesOf(f).filter((x) => x.area);
 const volume = (list: Prism[]) => list.reduce((s, p) => s + sizeOf([{ outline: p.outline, holes: p.holes ?? [] }]) * (p.to - p.from), 0);
 const WALLS = (4.4 * 3.4 - 4 * 3) * 3;
@@ -52,9 +54,9 @@ describe('columns', () => {
     expect(inside(f)).toHaveLength(8);
     const side = inside(f).find((x) => x.segs[0].wall.id === 'c' && x.normal.x > 0.9)!;
     expect(faceSize(side, f)).toMatchObject({ thickness: null, height: 3 });
-    const finishes = withFinish([], facesOf(f), [side], { color: '#fff' });
+    const finishes = withFinish([], patchesOf(f), [wholePatch(side, 0.01)], { color: '#fff' });
     const moved = floor({ columns: [column(100, 80, { rot: 90 })] });
-    const now = inside(moved).find((x) => finishesOn(facesOf(moved), finishes).has(x.key))!;
+    const now = inside(moved).find((x) => finishesOn(patchesOf(moved), finishes).has(x.key))!;
     expect(now.normal.y).toBeCloseTo(1);
     expect(carryFinishes(finishes, [box], [{ ...box, thickness: [30, 30, 30, 30] }])).toEqual(finishes);
   });
