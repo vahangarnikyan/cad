@@ -173,7 +173,7 @@ const furnishings = computed<Part[]>(() =>
       furniture: (f.design.furniture ?? []).map((item) => {
         const look = ed.lookOfFurniture(item);
         const on = look.model.mounted ? mountAt(item, segs, AGAINST / scale) : null;
-        return { id: item.id, pieces: piecesAt(item, look, scale), ...(on && { wall: `${f.id} ${wallKey(on.seg)}` }) };
+        return { id: item.id, pieces: piecesAt(item, look, scale, f.ceiling_height), ...(on && { wall: `${f.id} ${wallKey(on.seg)}` }) };
       }),
       cables: [],
     };
@@ -1842,7 +1842,7 @@ function worldOf(f: Floor): WalkWorld | null {
   const scale = effectiveScale(f);
   // One can go out of the house where there is ground, not from higher up.
   const bounds = f.id === groundFloor(ed.project!)?.id ? null : footprint({ walls: f.design.walls }).map((ring) => ring.map((p) => toMeters(p, scale)));
-  const furniture = view.value.furniture ? (f.design.furniture ?? []).flatMap((x) => furniturePrisms(x, ed.lookOfFurniture(x), scale)) : [];
+  const furniture = view.value.furniture ? (f.design.furniture ?? []).flatMap((x) => furniturePrisms(x, ed.lookOfFurniture(x), scale, f.ceiling_height)) : [];
   return walkWorld([...part.prisms.filter((p) => p.kind === 'wall' || p.kind === 'column').flatMap((p) => p.list), ...furniture], openingSpots(f), part.doors, bounds);
 }
 /** The floors that one gets to by the stairs of the one where one is. */

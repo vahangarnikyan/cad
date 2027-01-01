@@ -445,7 +445,7 @@ export interface Stair {
   railColor: string;
 }
 
-export type FurnitureCategory = 'sofa' | 'armchair' | 'coffeeTable' | 'tvUnit' | 'tv' | 'diningTable' | 'chair';
+export type FurnitureCategory = 'sofa' | 'armchair' | 'coffeeTable' | 'tvUnit' | 'tv' | 'diningTable' | 'chair' | 'floorLamp' | 'fireplace' | 'robotStation';
 /** What was set for a model, by the key of its field: see lib/furniture/model. */
 export type FurnitureValues = Record<string, number | string | boolean>;
 /** All furniture of a type is the same. Belongs to the project. */

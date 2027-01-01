@@ -1,4 +1,4 @@
-import type { FurnitureCategory, FurnitureValues } from '../../../types';
+import type { FurnitureCategory, FurnitureValues, Pt } from '../../../types';
 import type { Part } from './pieces';
 
 /** What can be set for a model. key: where it is in the values of a type. when: whether it matters, with the other values as they are. */
@@ -19,6 +19,11 @@ export interface Size {
   depth: number;
   height: number;
 }
+/** Something that is only on the plan. free: space that should stay empty. */
+export interface Mark {
+  outline: Pt[];
+  plan: NonNullable<Part['plan']> | 'free';
+}
 export interface Model {
   id: string;
   category: FurnitureCategory;
@@ -27,6 +32,10 @@ export interface Model {
   size: (v: FurnitureValues) => Size;
   /** All of it, in 3D and on the plan alike. y is 0 at its back, or in its middle when that is its anchor. */
   parts: (v: FurnitureValues) => Part[];
+  /** What goes on from its top up to the ceiling, which is this high above its underside: not part of its size. */
+  rise?: (v: FurnitureValues, to: number) => Part[];
+  /** What the plan shows besides its parts. */
+  marks?: (v: FurnitureValues) => Mark[];
   /** The point that stays where it is when its size changes: a sofa stays against its wall, a table around its middle. */
   anchor: 'back' | 'middle';
   /** As wide from every direction, so that it goes as close to a wall at any angle. */

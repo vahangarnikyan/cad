@@ -109,6 +109,39 @@ describe('a table with rounded ends', () => {
   });
 });
 
+describe('what goes up to the ceiling', () => {
+  const top = (id: string, ceiling?: number, values = {}) => Math.max(...piecesAt(at(0, 0), look(id, values), SCALE, ceiling).flatMap((p) => p.rings.map((r) => r.z)));
+  it.each([['fireplace-stove', 'flue', 1], ['fireplace-built', 'chimney', 1.15]] as const)('ends there, unless it is left out or there is no room: %s', (id, key, own) => {
+    expect(top(id, 2.7)).toBeCloseTo(2.7);
+    expect(top(id, 2.7, { [key]: false })).toBeCloseTo(own);
+    expect(top(id, 0.9)).toBeCloseTo(own);
+    expect(top(id)).toBeCloseTo(own);
+  });
+  it('is made of pieces that are not turned inside out', () => {
+    for (const model of models) for (const p of model.rise?.(valuesFor(model), 2.7) ?? []) expect(p.rings[1].z).toBeGreaterThan(p.rings[0].z);
+  });
+});
+
+describe('a robot station', () => {
+  it('shows how much space it needs, and one can still walk there', () => {
+    const l = look('robot-tower', { front: 1, beside: 0.5 });
+    const { width, depth } = l.model.size(l.values);
+    expect(extent(l.model.marks!(l.values)[0].outline)).toEqual([-width / 2 - 0.5, width / 2 + 0.5, 0, depth + 1]);
+    expect(l.model.marks!({ ...l.values, front: 0, beside: 0 })).toEqual([]);
+    expect(extent(furniturePrisms(at(0, 0), l, SCALE).flatMap((p) => p.outline))[3]).toBeCloseTo(depth);
+  });
+});
+
+describe('a fireplace', () => {
+  it('has an opening that fits in it', () => {
+    for (const v of variants(models.find((m) => m.id === 'fireplace-built')!)) {
+      expect(v.openWidth as number).toBeLessThan((v.width as number) - 0.2);
+      expect((v.openHeight as number) + (v.raise as number)).toBeLessThan((v.height as number) - 0.1);
+      expect(v.openHeight as number).toBeGreaterThan(0.29);
+    }
+  });
+});
+
 describe('left and right', () => {
   it('are as seen from in front, on the plan and in 3D', () => {
     // Facing down on the plan, one looks at it from below: its right is to the right.

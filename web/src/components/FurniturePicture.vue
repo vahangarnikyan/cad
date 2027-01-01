@@ -9,7 +9,10 @@ const props = withDefaults(defineProps<{ look: Look; size?: [number, number] }>(
 const canvas = ref<HTMLCanvasElement>();
 /** How much finer it is drawn, for smooth edges. */
 const FINE = 3;
-const draw = () => drawPicture(canvas.value, props.look.model.parts(props.look.values).map((p) => ({ color: p.color, triangles: trianglesIn(p) })), { x: props.look.values.side === 'left' ? 0.65 : -0.65, y: 1.25, z: 0.85 });
+/** What goes up to the ceiling is only shown to begin. */
+const BEGIN = 0.35;
+const parts = ({ model, values }: Look) => [...model.parts(values), ...(model.rise?.(values, model.size(values).height + BEGIN) ?? [])];
+const draw = () => drawPicture(canvas.value, parts(props.look).map((p) => ({ color: p.color, triangles: trianglesIn(p) })), { x: props.look.values.side === 'left' ? 0.65 : -0.65, y: 1.25, z: 0.85 });
 onMounted(draw);
 watch(() => JSON.stringify([props.look.model.id, props.look.values]), draw);
 </script>

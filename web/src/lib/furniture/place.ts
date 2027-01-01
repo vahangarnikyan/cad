@@ -33,15 +33,17 @@ export function cornersOf(at: Spot, look: Look, scale: number): Pt[] {
   return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => putter(at, 1 / scale)({ x: (i * width) / 2, y: m + (j * depth) / 2 }));
 }
 
-/** All of it in meters, on the plan of its floor. */
-export function piecesAt(item: Furniture, look: Look, scale: number): Piece[] {
+/** All of it in meters, on the plan of its floor. ceiling: how high that is, for what goes up to it. */
+export function piecesAt(item: Furniture, look: Look, scale: number, ceiling = 0): Piece[] {
   const put = putter({ x: item.x * scale, y: item.y * scale, rot: item.rot }, 1);
   const up = liftOf(item, look);
-  return look.model.parts(look.values).map(({ rings, color }) => ({ color, rings: rings.map(({ outline, z }) => ({ outline: outline.map(put), z: z + up })) }));
+  const { model, values } = look;
+  const rise = ceiling - up > model.size(values).height + 0.01 ? model.rise?.(values, ceiling - up) ?? [] : [];
+  return [...model.parts(values), ...rise].map(({ rings, color }) => ({ color, rings: rings.map(({ outline, z }) => ({ outline: outline.map(put), z: z + up })) }));
 }
 /** What one bumps into, in meters. */
-export const furniturePrisms = (item: Furniture, look: Look, scale: number): Prism[] =>
-  piecesAt(item, look, scale).map((p) => ({ outline: outlineOf(p), from: p.rings[0].z, to: p.rings[p.rings.length - 1].z }));
+export const furniturePrisms = (item: Furniture, look: Look, scale: number, ceiling?: number): Prism[] =>
+  piecesAt(item, look, scale, ceiling).map((p) => ({ outline: outlineOf(p), from: p.rings[0].z, to: p.rings[p.rings.length - 1].z }));
 
 // ---- placing
 /** Whether its back is on a wall, so that it goes along with that. */

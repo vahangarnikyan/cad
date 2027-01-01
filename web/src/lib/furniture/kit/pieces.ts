@@ -48,6 +48,26 @@ export function post(outline: Pt[], z1: number, z2: number, color: string, plan?
   const mid = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
   return { rings: [{ outline: outline.map((p) => ({ x: mid.x + (p.x - mid.x) * foot, y: mid.y + (p.y - mid.y) * foot })), z: z1 }, { outline, z: z2 }], color, plan };
 }
+/** Along a line from back to front and up, right in the middle. thick: to each side of it. */
+export function rod(line: { y: number; z: number }[], thick: number, color: string): Part[] {
+  return line.slice(1).map((b, i) => {
+    const a = line[i];
+    const long = Math.hypot(b.y - a.y, b.z - a.z);
+    const n = { y: (-(b.z - a.z) / long) * thick, z: ((b.y - a.y) / long) * thick };
+    const corners = [[a, 1], [b, 1], [b, -1], [a, -1]].map(([p, side]) => { const [at, s] = [p as typeof a, side as number]; return { y: at.y + n.y * s, z: at.z + n.z * s }; });
+    const levels = corners.map((c) => c.z).sort((p, q) => p - q).filter((z, k, all) => !k || z - all[k - 1] > 1e-6);
+    /** From back to front at this height. */
+    const across = (z: number) => {
+      const ys = corners.flatMap((p, k) => {
+        const q = corners[(k + 1) % 4];
+        if (Math.abs(p.z - z) < 1e-6) return [p.y];
+        return (p.z - z) * (q.z - z) < 0 && Math.abs(q.z - z) >= 1e-6 ? [p.y + ((q.y - p.y) * (z - p.z)) / (q.z - p.z)] : [];
+      });
+      return rect(-thick, thick, Math.min(...ys), Math.max(...ys));
+    };
+    return { rings: levels.map((z) => ({ outline: across(z), z })), color };
+  });
+}
 /** As in a mirror, left and right swapped. */
 export const mirrored = <T extends Piece>(parts: T[]): T[] => parts.map((p) => ({ ...p, rings: p.rings.map(({ outline, z }) => ({ outline: outline.map(({ x, y }) => ({ x: -x, y })), z })) }));
 /** Seen from above. */

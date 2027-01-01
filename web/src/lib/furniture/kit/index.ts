@@ -3,9 +3,12 @@
  * What is here is a promise to models, so changing it means looking at all of them.
  */
 export type { FurnitureValues, Pt } from '../../../types';
-export { colorIn, countOf, numberIn, type CountField, type Field, type Model, type Size } from './model';
-export { box, cushion, ellipse, mirrored, pill, post, type Box, type Part } from './pieces';
+export { colorIn, countOf, numberIn, type CountField, type Field, type Mark, type Model, type Size } from './model';
+export { box, cushion, ellipse, mirrored, pill, post, rod, type Box, type Part } from './pieces';
 export * from './cabinets';
+export * from './fire';
+export * from './lamps';
+export * from './robots';
 export * from './screen';
 export * from './tables';
 export * from './upholstery';

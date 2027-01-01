@@ -12,6 +12,14 @@ import coffeeRound from './models/coffee-round';
 import diningOval from './models/dining-oval';
 import diningRectangular from './models/dining-rectangular';
 import diningRound from './models/dining-round';
+import fireplaceBuilt from './models/fireplace-built';
+import fireplaceStove from './models/fireplace-stove';
+import fireplaceWall from './models/fireplace-wall';
+import lampArc from './models/lamp-arc';
+import lampStraight from './models/lamp-straight';
+import lampTripod from './models/lamp-tripod';
+import robotDock from './models/robot-dock';
+import robotTower from './models/robot-tower';
 import sofaChaise from './models/sofa-chaise';
 import sofaCorner from './models/sofa-corner';
 import sofaStraight from './models/sofa-straight';
@@ -44,6 +52,9 @@ export const CATEGORIES: Record<FurnitureCategory, Category> = {
   tv: { label: 'TV', letters: 'TV', one: 'a TV', models: [tvWall, tvFeet, tvStand] },
   diningTable: { label: 'Dining table', letters: 'DT', one: 'a dining table', models: [diningRectangular, diningRound, diningOval] },
   chair: { label: 'Chair', letters: 'CH', one: 'a chair', models: [chairWood, chairSoft, chairBar] },
+  floorLamp: { label: 'Floor lamp', letters: 'FL', one: 'a floor lamp', models: [lampStraight, lampTripod, lampArc] },
+  fireplace: { label: 'Fireplace', letters: 'FP', one: 'a fireplace', models: [fireplaceBuilt, fireplaceWall, fireplaceStove] },
+  robotStation: { label: 'Robot station', letters: 'RS', one: 'a robot vacuum station', models: [robotDock, robotTower] },
 };
 export const CATEGORY_IDS = Object.keys(CATEGORIES) as FurnitureCategory[];
 export const isCategory = (x: string): x is FurnitureCategory => Object.hasOwn(CATEGORIES, x);
