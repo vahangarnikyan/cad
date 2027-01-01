@@ -3,8 +3,8 @@ import type { El, Furniture, FurnitureValues, Pt, Wall } from '../../types';
 import { walkBy, walkWorld } from '../space/walk';
 import { carryBacked } from '../walls/mounts';
 import { CATEGORIES, CATEGORY_IDS, lookOf, nextFurnitureName, plainLook, type Look } from './index';
-import { valuesFor, type Model } from './model';
-import { outlineOf, trianglesIn } from './pieces';
+import { valuesFor, type Model } from './kit/model';
+import { outlineOf, trianglesIn } from './kit/pieces';
 import { AGAINST, axesAt, cornersOf, furniturePrisms, gripsOf, hasBack, hasSocket, middleOf, piecesAt, pullFront, pullSide, snapFurniture, turned } from './place';
 
 const models = CATEGORY_IDS.flatMap((c) => CATEGORIES[c].models as Model[]);
@@ -64,6 +64,39 @@ describe('values', () => {
   it('make a TV as large as its diagonal', () => {
     const { width, height } = look('tv-wall', { diagonal: 55 }).model.size({ diagonal: 55, frame: '#000000' });
     expect([width, height].map((x) => +x.toFixed(2))).toEqual([1.23, 0.7]);
+  });
+});
+
+describe('seats', () => {
+  /** How many seat cushions there are: along the wall, and coming forward. */
+  const seats = (id: string, values: FurnitureValues = {}) => {
+    const { model, values: v } = look(id, values);
+    const all = model.parts(v).map((p) => extent(p.rings.flatMap((r) => r.outline)).concat(p.rings[0].z, p.rings[p.rings.length - 1].z)).filter((b) => b[4] === 0.26 && Math.abs(b[5] - 0.44) < 1e-9);
+    const first = all.filter((b) => b[2] < 0.5);
+    return [first.length, all.length - first.length];
+  };
+  it('are added and left out as a side gets longer and shorter, on both sides alike', () => {
+    expect(seats('sofa-corner')).toEqual([1 + 2, 2]);
+    expect(seats('sofa-corner', { width: 4.5 })).toEqual([1 + 5, 2]);
+    expect(seats('sofa-corner', { width: 2, long: 3.5 })).toEqual([1 + 1, 3]);
+    expect([1.2, 2.2, 4].map((width) => seats('sofa-straight', { width })[0])).toEqual([1, 3, 5]);
+    expect([1.8, 2.6, 4.5].map((width) => seats('sofa-chaise', { width })[0])).toEqual([1 + 1, 1 + 2, 1 + 5]);
+  });
+  it('keep their number when that is set, on either side, as in projects from before', () => {
+    expect(seats('sofa-corner', { width: 4.5, long: 3.5, seats: 2 })).toEqual([1 + 2, 3]);
+    expect(seats('sofa-corner', { width: 4.5, long: 3.5, longSeats: 1 })).toEqual([1 + 5, 1]);
+    expect(look('sofa-straight', { seats: 0 }).values.seats).toBe(0);
+  });
+  it('say how wide they are', () => {
+    const { model, values } = look('sofa-corner', { seats: 2, longSeats: 1 });
+    expect(model.facts!(values).map((x) => +x.meters.toFixed(3))).toEqual([0.835, 1.07]);
+  });
+  it('have their backs right behind them', () => {
+    const { model, values } = look('sofa-corner', { long: 3.5 });
+    const sides = model.parts(values).map((p) => ({ b: extent(p.rings.flatMap((r) => r.outline)), z: p.rings[0].z }));
+    const edges = (z: number, x: number) => sides.filter((s) => Math.abs(s.z - z) < 1e-9 && Math.abs(s.b[0] - x) < 1e-9 && s.b[2] > 0.9).map((s) => [s.b[2], s.b[3]].map((n) => n.toFixed(4)));
+    expect(edges(0.42, -1.4 + 0.12)).toEqual(edges(0.26, -1.4 + 0.216));
+    expect(edges(0.42, -1.4 + 0.12).length).toBe(3);
   });
 });
 

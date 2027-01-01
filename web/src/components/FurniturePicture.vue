@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, ref, watch } from 'vue';
 import type { Look } from '../lib/furniture';
-import { trianglesIn } from '../lib/furniture/pieces';
+import { trianglesIn } from '../lib/furniture/kit/pieces';
 import { drawPicture } from '../lib/picture';
 
 /** Furniture as one stands before it, a little higher and to the side. size: on the page. */

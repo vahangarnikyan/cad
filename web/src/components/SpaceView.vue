@@ -33,7 +33,7 @@ import { EYE, beforeDoor, doorsNear, freeNear, gapBarriers, levelAt, shifted, st
 import { guardPieces, stairPieces, trianglesOf, type Slant } from '../lib/space/stairs';
 import { guardEdges, openEdges } from '../lib/stairs';
 import type { Shade } from '../lib/picture';
-import { trianglesIn, type Piece } from '../lib/furniture/pieces';
+import { trianglesIn, type Piece } from '../lib/furniture/kit/pieces';
 import { AGAINST, furniturePrisms, piecesAt } from '../lib/furniture/place';
 import { wallSegments } from '../lib/walls/model';
 import { mountAt } from '../lib/walls/mounts';

@@ -1,4 +1,4 @@
-import type { Pt, Pt3 } from '../../types';
+import type { Pt, Pt3 } from '../../../types';
 
 /**
  * What furniture is made of, in meters. x goes to the right as seen from in front of it, y from its back to its front, and

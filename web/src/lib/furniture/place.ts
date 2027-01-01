@@ -3,8 +3,8 @@ import { dist, projectOnSegment, segmentsCross } from '../geometry';
 import type { Prism } from '../space/place';
 import { wallSegments } from '../walls/model';
 import { liftOf, type Look } from './index';
-import { numberIn, valuesFor } from './model';
-import { outlineOf, type Piece } from './pieces';
+import { numberIn, valuesFor } from './kit/model';
+import { outlineOf, type Piece } from './kit/pieces';
 
 /** Where furniture is on the plan. Places are in plan units, and sizes in meters; scale: meters per plan unit. */
 export type Spot = Pick<Furniture, 'x' | 'y' | 'rot'>;
@@ -80,7 +80,7 @@ export function snapFurniture(p: Pt, rot: number, look: Look, walls: Wall[], rea
     const { right, front } = axesAt(rot);
     const lines = near(Math.max(w, d) / 2 + reach)
       .map((x) => {
-        const half = look.model.id === 'coffee-round' ? w / 2 : (Math.abs(right.x * x.out.x + right.y * x.out.y) * w + Math.abs(front.x * x.out.x + front.y * x.out.y) * d) / 2;
+        const half = look.model.round ? w / 2 : (Math.abs(right.x * x.out.x + right.y * x.out.y) * w + Math.abs(front.x * x.out.x + front.y * x.out.y) * d) / 2;
         return { out: x.out, by: x.face + half - x.across, in: x.beside };
       })
       .filter((x) => Math.abs(x.by) < reach || (x.by > 0 && x.in))

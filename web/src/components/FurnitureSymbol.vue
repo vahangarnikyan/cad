@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { Look } from '../lib/furniture';
-import { outlineOf } from '../lib/furniture/pieces';
+import { outlineOf } from '../lib/furniture/kit/pieces';
 import type { Spot } from '../lib/furniture/place';
 
 /** Furniture on the plan, as seen from above and to scale. scale: meters per plan unit. */

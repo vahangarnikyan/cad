@@ -14,7 +14,7 @@ import { groundFloor, linedUp, mapRisers, putRisers, risersOf, sourceThrough, vi
 import { canBeWireOut, isWallMounted } from '../lib/elements';
 import { uid } from '../lib/geometry';
 import { categoryOf, isCategory, lookOf, modelById, nextFurnitureName, plainLook, type Look as FurnitureLook } from '../lib/furniture';
-import { valuesFor } from '../lib/furniture/model';
+import { valuesFor } from '../lib/furniture/kit/model';
 import { AGAINST, hasBack, turned, type Spot } from '../lib/furniture/place';
 import { panelOf } from '../lib/panel';
 import { toImageFile } from '../lib/pdf';

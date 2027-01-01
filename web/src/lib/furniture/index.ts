@@ -1,12 +1,19 @@
 import type { Furniture, FurnitureCategory, FurnitureType, FurnitureValues } from '../../types';
-import { COFFEE_TABLES } from './coffeeTable';
-import { valuesFor, type Model } from './model';
-import { SOFAS } from './sofa';
-import { TVS } from './tv';
+import { valuesFor, type Model } from './kit/model';
+import coffeeOval from './models/coffee-oval';
+import coffeeRectangular from './models/coffee-rectangular';
+import coffeeRound from './models/coffee-round';
+import sofaChaise from './models/sofa-chaise';
+import sofaCorner from './models/sofa-corner';
+import sofaStraight from './models/sofa-straight';
+import tvFeet from './models/tv-feet';
+import tvStand from './models/tv-stand';
+import tvWall from './models/tv-wall';
 
 /**
  * Furniture: a category has models, each with a shape of its own, and a model has values that can be set. What was set is
  * kept as a type of the project (SF1, TV1, ...), as with doors and windows: all of one type are the same.
+ * A model is a folder in models/ that uses nothing but the kit. The rest of the app asks a model what it is like, and never which one it is.
  */
 interface Category {
   label: string;
@@ -18,9 +25,9 @@ interface Category {
   models: readonly Model[];
 }
 export const CATEGORIES: Record<FurnitureCategory, Category> = {
-  sofa: { label: 'Sofa', letters: 'SF', one: 'a sofa', models: SOFAS },
-  coffeeTable: { label: 'Coffee table', letters: 'CT', one: 'a coffee table', models: COFFEE_TABLES },
-  tv: { label: 'TV', letters: 'TV', one: 'a TV', models: TVS },
+  sofa: { label: 'Sofa', letters: 'SF', one: 'a sofa', models: [sofaStraight, sofaCorner, sofaChaise] },
+  coffeeTable: { label: 'Coffee table', letters: 'CT', one: 'a coffee table', models: [coffeeRectangular, coffeeRound, coffeeOval] },
+  tv: { label: 'TV', letters: 'TV', one: 'a TV', models: [tvWall, tvFeet, tvStand] },
 };
 export const CATEGORY_IDS = Object.keys(CATEGORIES) as FurnitureCategory[];
 export const isCategory = (x: string): x is FurnitureCategory => Object.hasOwn(CATEGORIES, x);

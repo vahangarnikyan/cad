@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { liftOf } from '../lib/furniture';
-import { valuesFor, type Field } from '../lib/furniture/model';
+import { AUTO, countOf, valuesFor, type Field } from '../lib/furniture/kit/model';
 import { AGAINST, hasSocket } from '../lib/furniture/place';
 import { wallSegments } from '../lib/walls/model';
 import { mountAt } from '../lib/walls/mounts';
@@ -84,12 +84,15 @@ const turn = (e: Event) => ed.turnFurniture(props.item.id, Number((e.target as H
   <template v-for="f in plain" :key="f.key">
     <LengthInput v-if="f.kind === 'length'" :label="f.label" :title="f.title" :value="valueOf(f) as number" :min="f.range[0]" :max="f.range[1]" :step="f.step" @change="set(f.key, $event)" />
     <TextField v-else-if="f.kind === 'inches'" :label="f.label" type="number" unit="in" :min="f.range[0]" :max="f.range[1]" step="1" :value="valueOf(f) as number" @change="setNumber(f, $event)" />
-    <CountField v-else-if="f.kind === 'count'" :label="f.label" :model-value="valueOf(f) as number" :min="f.range[0]" :max="f.range[1]" @update:model-value="(n) => { if (n >= f.range[0] && n <= f.range[1]) set(f.key, n); }" />
+    <template v-else-if="f.kind === 'count'">
+      <CountField :label="f.label" :title="f.title" :model-value="countOf(f, look.values)" :min="f.range[0]" :max="f.range[1]" @update:model-value="(n) => { if (n >= f.range[0] && n <= f.range[1]) set(f.key, n); }" />
+      <label v-if="f.auto" class="check"><input type="checkbox" :aria-label="`${f.label}: as many as fit`" :checked="valueOf(f) === AUTO" @change="set(f.key, ($event.target as HTMLInputElement).checked ? AUTO : countOf(f, look.values))" /><span>Auto: as many as fit</span></label>
+    </template>
     <ChoiceGroup v-else-if="f.kind === 'choice'" caption :label="f.label" :title="f.title" :options="[...f.options]" :model-value="valueOf(f) as string" @update:model-value="set(f.key, $event)" />
     <label v-else-if="f.kind === 'toggle'" class="check"><input type="checkbox" :checked="valueOf(f) as boolean" @change="set(f.key, ($event.target as HTMLInputElement).checked)" /><span>{{ f.label }}</span></label>
   </template>
   <div v-for="f in colors" :key="f.key" class="window-colour"><div class="part-name">{{ f.label }}</div><ColorChoice :color="valueOf(f) as string" @choose="set(f.key, $event)" /></div>
-  <dl class="values"><div><dt>Takes up</dt><dd>{{ len(size.width) }} × {{ len(size.depth) }} × {{ len(size.height) }}</dd></div></dl>
+  <dl class="values"><div><dt>Takes up</dt><dd>{{ len(size.width) }} × {{ len(size.depth) }} × {{ len(size.height) }}</dd></div><div v-for="x in look.model.facts?.(look.values)" :key="x.label"><dt>{{ x.label }}</dt><dd>{{ len(x.meters) }}</dd></div></dl>
   <h3>This one only</h3>
   <label v-if="!hangs" class="check"><input type="checkbox" :checked="!item.free" @change="ed.changeFurniture(item.id, { free: !($event.target as HTMLInputElement).checked || undefined })" /><span>Snap to walls</span></label>
   <div :class="{ two: !hangs && look.model.lift }">
