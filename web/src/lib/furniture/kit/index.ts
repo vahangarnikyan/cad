@@ -4,7 +4,7 @@
  */
 export type { FurnitureValues, Pt } from '../../../types';
 export { colorIn, countOf, numberIn, type CountField, type Field, type Model, type Size } from './model';
-export { box, cushion, ellipse, mirrored, post, type Box, type Part } from './pieces';
+export { box, cushion, ellipse, mirrored, pill, post, type Box, type Part } from './pieces';
 export * from './cabinets';
 export * from './screen';
 export * from './tables';

@@ -100,6 +100,15 @@ describe('seats', () => {
   });
 });
 
+describe('a table with rounded ends', () => {
+  it.each(['coffee-oval', 'dining-oval'])('is straight in the middle, with half a circle at both ends: %s', (id) => {
+    const { model, values } = look(id, { width: 2, depth: 0.8 });
+    const top = outlineOf(model.parts(values).find((p) => p.plan === 'body')!);
+    expect(extent(top.filter((p) => Math.abs(Math.abs(p.y) - 0.4) < 1e-9))).toEqual([-0.6, 0.6, -0.4, 0.4].map((x) => expect.closeTo(x)));
+    for (const p of top) expect(Math.hypot(Math.abs(p.x) - 0.6, p.y)).toBeCloseTo(0.4);
+  });
+});
+
 describe('left and right', () => {
   it('are as seen from in front, on the plan and in 3D', () => {
     // Facing down on the plan, one looks at it from below: its right is to the right.

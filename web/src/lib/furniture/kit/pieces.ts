@@ -19,11 +19,11 @@ export type Box = [x1: number, x2: number, y1: number, y2: number, z1: number, z
 const rect = (x1: number, x2: number, y1: number, y2: number): Pt[] => [{ x: x1, y: y1 }, { x: x2, y: y1 }, { x: x2, y: y2 }, { x: x1, y: y2 }];
 /** Steps in a rounded corner. */
 const BEND = 4;
-function rounded(x1: number, x2: number, y1: number, y2: number, radius: number): Pt[] {
+function rounded(x1: number, x2: number, y1: number, y2: number, radius: number, bend = BEND): Pt[] {
   const r = Math.max(0, Math.min(radius, (x2 - x1) / 2, (y2 - y1) / 2));
   const corners = [[x2 - r, y2 - r], [x1 + r, y2 - r], [x1 + r, y1 + r], [x2 - r, y1 + r]];
-  return corners.flatMap(([x, y], i) => Array.from({ length: BEND + 1 }, (_, k) => {
-    const angle = ((i + k / BEND) * Math.PI) / 2;
+  return corners.flatMap(([x, y], i) => Array.from({ length: bend + 1 }, (_, k) => {
+    const angle = ((i + k / bend) * Math.PI) / 2;
     return { x: x + Math.cos(angle) * r, y: y + Math.sin(angle) * r };
   }));
 }
@@ -31,6 +31,9 @@ function rounded(x1: number, x2: number, y1: number, y2: number, radius: number)
 const AROUND = 48;
 export const ellipse = (x: number, y: number, rx: number, ry: number, sides = AROUND): Pt[] =>
   Array.from({ length: sides }, (_, i) => ({ x: x + Math.cos((2 * Math.PI * i) / sides) * rx, y: y + Math.sin((2 * Math.PI * i) / sides) * ry }));
+
+/** Straight in the middle, with half a circle at both ends. Around 0, and as far to each side as an ellipse with these. */
+export const pill = (rx: number, ry: number): Pt[] => rounded(-rx, rx, -ry, ry, Math.min(rx, ry), AROUND / 4);
 
 export const box = ([x1, x2, y1, y2, z1, z2]: Box, color: string, plan?: Part['plan']): Part => ({ rings: [z1, z2].map((z) => ({ outline: rect(x1, x2, y1, y2), z })), color, plan });
 /** With soft edges all around. */

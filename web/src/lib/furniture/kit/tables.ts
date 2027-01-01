@@ -1,6 +1,6 @@
 import type { FurnitureValues, Pt } from '../../../types';
 import { colorIn, numberIn, type Field } from './model';
-import { ellipse, post, type Part } from './pieces';
+import { ellipse, pill, post, type Part } from './pieces';
 
 /** What tables have in common. */
 const upright = (range: readonly [number, number], start: number): Field[] => [
@@ -17,16 +17,17 @@ export const TABLE_COLORS: Field[] = [
 ];
 export const length = (key: string, label: string, range: readonly [number, number], start: number): Field => ({ key, label, kind: 'length', range, step: 0.05, start });
 
-/** What the top stands on. spots: where legs go; leg: how thick they are, from their middle. */
-export function stand(v: FurnitureValues, width: number, depth: number, spots: Pt[], leg = 0.022): Part[] {
+/** What the top stands on. spots: where legs go; leg: how thick they are, from their middle; shape: that of a central base. */
+export function stand(v: FurnitureValues, width: number, depth: number, spots: Pt[], leg = 0.022, shape = (rx: number, ry: number) => ellipse(0, 0, rx, ry)): Part[] {
   const [under, color] = [numberIn(v, 'height') - numberIn(v, 'top'), colorIn(v, 'legColor')];
   if (v.base === 'legs') return spots.map((p) => post(ellipse(p.x, p.y, leg, leg, 12), 0, under, color, 'under', 0.65));
   const foot = [width * 0.28, depth * 0.28];
-  return [post(ellipse(0, 0, foot[0], foot[1]), 0, 0.02, color, 'under'), post(ellipse(0, 0, foot[0] * 0.3, foot[1] * 0.3, 24), 0.02, under, color)];
+  return [post(shape(foot[0], foot[1]), 0, 0.02, color, 'under'), post(shape(foot[0] * 0.3, foot[1] * 0.3), 0.02, under, color)];
 }
-/** Of an oval, a round one being as wide as it is deep. */
-export function oval(v: FurnitureValues, width: number, depth: number, leg?: number): Part[] {
+/** All of a table with half a circle at both ends, which is a round one when it is as wide as it is deep. */
+export function pillTable(v: FurnitureValues, width: number, depth: number, leg?: number): Part[] {
   const height = numberIn(v, 'height');
-  const at = (a: number) => ({ x: Math.cos(a) * (width / 2) * 0.78, y: Math.sin(a) * (depth / 2) * 0.78 });
-  return [post(ellipse(0, 0, width / 2, depth / 2), height - numberIn(v, 'top'), height, colorIn(v, 'topColor'), 'body'), ...stand(v, width, depth, [1, 3, 5, 7].map((i) => at((i * Math.PI) / 4)), leg)];
+  const inset = 0.225 * Math.min(width, depth);
+  const [x, y] = [width / 2 - inset, depth / 2 - inset];
+  return [post(pill(width / 2, depth / 2), height - numberIn(v, 'top'), height, colorIn(v, 'topColor'), 'body'), ...stand(v, width, depth, [{ x, y }, { x: -x, y }, { x: -x, y: -y }, { x, y: -y }], leg, pill)];
 }

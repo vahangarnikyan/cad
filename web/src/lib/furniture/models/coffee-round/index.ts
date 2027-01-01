@@ -1,4 +1,4 @@
-import { length, numberIn, oval, TABLE, TABLE_COLORS, type Model } from '../../kit';
+import { length, numberIn, pillTable, TABLE, TABLE_COLORS, type Model } from '../../kit';
 
 const model: Model = {
   id: 'coffee-round',
@@ -9,7 +9,7 @@ const model: Model = {
   pull: { x: 'width', y: 'width' },
   fields: [length('width', 'Diameter', [0.3, 1.5], 0.8), ...TABLE, ...TABLE_COLORS],
   size: (v) => ({ width: numberIn(v, 'width'), depth: numberIn(v, 'width'), height: numberIn(v, 'height') }),
-  parts: (v) => oval(v, numberIn(v, 'width'), numberIn(v, 'width')),
+  parts: (v) => pillTable(v, numberIn(v, 'width'), numberIn(v, 'width')),
 };
 
 export default model;
