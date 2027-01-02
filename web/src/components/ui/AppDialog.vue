@@ -2,8 +2,9 @@
 import { onMounted, ref } from 'vue';
 import AppIcon from './AppIcon.vue';
 
-/** Open for as long as it is there: use v-if. long: only the middle scrolls when it does not fit. */
-defineProps<{ title: string; wide?: boolean; long?: boolean }>();
+/** Open for as long as it is there: use v-if. long: only the middle scrolls when it does not fit. full: as wide as the window. done: what is in it has been done already, so there is nothing to cancel. */
+defineProps<{ title: string; wide?: boolean; long?: boolean; full?: boolean; done?: boolean }>();
+defineOptions({ inheritAttrs: false });
 const emit = defineEmits<{ close: []; submit: [] }>();
 const root = ref<HTMLDialogElement | null>(null);
 onMounted(() => root.value!.showModal());
@@ -12,7 +13,7 @@ onMounted(() => root.value!.showModal());
 <template>
   <Teleport to="body">
     <!-- A press beside it lands on the dialog itself. Keys stay in here: the editor behind it listens to them too. -->
-    <dialog ref="root" class="dialog" :class="{ wide, long }" :aria-label="title" autofocus @cancel.prevent="emit('close')" @pointerdown.self="emit('close')" @keydown.stop>
+    <dialog v-bind="$attrs" ref="root" class="dialog" :class="{ wide, long, full }" :aria-label="title" autofocus @cancel.prevent="emit('close')" @pointerdown.self="emit('close')" @keydown.stop>
       <form @submit.prevent="emit('submit')">
         <header>
           <h2>{{ title }}</h2>
@@ -20,8 +21,9 @@ onMounted(() => root.value!.showModal());
         </header>
         <div class="body"><slot /></div>
         <footer>
-          <button type="button" class="btn" @click="emit('close')">Cancel</button>
-          <slot name="action" />
+          <slot v-if="done" name="action" />
+          <button type="button" class="btn" @click="emit('close')">{{ done ? 'Done' : 'Cancel' }}</button>
+          <slot v-if="!done" name="action" />
         </footer>
       </form>
     </dialog>

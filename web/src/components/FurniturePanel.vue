@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import { liftOf } from '../lib/furniture';
 import { valuesFor, type Field, type RunField } from '../lib/furniture/kit/model';
+import type { Place } from '../lib/furniture/kit/runs';
 import { AGAINST, hasSocket } from '../lib/furniture/place';
 import { wallSegments } from '../lib/walls/model';
 import { mountAt } from '../lib/walls/mounts';
@@ -16,6 +17,7 @@ import FurniturePicture from './FurniturePicture.vue';
 import LengthInput from './LengthInput.vue';
 import RunEditor from './RunEditor.vue';
 import AppAlert from './ui/AppAlert.vue';
+import AppDialog from './ui/AppDialog.vue';
 import ChoiceGroup from './ui/ChoiceGroup.vue';
 import SelectField from './ui/SelectField.vue';
 import TextField from './ui/TextField.vue';
@@ -46,7 +48,19 @@ const colors = computed(() => fields.value.filter((f) => f.kind === 'color'));
 /** Sides with sections, of which one is shown. */
 const runs = computed(() => fields.value.filter((f): f is RunField & Field => f.kind === 'run'));
 const side = ref('');
+const sides = computed(() => runs.value.map((f) => ({ value: f.key, label: f.label })));
 const run = computed(() => runs.value.find((f) => f.key === side.value) ?? runs.value[0]);
+const section = ref<Place>({ block: 0, row: 'lower', index: 0 });
+const large = ref(false);
+/** Other keys do not reach the editor while a dialog is open. */
+function onLargeKey(e: KeyboardEvent) {
+  if (!(e.ctrlKey || e.metaKey) || (e.target as HTMLElement).closest('input:not([type=radio], [type=checkbox])')) return;
+  const key = e.key.toLowerCase();
+  if (key !== 'z' && key !== 'y') return;
+  e.preventDefault();
+  if (key === 'y' || e.shiftKey) ed.redo();
+  else ed.undo();
+}
 const valueOf = (f: Field) => look.value.values[f.key];
 function set(key: string, value: FurnitureValues[string] | null) {
   if (value === null || value === '' || Number.isNaN(value)) return;
@@ -83,8 +97,17 @@ const turn = (e: Event) => ed.turnFurniture(props.item.id, Number((e.target as H
   <FurnitureGallery :category="item.category" :chosen="look.model.id" @choose="(model) => model !== look.model.id && ed.changeFurnitureType(item.id, { model })" />
   <template v-if="run">
     <h3>Sections</h3>
-    <ChoiceGroup v-if="runs.length > 1" label="Side" :options="runs.map((f) => ({ value: f.key, label: f.label }))" :model-value="run.key" @update:model-value="side = $event" />
-    <RunEditor :key="run.key" :field="run" :values="look.values" @change="set(run.key, $event)" />
+    <ChoiceGroup v-if="runs.length > 1" label="Side" :options="sides" :model-value="run.key" @update:model-value="side = $event" />
+    <button type="button" class="btn small" @click="large = true">Open in a large window</button>
+    <RunEditor v-if="!large" :key="run.key" v-model:chosen="section" :field="run" :values="look.values" @change="set(run.key, $event)" />
+    <AppDialog v-else :title="`Sections of ${type?.name ?? look.model.label}`" full long done @close="large = false" @keydown="onLargeKey">
+      <ChoiceGroup v-if="runs.length > 1" label="Side" :options="sides" :model-value="run.key" @update:model-value="side = $event" />
+      <fieldset class="edits" :disabled="ed.readOnly"><RunEditor :key="run.key" v-model:chosen="section" :field="run" :values="look.values" large @change="set(run.key, $event)" /></fieldset>
+      <template #action>
+        <button type="button" class="btn" :disabled="!ed.canUndo" @click="ed.undo()">Undo</button>
+        <button type="button" class="btn" :disabled="!ed.canRedo" @click="ed.redo()">Redo</button>
+      </template>
+    </AppDialog>
     <h3>All of it</h3>
   </template>
   <FurnitureField v-for="f in plain" :key="f.key" :field="f" :values="look.values" @set="set(f.key, $event)" />

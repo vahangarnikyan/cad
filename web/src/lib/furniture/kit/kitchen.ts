@@ -14,16 +14,18 @@ const length = (key: string, label: string, range: readonly [number, number], st
 const color = (key: string, label: string, start: string): Field => ({ key, label, kind: 'color', start });
 
 const WORKTOP: Field[] = [length('height', 'Height of the worktop', [0.75, 1.1], 0.9, 0.01), length('thick', 'Worktop thickness', [0.01, 0.1], 0.04, 0.005)];
+const hasUppers = (v: FurnitureValues) => v.uppers !== false;
+const UPPERS: Field = { key: 'uppers', label: 'Upper cabinets', kind: 'toggle', start: true };
 const ABOVE: Field[] = [
   length('gap', 'Worktop to uppers', [0.4, 0.8], 0.55, 0.01),
   length('upperHeight', 'Height of the uppers', [0.3, 1.2], 0.75, 0.05, 'What goes from the floor to the top ends where they do'),
-  length('upperDepth', 'Depth of the uppers', [0.25, 0.45], 0.35, 0.01),
+  { ...length('upperDepth', 'Depth of the uppers', [0.25, 0.45], 0.35, 0.01), when: hasUppers },
 ];
 const HANDLES: Field = { key: 'handles', label: 'Handles', kind: 'choice', options: [{ value: 'bar', label: 'Bars' }, { value: 'none', label: 'None' }], start: 'bar' };
 const CLOSED: Field = { key: 'closed', label: 'Closed up to the ceiling', kind: 'toggle', start: false };
 const SPLASHED: Field = { key: 'splash', label: 'Panel behind the worktop', kind: 'toggle', start: true };
 const LOOKS: Field[] = [color('front', 'Color of the lower fronts', '#53645c'), color('body', 'Color inside and of sides', '#e4e1da'), color('top', 'Color of the worktop', '#d8d3c8'), color('appliance', 'Color of appliances', '#c3c8ca')];
-const WALL_LOOKS: Field[] = [color('upperFront', 'Color of the upper fronts', '#ece9e2'), color('tallFront', 'Color of fronts from floor to top', '#53645c'), { ...color('splashColor', 'Color of the panel behind', '#efece6'), when: (v) => v.splash === true }];
+const WALL_LOOKS: Field[] = [{ ...color('upperFront', 'Color of the upper fronts', '#ece9e2'), when: hasUppers }, color('tallFront', 'Color of fronts from floor to top', '#53645c'), { ...color('splashColor', 'Color of the panel behind', '#efece6'), when: (v) => v.splash === true }];
 
 interface Heights {
   deck: number;
@@ -80,7 +82,7 @@ function wallSide(v: FurnitureValues, { key, length: long, beyond }: Pick<Leg, '
   } else if (laid.free > 0) filler.push(...madeOf('tall', { kind: 'panel' }).parts(spaces.tall([long - laid.free, long]), {}));
   // Where sections above do not go as far as those below.
   run.forEach((b, i) => {
-    if (isTall(b) || !b.upper.length) return;
+    if (isTall(b) || !b.upper.length || !hasUppers(v)) return;
     const end = Math.max(...laid.units.filter((u) => u.block === i && u.row === 'upper').map((u) => u.x[1]));
     const s = spaces.upper([end, laid.spans[i][1]]);
     filler.push(...face(s, s.x, s.z));
@@ -96,7 +98,7 @@ function wallSide(v: FurnitureValues, { key, length: long, beyond }: Pick<Leg, '
   return {
     laid,
     parts: [
-      ...laid.units.flatMap((u) => madeOf(u.row, u.unit).parts(spaces[u.row](u.x), valuesOf(u))),
+      ...laid.units.filter((u) => u.row !== 'upper' || hasUppers(v)).flatMap((u) => madeOf(u.row, u.unit).parts(spaces[u.row](u.x), valuesOf(u))),
       ...filler,
       ...joined([ends[0], ...decks, ends[1]]).flatMap(([a, b]) => solid([a, b, 0, deep, h.under, h.deck], top, 'body')),
       ...back.flatMap(([a, b]) => solid([a, b, 0, SPLASH, h.deck, h.hung], colorIn(v, 'splashColor'))),
@@ -106,13 +108,13 @@ function wallSide(v: FurnitureValues, { key, length: long, beyond }: Pick<Leg, '
 function viewOf(v: FurnitureValues, leg: Leg): RunView {
   const { laid, parts } = wallSide(v, { ...leg, beyond: [0, 0] });
   const h = heights(v);
-  return { length: leg.length, parts, laid, z: { lower: [0, h.deck], upper: [h.hung, h.top], tall: [0, h.top] } };
+  return { length: leg.length, parts, laid, z: { lower: [0, h.deck], upper: [h.hung, h.top], tall: [0, h.top] }, ...(!hasUppers(v) && { hidden: ['upper'] as const }) };
 }
 /** What closes it up to the ceiling, over the sections that have a front there. */
 function closing(v: FurnitureValues, leg: Leg, to: number): Part[] {
   const { top } = heights(v);
   const reach = { upper: numberIn(v, 'upperDepth'), tall: numberIn(v, 'depth'), lower: 0 };
-  return layRun(runIn(v, leg.key), WALL_ROWS, leg.length).units.filter((u) => closesAt(u.row, u.unit))
+  return layRun(runIn(v, leg.key), WALL_ROWS, leg.length).units.filter((u) => closesAt(u.row, u.unit) && (u.row !== 'upper' || hasUppers(v)))
     .flatMap((u) => solid([...u.x, 0, reach[u.row], top, to], colorIn(v, u.row === 'tall' ? 'tallFront' : 'upperFront')));
 }
 
@@ -120,8 +122,9 @@ function closing(v: FurnitureValues, leg: Leg, to: number): Part[] {
 const CORNER: Field[] = [
   { key: 'corner', label: 'In the corner', kind: 'choice', options: [{ value: 'doors', label: 'Doors' }, { value: 'blind', label: 'Closed' }], start: 'doors' },
   { ...length('cornerSize', 'Size of the corner', [0.75, 1.2], 0.9, 0.05, 'From the corner of the walls, along both of them'), when: (v) => v.corner === 'doors' },
-  { key: 'cornerUpper', label: 'Above the corner', kind: 'choice', options: [{ value: 'doors', label: 'Doors' }, { value: 'shelves', label: 'Shelves' }, { value: 'empty', label: 'Empty' }], start: 'doors' },
+  { key: 'cornerUpper', label: 'Above the corner', kind: 'choice', options: [{ value: 'doors', label: 'Doors' }, { value: 'shelves', label: 'Shelves' }, { value: 'empty', label: 'Empty' }], start: 'doors', when: hasUppers },
 ];
+const overCorner = (v: FurnitureValues) => (hasUppers(v) ? v.cornerUpper : 'empty');
 /** The least that is left of a side beside its corners. */
 const LEAST_SIDE = 0.3;
 /** How much of both walls it takes. With nothing to open, only as much as the fronts beside it need to pass each other. */
@@ -149,8 +152,8 @@ function cornerParts(v: FurnitureValues): Part[] {
     ...bent(size, below.d, below.z, below.body),
     ...fronts(below, 'top', v.corner !== 'blind'),
     ...(v.splash ? solid([0, SPLASH, SPLASH, below.deep, h.deck, h.hung], colorIn(v, 'splashColor')) : []),
-    ...(v.cornerUpper === 'doors' ? [...bent(size, above.d, above.z, above.body, 'under'), ...fronts(above, 'bottom', true)] : []),
-    ...(v.cornerUpper === 'shelves' ? [...shelf(h.hung, 'under'), ...shelf((h.hung + h.top) / 2), ...shelf(h.top - 0.018), ...bent(size, 0.01, [h.hung + 0.018, h.top - 0.018], shade(above.body)),
+    ...(overCorner(v) === 'doors' ? [...bent(size, above.d, above.z, above.body, 'under'), ...fronts(above, 'bottom', true)] : []),
+    ...(overCorner(v) === 'shelves' ? [...shelf(h.hung, 'under'), ...shelf((h.hung + h.top) / 2), ...shelf(h.top - 0.018), ...bent(size, 0.01, [h.hung + 0.018, h.top - 0.018], shade(above.body)),
       ...[solid([size - 0.018, size, 0.01, above.d, h.hung + 0.018, h.top - 0.018], above.body)].flatMap((side) => [...side, ...across(side)])] : []),
   ];
 }
@@ -202,7 +205,7 @@ export function alongWalls(shape: keyof typeof STARTS): Omit<Model, 'id' | 'cate
     anchor: 'back',
     pull: bentWalls ? (v) => ({ x: 'width', y: turns(v).right && numberIn(v, rightKey) >= long(v) ? rightKey : 'long' }) : { x: 'width', y: 'depth' },
     fields: [
-      ...(bentWalls ? [side('left', 'Left')] : []), side('back', bentWalls ? 'Back' : 'Sections'), ...(bentWalls ? [side('right', 'Right')] : []),
+      ...(bentWalls ? [side('left', 'Left')] : []), side('back', bentWalls ? 'Back' : 'Sections'), ...(bentWalls ? [side('right', 'Right')] : []), UPPERS,
       ...(shape === 'corner' ? [{ key: 'side', label: 'Comes forward on the', title: 'As seen from in front of it', kind: 'choice', options: [{ value: 'left', label: 'Left' }, { value: 'right', label: 'Right' }], start: 'left' } as Field] : []),
       length('width', bentWalls ? 'Length along the back' : 'Width', [{ straight: 0.6, corner: 1.1, both: 1.9 }[shape], 8], { straight: 3.2, corner: 2.9, both: 3.2 }[shape]),
       ...(bentWalls ? [length('long', shape === 'both' ? 'Length on the left' : 'Length coming forward', LONG, 2.5, 0.05, 'From the wall to its front end')] : []),
@@ -220,7 +223,7 @@ export function alongWalls(shape: keyof typeof STARTS): Omit<Model, 'id' | 'cate
     ...(shape === 'corner' && { seenFrom: (v) => (v.side === 'left' ? 'right' : 'left') }),
     size: (v) => ({ width: numberIn(v, 'width'), depth: bentWalls ? long(v) : numberIn(v, 'depth'), height: highest(parts(v)) }),
     parts,
-    rise: (v, to) => (v.closed ? [...legs(v).flatMap((l) => placed(closing(v, l, to), l.put)), ...inCorners(v, () => (v.cornerUpper === 'empty' ? [] : bent(cornerSize(v), numberIn(v, 'upperDepth'), [heights(v).top, to], colorIn(v, 'upperFront'))))] : []),
+    rise: (v, to) => (v.closed ? [...legs(v).flatMap((l) => placed(closing(v, l, to), l.put)), ...inCorners(v, () => (overCorner(v) === 'empty' ? [] : bent(cornerSize(v), numberIn(v, 'upperDepth'), [heights(v).top, to], colorIn(v, 'upperFront'))))] : []),
   };
 }
 

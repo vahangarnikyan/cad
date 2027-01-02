@@ -446,6 +446,7 @@ kbd { display: inline-block; min-width: 20px; margin-left: 6px; padding: 0 5px; 
 /* dialog: a <dialog> opened with showModal(), which keeps the focus inside and closes with Esc */
 .dialog { width: min(400px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); margin: auto; padding: 0; border: 0; border-radius: var(--r-widget); background: var(--surface); color: var(--text); box-shadow: 0 24px 64px rgb(8 11 12 / .55); }
 .dialog.wide { width: min(540px, calc(100vw - 32px)); }
+.dialog.full { width: min(1500px, calc(100vw - 48px)); }
 dialog.dialog:not([open]) { display: none; }
 dialog.dialog { overflow: visible; }
 dialog.dialog:focus-visible { outline: 0; }
@@ -883,6 +884,10 @@ code { padding: 1px 5px; border-radius: var(--r-check); background: var(--well);
 .run-view > div { position: relative; margin: 0 auto; }
 .run-view canvas { display: block; width: 100%; height: 100%; }
 .run-view svg { position: absolute; inset: 0; margin: 0; max-width: none; }
+.run-large { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); align-items: start; gap: 16px 20px; }
+.run-small { display: flex; flex-direction: column; gap: 14px; }
+.run-large .buttons { display: flex; flex-wrap: wrap; gap: 8px; }
+.run-large > :is(.run-view, .buttons, .alert, .hint) { grid-column: 1 / -1; }
 .run-view .pick { stroke: rgb(0 0 0 / .3); stroke-width: 1; }
 .run-view .widths { position: relative; height: 18px; color: #1b2225; font-size: 11px; line-height: 18px; }
 .run-view .widths span { position: absolute; text-align: center; overflow: hidden; white-space: nowrap; }

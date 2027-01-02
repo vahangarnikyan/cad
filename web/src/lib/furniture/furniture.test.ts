@@ -298,6 +298,15 @@ describe('a kitchen', () => {
     expect(l.model.rise!(l.values, 2.7).map((p) => extent(p.rings[0].outline).slice(0, 2).map((x) => +x.toFixed(3)))).toEqual([[-1, 0]]);
     expect(l.model.rise!({ ...l.values, closed: false }, 2.7)).toEqual([]);
   });
+  it.each(['kitchen-straight', 'kitchen-corner', 'kitchen-u'])('can do without uppers, which are as they were when they are back: %s', (id) => {
+    const [all, none] = [look(id), look(id, { uppers: false, closed: true, splash: false })];
+    // Only what is tall goes on above the tap.
+    const fridge = (v: Look) => boxes(v).filter(({ p, z }) => z[1] > 1.3 && p.plan === 'under');
+    expect([fridge(all).length > 0, fridge(none).length]).toEqual([true, 0]);
+    expect(none.model.rise!(none.values, 2.7).length).toBe(1);
+    for (const key of sides(none).map((s) => s.key)) expect(none.values[key]).toEqual(all.values[key]);
+    expect(sides(none).every((s) => s.hidden?.includes('upper'))).toBe(true);
+  });
   it('as an island, has what is chosen behind it', () => {
     const behind = (kind: string) => look('kitchen-island', { behind: kind, depth: 0.6 });
     expect(['panel', 'units', 'seats'].map((x) => [behind(x).values.depth, sides(behind(x)).length])).toEqual([[0.6, 1], [1.1, 2], [0.85, 1]]);

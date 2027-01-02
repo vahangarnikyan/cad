@@ -39,6 +39,8 @@ export interface RunView {
   laid: Laid;
   /** From where to where the sections of a row go up. */
   z: Record<Row, Across>;
+  /** Rows that are left out for now, and keep what was set. */
+  hidden?: readonly Row[];
 }
 
 const LEAST = 0.15;

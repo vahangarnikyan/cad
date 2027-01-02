@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import type { RunField } from '../lib/furniture/kit/model';
 import { trianglesIn } from '../lib/furniture/kit/pieces';
 import { addBeside, beside, canRemove, canSplit, changeKind, inLine, kindOf, layRun, moveLine, removeUnit, samePlace, setWidth, soundRun, splitUnit, swap, unitAt, valuesOf, withUnit, type Place, type Placed, type Row } from '../lib/furniture/kit/runs';
@@ -12,8 +12,9 @@ import LengthInput from './LengthInput.vue';
 import AppAlert from './ui/AppAlert.vue';
 import SelectField from './ui/SelectField.vue';
 
-/** One side of a kitchen from in front, and what can be done with its sections. values: those of all of it. */
-const props = defineProps<{ field: RunField & { key: string }; values: FurnitureValues }>();
+/** One side of a kitchen from in front, as wide as there is room, and what can be done with its sections. values: those of all of it. large: in a window of its own. */
+const props = defineProps<{ field: RunField & { key: string }; values: FurnitureValues; large?: boolean }>();
+const chosen = defineModel<Place>('chosen', { required: true });
 const emit = defineEmits<{ change: [run: Run] }>();
 const ed = useEditor();
 const len = (m: number) => lengthText(m, ed.prefs.units);
@@ -26,34 +27,43 @@ const laid = computed(() => view.value.laid);
 
 // ---- the picture
 const canvas = ref<HTMLCanvasElement>();
-const ROOM = [270, 200] as const;
-/** How much finer it is drawn, for smooth edges. */
-const FINE = 3;
-const height = computed(() => Math.max(...rowsShown.value.map((row) => view.value.z[row][1])));
-const rowsShown = computed(() => (Object.keys(rows.value) as Row[]).filter((row) => rows.value[row].length));
+const box = ref<HTMLElement>();
+const room = ref({ width: 270, height: 200 });
+const measure = () => {
+  if (box.value?.clientWidth) room.value = { width: box.value.clientWidth, height: Math.round(window.innerHeight * 0.5) };
+};
+const observer = new ResizeObserver(measure);
+onMounted(() => observer.observe(box.value!));
+onBeforeUnmount(() => observer.disconnect());
+/** Those that are not hidden. */
+const units = computed(() => laid.value.units.filter((u) => !view.value.hidden?.includes(u.row)));
+const height = computed(() => Math.max(...units.value.map((u) => view.value.z[u.row][1]), ...view.value.parts.map((p) => p.rings[p.rings.length - 1].z)));
 /** Pixels per meter. */
-const k = computed(() => Math.min(ROOM[0] / view.value.length, ROOM[1] / height.value));
-const size = computed(() => [Math.round(view.value.length * k.value), Math.round(height.value * k.value)]);
+const k = computed(() => Math.min(room.value.width / view.value.length, room.value.height / height.value));
+const size = computed(() => [Math.floor(view.value.length * k.value), Math.floor(height.value * k.value)]);
+/** How much finer it is drawn, for smooth edges: less when it is large, as it is drawn again while a line is dragged. */
+const fine = computed(() => Math.min(3, Math.max(1, Math.sqrt(1.5e6 / (size.value[0] * size.value[1])))));
 const draw = () => drawPicture(canvas.value, view.value.parts.map((p) => ({ color: p.color, opacity: p.opacity, triangles: trianglesIn(p) })), { x: 0, y: 1, z: 0 }, { width: view.value.length, height: height.value });
 onMounted(draw);
-watch(() => JSON.stringify(draft.value ?? props.values), draw, { flush: 'post' });
+watch([() => JSON.stringify(draft.value ?? props.values), size], draw, { flush: 'post' });
 const rectOf = (u: Placed) => {
   const [low, high] = view.value.z[u.row];
   return { x: u.x[0] * k.value, width: (u.x[1] - u.x[0]) * k.value, y: (height.value - high) * k.value, height: (high - low) * k.value };
 };
 const keyOf = (u: Place) => `${u.block}.${u.row}.${u.index}`;
-const sections = computed(() => laid.value.units.map((u) => ({ u, key: keyOf(u), rect: rectOf(u), label: `${kindOf(rows.value, u.row, u.unit).label}, ${len(u.x[1] - u.x[0])}` })));
+const sections = computed(() => units.value.map((u) => ({ u, key: keyOf(u), rect: rectOf(u), label: `${kindOf(rows.value, u.row, u.unit).label}, ${len(u.x[1] - u.x[0])}` })));
 const lines = computed(() => sections.value.filter(({ u }) => beside(laid.value, u, 1)).map(({ u, key, rect }) => {
   // Beside something tall, as high as what is not.
   const next = rectOf(beside(laid.value, u, 1)!);
   const low = next.height < rect.height ? next : rect;
-  return { u, key, rect: { x: rect.x + rect.width - 5, width: 10, y: low.y, height: low.height } };
+  // Leaves most of a narrow one to be clicked.
+  const wide = Math.min(10, Math.min(next.width, rect.width) / 3);
+  return { u, key, rect: { x: rect.x + rect.width - wide / 2, width: wide, y: low.y, height: low.height } };
 }));
 const widths = computed(() => sections.value.filter(({ u }) => u.row !== 'upper').map(({ u, key, rect }) => ({ key, left: rect.x, width: rect.width, text: rect.width > 26 ? len(u.x[1] - u.x[0]).replace(/ .*/, '') : '' })));
 
 // ---- the one that is selected. Undo can take it away.
-const chosen = ref<Place>({ block: 0, row: 'lower', index: 0 });
-const at = computed(() => unitAt(laid.value, chosen.value) ?? laid.value.units[0]);
+const at = computed(() => units.value.find((u) => samePlace(u, chosen.value)) ?? units.value[0]);
 const kind = computed(() => kindOf(rows.value, at.value.row, at.value.unit));
 const own = computed(() => valuesOf(at.value));
 const fields = computed(() => kind.value.fields.filter((f) => !f.when || f.when(own.value)));
@@ -106,9 +116,11 @@ const checked = (e: Event) => (e.target as HTMLInputElement).checked;
 </script>
 
 <template>
+  <div :class="large ? 'run-large' : 'run-small'">
   <div class="run-view">
+    <div ref="box"></div>
     <div :style="{ width: size[0] + 'px', height: size[1] + 'px' }">
-      <canvas ref="canvas" :width="size[0] * FINE" :height="size[1] * FINE" aria-hidden="true"></canvas>
+      <canvas ref="canvas" :width="Math.round(size[0] * fine)" :height="Math.round(size[1] * fine)" aria-hidden="true"></canvas>
       <svg ref="svg" class="window-picture edit" :width="size[0]" :height="size[1]" :viewBox="`0 0 ${size[0]} ${size[1]}`" role="group" aria-label="Sections, from in front">
         <rect v-for="s in sections" :key="s.key" class="pick" v-bind="s.rect" role="button" tabindex="0" :aria-label="s.label" :aria-pressed="samePlace(s.u, at)" @click="chosen = s.u" @keydown.enter.prevent="chosen = s.u" @keydown.space.prevent="chosen = s.u"><title>{{ s.label }}</title></rect>
         <rect class="pick selected" v-bind="rectOf(at)" pointer-events="none" />
@@ -120,7 +132,7 @@ const checked = (e: Event) => (e.target as HTMLInputElement).checked;
     <div class="widths" aria-hidden="true" :style="{ width: size[0] + 'px' }"><span v-for="w in widths" :key="w.key" :style="{ left: w.left + 'px', width: w.width + 'px' }">{{ w.text }}</span></div>
   </div>
   <AppAlert v-if="laid.over.lower > 0.001" tone="warning">The sections are {{ len(laid.over.lower) }} too wide for this side, and are drawn narrower. Make one narrower or remove one.</AppAlert>
-  <AppAlert v-if="laid.over.upper > 0.001" tone="warning">The uppers are {{ len(laid.over.upper) }} too wide for their place, and are drawn narrower.</AppAlert>
+  <AppAlert v-if="laid.over.upper > 0.001 && !view.hidden?.includes('upper')" tone="warning">The uppers are {{ len(laid.over.upper) }} too wide for their place, and are drawn narrower.</AppAlert>
   <p v-if="laid.free > 0.001" class="hint">{{ len(laid.free) }} is left at the right end, and is closed with a panel. Set a section to auto to fill it.</p>
 
   <SelectField label="Selected section" :options="kinds" :model-value="`${at.row}:${at.unit.kind}`" @update:model-value="setKind" />
@@ -134,5 +146,6 @@ const checked = (e: Event) => (e.target as HTMLInputElement).checked;
     <button type="button" class="btn small" :disabled="index === 0" @click="shift(-1)">Move left</button>
     <button type="button" class="btn small" :disabled="index === line.length - 1" @click="shift(1)">Move right</button>
     <button type="button" class="btn small quiet" :disabled="!canRemove(laid, at)" @click="change(removeUnit(run, at), Math.max(0, index - 1))">Remove section</button>
+  </div>
   </div>
 </template>
