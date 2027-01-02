@@ -1,4 +1,4 @@
-import type { FurnitureValues, Unit } from '../../../types';
+import type { FurnitureValues, Pt, Unit } from '../../../types';
 import { AUTO, countOf, numberIn, type CountField, type Field } from './model';
 import { box, ellipse, glass, holed, post, rod, type Box, type Hole, type Part } from './pieces';
 import type { Across, Row, UnitKind } from './runs';
@@ -25,6 +25,8 @@ export interface Made extends UnitKind {
   parts: (s: Space, v: FurnitureValues) => Part[];
   /** What is cut out of the worktop for it. */
   cut?: (s: Space, v: FurnitureValues) => Hole | undefined;
+  /** The middle of what one cooks on, where a hood goes above it. */
+  heat?: (s: Space) => Pt;
   /** No worktop goes over it. */
   bare?: boolean;
   /** With a front that goes on up to the ceiling when the kitchen is closed there. */
@@ -113,12 +115,13 @@ function microwave(s: Space, x: Across, z: Across): Part[] {
   const mid = b - (b - a) * 0.24;
   return [...face(s, x, z, BLACK), ...solid([a + (b - a) * 0.06, mid - (b - a) * 0.03, s.d + FACE, s.d + FACE + 0.002, z[0] + 0.05, z[1] - 0.05], PANE), ...solid([mid, b - (b - a) * 0.06, s.d + FACE, s.d + FACE + 0.002, z[0] + 0.05, z[1] - 0.05], s.appliance)];
 }
-/** What lies on the worktop for cooking. It is measured from the front, so that one reaches it. */
+/** It is measured from the front, so that one reaches it. */
+const heatAt = (s: Space): Pt => ({ x: (s.x[0] + s.x[1]) / 2, y: Math.max(s.deep - 0.34, s.deep / 2) });
+/** What lies on the worktop for cooking. */
 function hob(s: Space): Part[] {
   const [a, b] = s.x;
-  const mid = (a + b) / 2;
+  const { x: mid, y } = heatAt(s);
   const [w, d] = [Math.min(b - a - 0.03, 0.76) / 2, Math.min(0.51, s.deep - 0.1) / 2];
-  const y = Math.max(s.deep - 0.34, s.deep / 2);
   if (w < 0.05) return [];
   const rings: [number, number, number][] = [[-0.5, -0.45, 0.16], [0.5, -0.45, 0.2], [-0.5, 0.45, 0.2], [0.5, 0.45, 0.16]];
   return [
@@ -198,7 +201,7 @@ export const LOWER: readonly Made[] = [
     parts: (s, v) => [...sink(s, v), ...doors(s, s.z, countOf(DOORS, v), v.hinge, 'top')],
   },
   {
-    id: 'hob', label: 'Hob', usual: 0.6, range: [0.3, 1.2],
+    id: 'hob', label: 'Hob', usual: 0.6, range: [0.3, 1.2], heat: heatAt,
     fields: [{ key: 'below', label: 'Below it', kind: 'choice', options: [{ value: 'drawers', label: 'Drawers' }, { value: 'oven', label: 'Oven' }, { value: 'doors', label: 'Doors' }], start: 'drawers' }, { ...DRAWERS(4, 2), when: (v) => v.below === 'drawers' }],
     parts: (s, v) => [...ground(s), ...(v.below === 'oven' ? builtOven(s) : v.below === 'doors' ? doors(s, s.z, s.x[1] - s.x[0] > 0.6 ? 2 : 1, 'left', 'top') : drawers(s, s.z, numberIn(v, 'drawers'))), ...hob(s)],
   },
@@ -233,6 +236,22 @@ export const LOWER: readonly Made[] = [
   // Something has to hold the worktop.
   { id: 'empty', label: 'Empty space', range: ANY, fields: [], parts: (s) => { const thick = Math.min(WOOD, (s.x[1] - s.x[0]) / 6); return [[s.x[0], s.x[0] + thick], [s.x[1] - thick, s.x[1]]].flatMap(([a, b]) => solid([a, b, 0, s.d, 0, s.z[1]], s.front)); } },
 ];
+/** How deep a hood is that hangs from the ceiling, and how wide its duct. */
+const [HOOD, DUCT] = [0.6, 0.26];
+const around = ({ x, y }: Pt, w: number, d: number): Pt[] => [{ x: x - w / 2, y: y - d / 2 }, { x: x + w / 2, y: y - d / 2 }, { x: x + w / 2, y: y + d / 2 }, { x: x - w / 2, y: y + d / 2 }];
+export const hoodOutline = (mid: Pt, width: number) => around(mid, width, HOOD);
+/** Hangs from the ceiling over mid. Nothing when there is no room for it. */
+export function hangingHood(mid: Pt, width: number, [from, to]: Across): Part[] {
+  if (to - from < 0.15) return [];
+  const edge = from + 0.05;
+  const neck = edge + Math.min(0.2, (to - edge) / 2);
+  const [wide, duct] = [hoodOutline(mid, width), around(mid, DUCT, DUCT)];
+  return [
+    { color: STEEL, rings: [{ outline: wide, z: from }, { outline: wide, z: edge }] },
+    { color: STEEL, rings: [{ outline: wide, z: edge }, { outline: duct, z: neck }] },
+    { color: STEEL, rings: [{ outline: duct, z: neck }, { outline: duct, z: to }] },
+  ];
+}
 /** With a drawer below it when there is room. */
 function builtOven(s: Space): Part[] {
   const from = s.z[1] - 0.6 > s.z[0] + 0.08 ? s.z[1] - 0.6 : s.z[0];

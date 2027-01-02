@@ -2,7 +2,7 @@ import type { FurnitureValues, Pt, Run, Unit } from '../../../types';
 import { colorIn, numberIn, type Field, type Model } from './model';
 import { holed, type Hole, type Part } from './pieces';
 import { isTall, layRun, valuesOf, type Across, type Laid, type Rows, type RunView } from './runs';
-import { along, closesAt, face, FACE, LOWER, madeOf, PLINTH, plinthOf, solid, TALL, UPPER, type Space } from './units';
+import { along, closesAt, face, FACE, hangingHood, hoodOutline, LOWER, madeOf, PLINTH, plinthOf, solid, TALL, UPPER, type Space } from './units';
 import { shade } from './upholstery';
 
 /** What kitchens have in common: a worktop over sections side by side, and what hangs above it. */
@@ -245,12 +245,18 @@ export function island(): Omit<Model, 'id' | 'category' | 'label'> {
   /** From its middle to the backs of the sections in front. */
   const back = (v: FurnitureValues) => (isBehind(v, 'units') ? 0 : numberIn(v, 'depth') / 2 - (isBehind(v, 'seats') ? numberIn(v, 'overhang') : FACE) - FACE);
   const inner = (v: FurnitureValues) => reach(v)[1] - reach(v)[0];
-  const row = (v: FurnitureValues, key: string): { parts: Part[]; laid: Laid; cuts: Hole[] } => {
+  const row = (v: FurnitureValues, key: string): { parts: Part[]; laid: Laid; cuts: Hole[]; heat: Pt[] } => {
     const laid = layRun(runIn(v, key), rows, inner(v));
     const space = lowerSpace(v, numberIn(v, 'depth') / 2 + back(v));
     const rest = space([inner(v) - laid.free, inner(v)]);
-    return { laid, cuts: cutsIn(laid, space), parts: [...laid.units.flatMap((u) => madeOf('lower', u.unit).parts(space(u.x), valuesOf(u))), ...plinthOf(rest.x, rest.d), ...face(rest, rest.x, rest.z)] };
+    return { laid, cuts: cutsIn(laid, space), heat: laid.units.flatMap((u) => madeOf('lower', u.unit).heat?.(space(u.x)) ?? []), parts: [...laid.units.flatMap((u) => madeOf('lower', u.unit).parts(space(u.x), valuesOf(u))), ...plinthOf(rest.x, rest.d), ...face(rest, rest.x, rest.z)] };
   };
+  /** From where a side is by itself to where it is in all of it. */
+  const putMain = (v: FurnitureValues) => ({ x, y }: Pt): Pt => ({ x: x + reach(v)[0], y: y - back(v) });
+  const putRear = (v: FurnitureValues) => ({ x, y }: Pt): Pt => ({ x: reach(v)[1] - x, y: -y });
+  const hobs = (v: FurnitureValues): Pt[] => [...row(v, 'main').heat.map(putMain(v)), ...(isBehind(v, 'units') ? row(v, 'rear').heat.map(putRear(v)) : [])];
+  const hoods = (v: FurnitureValues) => (v.hood ? hobs(v) : []);
+  const hasHood = (v: FurnitureValues) => hoods(v).length > 0;
   const side = (key: string, label: string, start: Run): Field => ({
     key, label, kind: 'run', start, rows,
     view(v) {
@@ -265,8 +271,8 @@ export function island(): Omit<Model, 'id' | 'category' | 'label'> {
     const [rear, near] = [isBehind(v, 'units') ? EDGE - FACE - d : -from - FACE, d - EDGE + FACE];
     const cuts = [...row(v, 'main').cuts.map(([a, b, c, e]): Hole => [a + left, b + left, c - from, e - from]), ...(isBehind(v, 'units') ? row(v, 'rear').cuts.map(([a, b, c, e]): Hole => [right - b, right - a, -e, -c]) : [])];
     return [
-      ...placed(row(v, 'main').parts, ({ x, y }) => ({ x: x + left, y: y - from })),
-      ...(isBehind(v, 'units') ? placed(row(v, 'rear').parts, ({ x, y }) => ({ x: right - x, y: -y })) : solid([left, right, -from - FACE, -from, 0, under], colorIn(v, 'front'))),
+      ...placed(row(v, 'main').parts, putMain(v)),
+      ...(isBehind(v, 'units') ? placed(row(v, 'rear').parts, putRear(v)) : solid([left, right, -from - FACE, -from, 0, under], colorIn(v, 'front'))),
       ...([[v.seatsLeft, left - FACE, left, -w, left], [v.seatsRight, right, right + FACE, right, w]] as const).flatMap(([seats, a, b, p, q]) =>
         (seats ? solid([a, b, rear, near, 0, under], colorIn(v, 'front')) : v.ends ? solid([p, q, -d, d, 0, under], top) : [])),
       holed([-w, w, -d, d, under, h], cuts, top, 'body'),
@@ -282,12 +288,18 @@ export function island(): Omit<Model, 'id' | 'category' | 'label'> {
       { key: 'seatsLeft', label: 'Seats at the left end', title: 'As seen from in front of it', kind: 'toggle', start: false },
       { key: 'seatsRight', label: 'Seats at the right end', title: 'As seen from in front of it', kind: 'toggle', start: false },
       { ...length('overhang', 'Worktop over the seats', [0.2, 0.5], 0.3), when: hasSeats },
+      { key: 'hood', label: 'Hood over the hob', title: 'Hangs from the ceiling', kind: 'toggle', start: false, when: (v) => hobs(v).length > 0 },
+      { ...length('hoodWidth', 'Width of the hood', [0.5, 1.5], 0.9), when: hasHood },
+      { ...length('hoodGap', 'Worktop to hood', [0.5, 1.2], 0.7), when: hasHood },
       length('width', 'Width', [0.6, 6], 2), length('depth', 'Depth', [0.6, 1.8], 1), ...WORKTOP,
       { key: 'ends', label: 'Worktop goes down to the floor at ends without seats', kind: 'toggle', start: false, when: (v) => !(v.seatsLeft && v.seatsRight) }, HANDLES, ...LOOKS,
     ],
     settle: (v) => ({ ...v, width: Math.max(numberIn(v, 'width'), +(inset(v, v.seatsLeft) + inset(v, v.seatsRight) + 0.4).toFixed(3)), depth: Math.max(numberIn(v, 'depth'), isBehind(v, 'units') ? 1.1 : isBehind(v, 'seats') ? +(numberIn(v, 'overhang') + 0.55).toFixed(3) : 0) }),
     size: (v) => ({ width: numberIn(v, 'width'), depth: numberIn(v, 'depth'), height: highest(parts(v)) }),
     parts,
+    rise: (v, to) => hoods(v).flatMap((p) => hangingHood(p, numberIn(v, 'hoodWidth'), [numberIn(v, 'height') + numberIn(v, 'hoodGap'), to])),
+    begin: (v) => (hasHood(v) ? numberIn(v, 'hoodGap') + 0.5 : undefined),
+    marks: (v) => hoods(v).map((p) => ({ outline: hoodOutline(p, numberIn(v, 'hoodWidth')), plan: 'under' })),
   };
 }
 const highest = (parts: Part[]) => Math.max(...parts.map((p) => p.rings[p.rings.length - 1].z));

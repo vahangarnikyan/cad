@@ -11,7 +11,7 @@ const canvas = ref<HTMLCanvasElement>();
 const FINE = 3;
 /** What goes up to the ceiling is only shown to begin. */
 const BEGIN = 0.35;
-const parts = ({ model, values }: Look) => [...model.parts(values), ...(model.rise?.(values, model.size(values).height + BEGIN) ?? [])];
+const parts = ({ model, values }: Look) => [...model.parts(values), ...(model.rise?.(values, model.size(values).height + (model.begin?.(values) ?? BEGIN)) ?? [])];
 const draw = () => drawPicture(canvas.value, parts(props.look).map((p) => ({ color: p.color, opacity: p.opacity, triangles: trianglesIn(p) })), { x: props.look.model.seenFrom?.(props.look.values) === 'right' ? 0.65 : -0.65, y: 1.25, z: 0.85 });
 onMounted(draw);
 watch(() => JSON.stringify([props.look.model.id, props.look.values]), draw);

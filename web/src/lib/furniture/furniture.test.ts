@@ -403,6 +403,42 @@ describe('an island with seats', () => {
   });
 });
 
+describe('a hood over an island', () => {
+  const HOB = [{ lower: [{ kind: 'doors', width: 0.5 }, { kind: 'hob', width: 0.6 }, { kind: 'drawers' }], upper: [] }];
+  const hood = (values: FurnitureValues = {}) => look('kitchen-island', { main: HOB, hood: true, width: 2.4, ...values });
+  const middle = (points: Pt[]) => { const [a, b, c, d] = extent(points); return [(a + b) / 2, (c + d) / 2]; };
+  /** The middles of its hobs, each of which is the lowest black plate on the worktop. */
+  const plates = (l: Look) => l.model.parts(l.values).filter((p) => p.color === '#17191a' && p.plan === 'line').map((p) => middle(p.rings[0].outline));
+  it('hangs from the ceiling over every hob, wherever that is', () => {
+    for (const values of [{}, { seatsLeft: true }, { behind: 'panel' }, { behind: 'units' }, { behind: 'units', rear: HOB, seatsRight: true }] as FurnitureValues[]) {
+      const l = hood(values);
+      const rise = l.model.rise!(l.values, 2.7);
+      const marks = l.model.marks!(l.values);
+      expect(plates(l).length).toBe(values.rear ? 2 : 1);
+      expect(rise.length).toBe(3 * plates(l).length);
+      plates(l).forEach(([x, y], i) => {
+        for (const outline of [rise[3 * i].rings[0].outline, rise[3 * i + 2].rings[1].outline, marks[i].outline]) { const at = middle(outline); expect(at[0]).toBeCloseTo(x); expect(at[1]).toBeCloseTo(y); }
+        expect(rise[3 * i].rings[0].z).toBeCloseTo(0.9 + 0.7);
+        expect(rise[3 * i + 2].rings[1].z).toBe(2.7);
+      });
+      for (const p of rise) expect(p.rings[1].z).toBeGreaterThan(p.rings[0].z);
+    }
+  });
+  it('is only there when it is wanted, there is a hob, and it fits', () => {
+    const count = (l: Look, to = 2.7) => [l.model.rise!(l.values, to).length, l.model.marks!(l.values).length];
+    expect(count(hood({ hood: false }))).toEqual([0, 0]);
+    expect(count(hood({ main: [{ lower: [{ kind: 'doors' }], upper: [] }] }))).toEqual([0, 0]);
+    expect(count(hood(), 1.7)[0]).toBe(0);
+    // A hob that is set for the back is not there while something else is.
+    expect(count(hood({ main: [{ lower: [{ kind: 'doors' }], upper: [] }], rear: HOB, behind: 'seats' }))).toEqual([0, 0]);
+  });
+  it('is in pictures as well, and does not change how large the island is', () => {
+    const l = hood();
+    expect(l.model.rise!(l.values, l.model.size(l.values).height + l.model.begin!(l.values)!).length).toBe(3);
+    expect(l.model.size(l.values)).toEqual(l.model.size(hood({ hood: false }).values));
+  });
+});
+
 describe('following walls', () => {
   const before = [wall([0, 0], [600, 0])];
   const after = [wall([0, -50], [600, -50])];

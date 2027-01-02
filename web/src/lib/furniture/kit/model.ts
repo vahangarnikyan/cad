@@ -42,6 +42,8 @@ export interface Model {
   parts: (v: FurnitureValues) => Part[];
   /** What goes on from its top up to the ceiling, which is this high above its underside: not part of its size. */
   rise?: (v: FurnitureValues, to: number) => Part[];
+  /** How much of that pictures show, when it is more than a little. */
+  begin?: (v: FurnitureValues) => number | undefined;
   /** From which side pictures show it best: from the left without it. */
   seenFrom?: (v: FurnitureValues) => 'left' | 'right';
   /** What the plan shows besides its parts. */
