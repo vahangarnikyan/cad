@@ -4,7 +4,7 @@ import { walkBy, walkWorld } from '../space/walk';
 import { carryBacked } from '../walls/mounts';
 import { CATEGORIES, CATEGORY_IDS, lookOf, nextFurnitureName, plainLook, type Look } from './index';
 import { valuesFor, type Model } from './kit/model';
-import { outlineOf, trianglesIn } from './kit/pieces';
+import { holed, mirrored, outlineOf, trianglesIn, type Piece } from './kit/pieces';
 import { AGAINST, axesAt, cornersOf, furniturePrisms, gripsOf, hasBack, hasSocket, middleOf, piecesAt, pullFront, pullSide, snapFurniture, turned } from './place';
 
 const models = CATEGORY_IDS.flatMap((c) => CATEGORIES[c].models as Model[]);
@@ -60,6 +60,17 @@ describe.each(models)('$id', (model) => {
       if (!sound || !(volume < 0) || !/^#[0-9a-f]{6}$/i.test(p.color)) wrong.push([v, p]);
     }
     expect(wrong.slice(0, 3)).toEqual([]);
+  });
+});
+
+describe('a box with openings', () => {
+  const volume = (p: Piece) => trianglesIn(p).reduce((sum, [a, b, c]) => sum - (a.x * (b.y * c.z - b.z * c.y) + a.y * (b.z * c.x - b.x * c.z) + a.z * (b.x * c.y - b.y * c.x)) / 6, 0);
+  it('has as much less in it, also when it is turned or as in a mirror', () => {
+    const p = holed([0, 2, 0, 1, 0, 0.5], [[0.2, 0.6, 0.2, 0.7], [1, 1.5, 0.1, 0.4], [1.8, 2.5, 0, 1]], '#ffffff');
+    expect(p.holes?.length).toBe(2);
+    const turned = { ...p, rings: p.rings.map((r) => ({ ...r, outline: r.outline.map(({ x, y }) => ({ x: 3 - y, y: x })) })) };
+    for (const x of [p, turned, ...mirrored([p])]) expect(volume(x)).toBeCloseTo((2 - 0.2 - 0.15) * 0.5);
+    expect(volume(holed([0, 2, 0, 1, 0, 0.5], [], '#ffffff'))).toBeCloseTo(1);
   });
 });
 
@@ -317,6 +328,34 @@ describe('a kitchen', () => {
     const [, c, d] = sink(1.2, { bowls: 2, larger: 'left' });
     expect(c).toBeGreaterThan(d * 1.5);
     expect(sink(1.2, { bowls: 2, larger: 'right' })).toEqual([1.14, d, c]);
+  });
+  it('has sinks that one can look into, on every side and on islands', () => {
+    /** What one sees from right above p. */
+    const seen = (l: Look, x: number, y: number) => {
+      const hits = l.model.parts(l.values).flatMap((part) => trianglesIn(part).flatMap(([a, b, c]) => {
+        const area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+        if (Math.abs(area) < 1e-12) return [];
+        const s = ((x - a.x) * (c.y - a.y) - (y - a.y) * (c.x - a.x)) / area;
+        const t = ((b.x - a.x) * (y - a.y) - (b.y - a.y) * (x - a.x)) / area;
+        return s < 0 || t < 0 || s + t > 1 ? [] : [a.z + (b.z - a.z) * s + (c.z - a.z) * t];
+      }));
+      return Math.max(...hits);
+    };
+    const run = [{ lower: [{ kind: 'sink', width: 1.2, values: { bowls: 2 } }, { kind: 'doors' }], upper: [] }];
+    for (const [id, key, values] of [['kitchen-straight', 'back', {}], ['kitchen-u', 'left', {}], ['kitchen-u', 'right', {}], ['kitchen-island', 'main', { behind: 'units' }], ['kitchen-island', 'rear', { behind: 'units' }]] as const) {
+      const l = look(id, { uppers: false, ...values, ...Object.fromEntries(['back', 'left', 'right', 'main', 'rear'].map((k) => [k, k === key ? run : [{ lower: [{ kind: 'doors' }], upper: [] }]])) });
+      const bowls = boxes(l).filter(({ p }) => p.plan === 'line').slice(-2).map(({ b }) => b);
+      expect(bowls.length).toBe(2);
+      for (const [x1, x2, y1, y2] of bowls) {
+        // Beside the drain, and away from the tap.
+        for (const at of [0.2, 0.8]) expect(seen(l, x1 + (x2 - x1) * at, y1 + (y2 - y1) * at)).toBeCloseTo(0.9 - 0.19);
+        // Its edge lies on the worktop all around; the tap can be over one side.
+        const [x, y] = [x1 + (x2 - x1) * 0.2, y1 + (y2 - y1) * 0.2];
+        const edges = [seen(l, x1 - 0.005, y), seen(l, x2 + 0.005, y), seen(l, x, y1 - 0.005), seen(l, x, y2 + 0.005)];
+        expect(edges.filter((z) => Math.abs(z - 0.903) < 1e-6).length).toBeGreaterThanOrEqual(3);
+        expect(Math.min(...edges)).toBeCloseTo(0.903);
+      }
+    }
   });
   it('as an island, has what is chosen behind it', () => {
     const behind = (kind: string) => look('kitchen-island', { behind: kind, depth: 0.6 });

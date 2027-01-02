@@ -1,6 +1,6 @@
 import type { FurnitureValues, Unit } from '../../../types';
 import { AUTO, countOf, numberIn, type CountField, type Field } from './model';
-import { box, ellipse, glass, post, rod, type Box, type Part } from './pieces';
+import { box, ellipse, glass, holed, post, rod, type Box, type Hole, type Part } from './pieces';
 import type { Across, Row, UnitKind } from './runs';
 import { shade, split } from './upholstery';
 
@@ -23,6 +23,8 @@ export interface Space {
 export interface Made extends UnitKind {
   /** v: what is set for it, along with its width. */
   parts: (s: Space, v: FurnitureValues) => Part[];
+  /** What is cut out of the worktop for it. */
+  cut?: (s: Space, v: FurnitureValues) => Hole | undefined;
   /** No worktop goes over it. */
   bare?: boolean;
   /** With a front that goes on up to the ceiling when the kitchen is closed there. */
@@ -128,25 +130,39 @@ function hob(s: Space): Part[] {
 const SINK_MOST = 1.2;
 /** How much of the sink the bowl on the left takes, of two. */
 const SHARES: Record<string, number> = { equal: 0.5, left: 0.64, right: 0.36 };
-/** Lies in the worktop, with a tap behind it. As wide as its cabinet lets it be, unless that is set. */
-function sink(s: Space, v: FurnitureValues): Part[] {
+/** How deep its bowls are, and how far its edge lies on the worktop. */
+const [BOWL, LIP] = [0.19, 0.008];
+/** Where it is: as wide as its cabinet lets it be, unless that is set. Null when there is no room for one. */
+function sinkAt(s: Space, v: FurnitureValues) {
   const [a, b] = s.x;
   const mid = (a + b) / 2;
   const w = Math.min(b - a - 0.06, v.size === 'set' ? numberIn(v, 'sinkWidth') : SINK_MOST) / 2;
   const d = Math.min(0.42, s.deep - 0.16) / 2;
   const y = Math.max(s.deep - 0.06 - d, s.deep / 2);
-  if (w < 0.05) return [];
+  return w < 0.05 ? null : { mid, w, d, y, hole: [mid - w + LIP, mid + w - LIP, y - d + LIP, y + d - LIP] as Hole };
+}
+/** The cabinet makes room for the bowls, which hang in the worktop, with a tap behind them. */
+function sink(s: Space, v: FurnitureValues): Part[] {
+  const at = sinkAt(s, v);
+  if (!at) return ground(s);
+  const { mid, w, d, y, hole } = at;
   const rim = 0.018;
   const tap = y - d - 0.03;
   const [from, to] = [mid - w + rim / 2, mid + w - rim / 2];
   const line = from + (to - from) * SHARES[v.larger as string];
-  const bowls: Across[] = v.bowls === 2 ? [[from, line], [line, to]] : [[from, to]];
+  const bowls = (v.bowls === 2 ? [[from, line], [line, to]] : [[from, to]]).map(([p, q]): Hole => [p + rim / 2, q - rim / 2, y - d + rim, y + d - rim]);
+  const low = s.deck - BOWL - 0.01;
   return [
-    ...solid([mid - w, mid + w, y - d, y + d, s.deck, s.deck + 0.003], STEEL, 'line'),
-    ...bowls.flatMap(([p, q]) => [
-      ...solid([p + rim / 2, q - rim / 2, y - d + rim, y + d - rim, s.deck + 0.003, s.deck + 0.004], '#7c8488', 'line'),
-      post(ellipse((p + q) / 2, y, 0.02, 0.02, 16), s.deck + 0.004, s.deck + 0.005, DARK),
-    ]),
+    ...plinthOf(s.x, s.d),
+    ...cupboard(s, [s.z[0], low]),
+    holed([...s.x, 0, s.d, low, s.z[1]], [hole], s.body),
+    ...solid([s.x[0] + GAP / 2, s.x[1] - GAP / 2, s.d, s.d + GAP, low - GAP, s.z[1] - GAP / 2], shade(s.front, 0.45)),
+    holed([mid - w, mid + w, y - d, y + d, s.deck, s.deck + 0.003], bowls, STEEL, 'line'),
+    holed([...hole, low, s.deck], bowls, STEEL),
+    ...bowls.flatMap(([p, q, back, front]) => {
+      const r = Math.min(0.035, (q - p) / 4);
+      return [...solid([p, q, back, front, low, low + 0.01], shade(STEEL, 0.9), 'line'), post(ellipse((p + q) / 2, y, r, r, 20), low + 0.01, low + 0.012, shade(STEEL, 0.65)), post(ellipse((p + q) / 2, y, r * 0.6, r * 0.6, 20), low + 0.012, low + 0.013, DARK)];
+    }),
     post(ellipse(mid, tap, 0.022, 0.022, 16), s.deck, s.deck + 0.02, STEEL),
     ...moved(rod([{ y: 0, z: 0.02 }, { y: 0, z: 0.28 }, { y: 0.03, z: 0.32 }, { y: 0.14, z: 0.32 }, { y: 0.17, z: 0.28 }, { y: 0.17, z: 0.24 }], 0.01, STEEL), mid, tap, s.deck),
   ];
@@ -178,7 +194,8 @@ export const LOWER: readonly Made[] = [
       { key: 'sinkWidth', label: 'Sink width', title: 'At most as wide as fits in the cabinet', kind: 'length', range: [0.3, 1.5], step: 0.05, start: 0.5, when: (v) => v.size === 'set' },
       DOORS, HINGE_OF_ONE,
     ],
-    parts: (s, v) => [...ground(s), ...doors(s, s.z, countOf(DOORS, v), v.hinge, 'top'), ...sink(s, v)],
+    cut: (s, v) => sinkAt(s, v)?.hole,
+    parts: (s, v) => [...sink(s, v), ...doors(s, s.z, countOf(DOORS, v), v.hinge, 'top')],
   },
   {
     id: 'hob', label: 'Hob', usual: 0.6, range: [0.3, 1.2],

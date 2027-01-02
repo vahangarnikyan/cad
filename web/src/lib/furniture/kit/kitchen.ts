@@ -1,6 +1,6 @@
 import type { FurnitureValues, Pt, Run, Unit } from '../../../types';
 import { colorIn, numberIn, type Field, type Model } from './model';
-import type { Part } from './pieces';
+import { holed, type Hole, type Part } from './pieces';
 import { isTall, layRun, valuesOf, type Across, type Laid, type Rows, type RunView } from './runs';
 import { along, closesAt, face, FACE, LOWER, madeOf, PLINTH, plinthOf, solid, TALL, UPPER, type Space } from './units';
 import { shade } from './upholstery';
@@ -67,6 +67,11 @@ function spacesOf(v: FurnitureValues) {
     tall: (x: Across): Space => ({ ...lower(x), z: [PLINTH, h.top], front: colorIn(v, 'tallFront') }),
   };
 }
+const cutsIn = (laid: Laid, space: (x: Across) => Space): Hole[] =>
+  laid.units.flatMap((u) => {
+    const hole = madeOf(u.row, u.unit).cut?.(space(u.x), valuesOf(u));
+    return hole ? [hole] : [];
+  });
 /** A side against a wall, from its left end. */
 function wallSide(v: FurnitureValues, { key, length: long, beyond }: Pick<Leg, 'key' | 'length' | 'beyond'>): { parts: Part[]; laid: Laid } {
   const run = runIn(v, key);
@@ -100,7 +105,7 @@ function wallSide(v: FurnitureValues, { key, length: long, beyond }: Pick<Leg, '
     parts: [
       ...laid.units.filter((u) => u.row !== 'upper' || hasUppers(v)).flatMap((u) => madeOf(u.row, u.unit).parts(spaces[u.row](u.x), valuesOf(u))),
       ...filler,
-      ...joined([ends[0], ...decks, ends[1]]).flatMap(([a, b]) => solid([a, b, 0, deep, h.under, h.deck], top, 'body')),
+      ...joined([ends[0], ...decks, ends[1]]).map(([a, b]) => holed([a, b, 0, deep, h.under, h.deck], cutsIn(laid, spaces.lower), top, 'body')),
       ...back.flatMap(([a, b]) => solid([a, b, 0, SPLASH, h.deck, h.hung], colorIn(v, 'splashColor'))),
     ],
   };
@@ -236,11 +241,11 @@ export function island(): Omit<Model, 'id' | 'category' | 'label'> {
   /** From its middle to the backs of the sections in front. */
   const back = (v: FurnitureValues) => (isBehind(v, 'units') ? 0 : numberIn(v, 'depth') / 2 - (isBehind(v, 'seats') ? numberIn(v, 'overhang') : FACE) - FACE);
   const inner = (v: FurnitureValues) => numberIn(v, 'width') - 2 * thick(v);
-  const row = (v: FurnitureValues, key: string): { parts: Part[]; laid: Laid } => {
+  const row = (v: FurnitureValues, key: string): { parts: Part[]; laid: Laid; cuts: Hole[] } => {
     const laid = layRun(runIn(v, key), rows, inner(v));
     const space = lowerSpace(v, numberIn(v, 'depth') / 2 + back(v));
     const rest = space([inner(v) - laid.free, inner(v)]);
-    return { laid, parts: [...laid.units.flatMap((u) => madeOf('lower', u.unit).parts(space(u.x), valuesOf(u))), ...plinthOf(rest.x, rest.d), ...face(rest, rest.x, rest.z)] };
+    return { laid, cuts: cutsIn(laid, space), parts: [...laid.units.flatMap((u) => madeOf('lower', u.unit).parts(space(u.x), valuesOf(u))), ...plinthOf(rest.x, rest.d), ...face(rest, rest.x, rest.z)] };
   };
   const side = (key: string, label: string, start: Run): Field => ({
     key, label, kind: 'run', start, rows,
@@ -253,11 +258,12 @@ export function island(): Omit<Model, 'id' | 'category' | 'label'> {
   const parts = (v: FurnitureValues): Part[] => {
     const [w, d, h, from] = [numberIn(v, 'width') / 2, numberIn(v, 'depth') / 2, numberIn(v, 'height'), back(v)];
     const [long, under, top] = [inner(v) / 2, h - numberIn(v, 'thick'), colorIn(v, 'top')];
+    const cuts = [...row(v, 'main').cuts.map(([a, b, c, e]): Hole => [a - long, b - long, c - from, e - from]), ...(isBehind(v, 'units') ? row(v, 'rear').cuts.map(([a, b, c, e]): Hole => [long - b, long - a, -e, -c]) : [])];
     return [
       ...placed(row(v, 'main').parts, ({ x, y }) => ({ x: x - long, y: y - from })),
       ...(isBehind(v, 'units') ? placed(row(v, 'rear').parts, ({ x, y }) => ({ x: long - x, y: -y })) : solid([-long, long, -from - FACE, -from, 0, under], colorIn(v, 'front'))),
       ...(v.ends ? [-1, 1].flatMap((i) => solid([i < 0 ? -w : long, i < 0 ? -long : w, -d, d, 0, under], top)) : []),
-      ...solid([-w, w, -d, d, under, h], top, 'body'),
+      holed([-w, w, -d, d, under, h], cuts, top, 'body'),
     ];
   };
   return {

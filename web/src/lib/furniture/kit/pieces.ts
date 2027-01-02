@@ -8,6 +8,8 @@ export interface Piece {
   /** Outlines without dents, from the lowest to the highest, with the same number of points: each goes straight on to the next. */
   rings: { outline: Pt[]; z: number }[];
   color: string;
+  /** Openings that go through a box from above to below, as shares of its first side and of its last: so they stay in place however it is turned. */
+  holes?: Hole[];
   /** One sees through it: from 0 to 1, how much it still covers. */
   opacity?: number;
 }
@@ -15,6 +17,8 @@ export interface Piece {
 export interface Part extends Piece {
   plan?: 'body' | 'line' | 'under';
 }
+/** From and to along one side, and along the other. */
+export type Hole = readonly [u1: number, u2: number, v1: number, v2: number];
 /** From one side to the other, from back to front, and from below to above. */
 export type Box = [x1: number, x2: number, y1: number, y2: number, z1: number, z2: number];
 
@@ -38,6 +42,12 @@ export const ellipse = (x: number, y: number, rx: number, ry: number, sides = AR
 export const pill = (rx: number, ry: number): Pt[] => rounded(-rx, rx, -ry, ry, Math.min(rx, ry), AROUND / 4);
 
 export const box = ([x1, x2, y1, y2, z1, z2]: Box, color: string, plan?: Part['plan']): Part => ({ rings: [z1, z2].map((z) => ({ outline: rect(x1, x2, y1, y2), z })), color, plan });
+/** With openings, which are where they are said to be and not as shares. Those that are not all in it are left out. */
+export function holed(at: Box, holes: Hole[], color: string, plan?: Part['plan']): Part {
+  const [x1, x2, y1, y2] = at;
+  const own = holes.filter((h) => h[0] > x1 && h[1] < x2 && h[2] > y1 && h[3] < y2);
+  return { ...box(at, color, plan), ...(own.length && { holes: own.map(([a, b, c, d]): Hole => [(a - x1) / (x2 - x1), (b - x1) / (x2 - x1), (c - y1) / (y2 - y1), (d - y1) / (y2 - y1)]) }) };
+}
 export const glass = (at: Box, plan?: Part['plan']): Part => ({ ...box(at, '#cfe3ea', plan), opacity: 0.2 });
 /** With soft edges all around. */
 export function cushion([x1, x2, y1, y2, z1, z2]: Box, color: string, plan?: Part['plan'], soft = 0.04): Part {
@@ -80,14 +90,36 @@ export function outlineOf({ rings }: Piece): Pt[] {
 }
 
 /** All sides as triangles. Their corners go the same way around as those of stairs: see space/stairs. */
-export function trianglesIn({ rings }: Piece): [Pt3, Pt3, Pt3][] {
+export function trianglesIn({ rings, holes = [] }: Piece): [Pt3, Pt3, Pt3][] {
   const first = rings[0].outline;
   const n = first.length;
   const turn = outlineOf({ rings, color: '' }).reduce((sum, p, i, all) => sum + p.x * all[(i + 1) % n].y - p.y * all[(i + 1) % n].x, 0);
   const levels = rings.map(({ outline, z }) => (turn < 0 ? outline : [...outline].reverse()).map((p) => ({ ...p, z })));
   const [low, high] = [levels[0], levels[levels.length - 1]];
   const out: [Pt3, Pt3, Pt3][] = [];
-  for (let i = 1; i + 1 < n; i++) out.push([high[0], high[i], high[i + 1]], [low[0], low[i + 1], low[i]]);
+  if (holes.length) {
+    const at = ([p, q, , s]: Pt[], z: number, u: number, v: number): Pt3 => ({ x: p.x + (q.x - p.x) * u + (s.x - p.x) * v, y: p.y + (q.y - p.y) * u + (s.y - p.y) * v, z });
+    const [under, over] = [rings[0], rings[rings.length - 1]];
+    /** Four corners, around in the same way as those of the outline are here. */
+    const around = (x: Piece['rings'][number], [a, b, c, d]: Hole) => {
+      const four = [[a, c], [b, c], [b, d], [a, d]].map(([u, v]) => at(x.outline, x.z, u, v));
+      return turn < 0 ? four : four.reverse();
+    };
+    const cuts = (i: 0 | 2) => [...new Set([0, 1, ...holes.flatMap((h) => [h[i], h[i + 1]])])].sort((a, b) => a - b);
+    const [us, vs] = [cuts(0), cuts(2)];
+    for (let i = 1; i < us.length; i++) for (let j = 1; j < vs.length; j++) {
+      const cell: Hole = [us[i - 1], us[i], vs[j - 1], vs[j]];
+      const [u, v] = [(cell[0] + cell[1]) / 2, (cell[2] + cell[3]) / 2];
+      if (holes.some((h) => u > h[0] && u < h[1] && v > h[2] && v < h[3])) continue;
+      const [t, b] = [around(over, cell), around(under, cell)];
+      out.push([t[0], t[1], t[2]], [t[0], t[2], t[3]], [b[0], b[2], b[1]], [b[0], b[3], b[2]]);
+    }
+    // Their sides face inwards.
+    for (const h of holes) {
+      const [t, b] = [around(over, h).reverse(), around(under, h).reverse()];
+      for (let i = 0; i < 4; i++) { const k = (i + 1) % 4; out.push([b[i], b[k], t[k]], [b[i], t[k], t[i]]); }
+    }
+  } else for (let i = 1; i + 1 < n; i++) out.push([high[0], high[i], high[i + 1]], [low[0], low[i + 1], low[i]]);
   levels.slice(1).forEach((over, l) => {
     const under = levels[l];
     for (let i = 0; i < n; i++) {
