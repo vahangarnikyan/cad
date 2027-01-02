@@ -357,6 +357,18 @@ describe('a kitchen', () => {
       }
     }
   });
+  it('has a tall cupboard whose doors can be split where those of a fridge are, or elsewhere', () => {
+    const DOOR = '#123456';
+    /** From where to where its doors go up. */
+    const fronts = (kind: string, values = {}) => [...new Set(boxes(look('kitchen-straight', { width: 1, tallFront: DOOR, back: [{ tall: { kind, width: 1, values } }] }))
+      .filter(({ p, b, z }) => p.color === DOOR && b[2] > 0.5 && z[1] - z[0] > 0.1).map(({ z }) => z.map((x) => x.toFixed(3)).join('-')))];
+    expect(fronts('pantry').length).toBe(1);
+    expect(fronts('pantry', { split: 'two' })).toEqual(fronts('fridge'));
+    expect(fronts('pantry', { split: 'two', line: 1.2 })[0]).toBe('0.102-1.198');
+    // There is always some of both.
+    expect(fronts('pantry', { split: 'two', line: 2 }).length).toBe(2);
+    expect(fronts('pantry', { split: 'two', line: 5 }).length).toBe(2);
+  });
   it('as an island, has what is chosen behind it', () => {
     const behind = (kind: string) => look('kitchen-island', { behind: kind, depth: 0.6 });
     expect(['panel', 'units', 'seats'].map((x) => [behind(x).values.depth, sides(behind(x)).length])).toEqual([[0.6, 1], [1.1, 2], [0.85, 1]]);

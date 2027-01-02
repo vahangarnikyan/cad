@@ -324,7 +324,20 @@ export const TALL: readonly Made[] = [
       return [...drawers(o, [o.z[0], BREAK], 2), ...oven(o, o.x, [BREAK, Math.min(mid, o.z[1])]), ...(top > mid ? microwave(o, o.x, [mid, top]) : []), ...(o.z[1] - top > 0.06 ? doors(o, [top, o.z[1]], 1, v.hinge, 'bottom') : [])];
     }),
   },
-  { id: 'pantry', label: 'Cupboard with doors', usual: 0.6, range: [0.3, 2], closes: true, fields: [TALL_DOORS, TALL_HINGE], parts: (s, v) => column(s, (o) => doors(o, o.z, countOf(TALL_DOORS, v), v.hinge, 'middle')) },
+  {
+    id: 'pantry', label: 'Cupboard with doors', usual: 0.6, range: [0.3, 2], closes: true,
+    fields: [
+      { key: 'split', label: 'Door height', kind: 'choice', options: [{ value: 'whole', label: 'Full height' }, { value: 'two', label: 'Lower and upper' }], start: 'whole' },
+      { key: 'line', label: 'Lower doors end at', title: 'From the floor. As with a built-in fridge, unless it is changed', kind: 'length', range: [0.3, 2], step: 0.05, start: BREAK, when: (v) => v.split === 'two' },
+      { ...TALL_DOORS, title: 'Side by side' }, TALL_HINGE,
+    ],
+    parts: (s, v) => column(s, (o) => {
+      const n = countOf(TALL_DOORS, v);
+      if (v.split !== 'two') return doors(o, o.z, n, v.hinge, 'middle');
+      const line = Math.min(numberIn(v, 'line'), o.z[1] - 0.2);
+      return [...doors(o, [o.z[0], line], n, v.hinge, 'top'), ...doors(o, [line, o.z[1]], n, v.hinge, 'bottom')];
+    }),
+  },
   { id: 'shelves', label: 'Open shelves', usual: 0.4, range: [0.2, 1.5], closes: true, fields: [SHELVES(8, 5)], parts: (s, v) => column(s, (o) => shelves({ ...o, body: s.body }, numberIn(v, 'shelves')), false) },
   { id: 'panel', label: 'Panel', usual: 0.02, range: [0.02, 0.6], closes: true, fields: [], parts: (s) => solid([...s.x, 0, s.deep, 0, s.z[1]], s.front, 'body') },
 ];
