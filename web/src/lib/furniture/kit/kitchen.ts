@@ -237,10 +237,14 @@ export function island(): Omit<Model, 'id' | 'category' | 'label'> {
   // What needs a wall behind it, or stands without a worktop, is not for here.
   const rows: Rows = { lower: LOWER.filter((k) => !k.bare), upper: [], tall: [] };
   const isBehind = (v: FurnitureValues, what: string) => v.behind === what;
-  const thick = (v: FurnitureValues) => (v.ends ? numberIn(v, 'thick') : 0);
+  const hasSeats = (v: FurnitureValues) => isBehind(v, 'seats') || v.seatsLeft === true || v.seatsRight === true;
+  /** From an end of the worktop to the sections: room for seats and a panel, or the worktop that goes down there. */
+  const inset = (v: FurnitureValues, seats: unknown) => (seats ? numberIn(v, 'overhang') + FACE : v.ends ? numberIn(v, 'thick') : 0);
+  /** Where the sections are, from left to right. */
+  const reach = (v: FurnitureValues): Across => [inset(v, v.seatsLeft) - numberIn(v, 'width') / 2, numberIn(v, 'width') / 2 - inset(v, v.seatsRight)];
   /** From its middle to the backs of the sections in front. */
   const back = (v: FurnitureValues) => (isBehind(v, 'units') ? 0 : numberIn(v, 'depth') / 2 - (isBehind(v, 'seats') ? numberIn(v, 'overhang') : FACE) - FACE);
-  const inner = (v: FurnitureValues) => numberIn(v, 'width') - 2 * thick(v);
+  const inner = (v: FurnitureValues) => reach(v)[1] - reach(v)[0];
   const row = (v: FurnitureValues, key: string): { parts: Part[]; laid: Laid; cuts: Hole[] } => {
     const laid = layRun(runIn(v, key), rows, inner(v));
     const space = lowerSpace(v, numberIn(v, 'depth') / 2 + back(v));
@@ -257,12 +261,14 @@ export function island(): Omit<Model, 'id' | 'category' | 'label'> {
   });
   const parts = (v: FurnitureValues): Part[] => {
     const [w, d, h, from] = [numberIn(v, 'width') / 2, numberIn(v, 'depth') / 2, numberIn(v, 'height'), back(v)];
-    const [long, under, top] = [inner(v) / 2, h - numberIn(v, 'thick'), colorIn(v, 'top')];
-    const cuts = [...row(v, 'main').cuts.map(([a, b, c, e]): Hole => [a - long, b - long, c - from, e - from]), ...(isBehind(v, 'units') ? row(v, 'rear').cuts.map(([a, b, c, e]): Hole => [long - b, long - a, -e, -c]) : [])];
+    const [[left, right], under, top] = [reach(v), h - numberIn(v, 'thick'), colorIn(v, 'top')];
+    const [rear, near] = [isBehind(v, 'units') ? EDGE - FACE - d : -from - FACE, d - EDGE + FACE];
+    const cuts = [...row(v, 'main').cuts.map(([a, b, c, e]): Hole => [a + left, b + left, c - from, e - from]), ...(isBehind(v, 'units') ? row(v, 'rear').cuts.map(([a, b, c, e]): Hole => [right - b, right - a, -e, -c]) : [])];
     return [
-      ...placed(row(v, 'main').parts, ({ x, y }) => ({ x: x - long, y: y - from })),
-      ...(isBehind(v, 'units') ? placed(row(v, 'rear').parts, ({ x, y }) => ({ x: long - x, y: -y })) : solid([-long, long, -from - FACE, -from, 0, under], colorIn(v, 'front'))),
-      ...(v.ends ? [-1, 1].flatMap((i) => solid([i < 0 ? -w : long, i < 0 ? -long : w, -d, d, 0, under], top)) : []),
+      ...placed(row(v, 'main').parts, ({ x, y }) => ({ x: x + left, y: y - from })),
+      ...(isBehind(v, 'units') ? placed(row(v, 'rear').parts, ({ x, y }) => ({ x: right - x, y: -y })) : solid([left, right, -from - FACE, -from, 0, under], colorIn(v, 'front'))),
+      ...([[v.seatsLeft, left - FACE, left, -w, left], [v.seatsRight, right, right + FACE, right, w]] as const).flatMap(([seats, a, b, p, q]) =>
+        (seats ? solid([a, b, rear, near, 0, under], colorIn(v, 'front')) : v.ends ? solid([p, q, -d, d, 0, under], top) : [])),
       holed([-w, w, -d, d, under, h], cuts, top, 'body'),
     ];
   };
@@ -273,11 +279,13 @@ export function island(): Omit<Model, 'id' | 'category' | 'label'> {
       side('main', 'Front', [{ lower: [unit('drawers'), unit('doors'), unit('drawers')], upper: [] }]),
       { ...side('rear', 'Behind', [{ lower: [unit('doors'), unit('shelves', 0.6), unit('doors')], upper: [] }]), when: (v) => isBehind(v, 'units') },
       { key: 'behind', label: 'Behind it', kind: 'choice', options: [{ value: 'panel', label: 'Panel' }, { value: 'units', label: 'Sections' }, { value: 'seats', label: 'Seats' }], start: 'seats' },
-      { ...length('overhang', 'Worktop over the seats', [0.2, 0.5], 0.3), when: (v) => isBehind(v, 'seats') },
+      { key: 'seatsLeft', label: 'Seats at the left end', title: 'As seen from in front of it', kind: 'toggle', start: false },
+      { key: 'seatsRight', label: 'Seats at the right end', title: 'As seen from in front of it', kind: 'toggle', start: false },
+      { ...length('overhang', 'Worktop over the seats', [0.2, 0.5], 0.3), when: hasSeats },
       length('width', 'Width', [0.6, 6], 2), length('depth', 'Depth', [0.6, 1.8], 1), ...WORKTOP,
-      { key: 'ends', label: 'Worktop goes down to the floor at both ends', kind: 'toggle', start: false }, HANDLES, ...LOOKS,
+      { key: 'ends', label: 'Worktop goes down to the floor at ends without seats', kind: 'toggle', start: false, when: (v) => !(v.seatsLeft && v.seatsRight) }, HANDLES, ...LOOKS,
     ],
-    settle: (v) => ({ ...v, depth: Math.max(numberIn(v, 'depth'), isBehind(v, 'units') ? 1.1 : isBehind(v, 'seats') ? +(numberIn(v, 'overhang') + 0.55).toFixed(3) : 0) }),
+    settle: (v) => ({ ...v, width: Math.max(numberIn(v, 'width'), +(inset(v, v.seatsLeft) + inset(v, v.seatsRight) + 0.4).toFixed(3)), depth: Math.max(numberIn(v, 'depth'), isBehind(v, 'units') ? 1.1 : isBehind(v, 'seats') ? +(numberIn(v, 'overhang') + 0.55).toFixed(3) : 0) }),
     size: (v) => ({ width: numberIn(v, 'width'), depth: numberIn(v, 'depth'), height: highest(parts(v)) }),
     parts,
   };

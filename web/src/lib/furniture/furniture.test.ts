@@ -378,6 +378,31 @@ describe('a kitchen', () => {
   });
 });
 
+describe('an island with seats', () => {
+  /** How far what is below the worktop is from its edges: left, right, behind, and in front. */
+  const free = (values: FurnitureValues) => {
+    const l = look('kitchen-island', { handles: 'none', overhang: 0.35, width: 2.4, depth: 1.3, ...values });
+    const all = l.model.parts(l.values).filter((p) => p.rings[p.rings.length - 1].z < 0.87).flatMap((p) => p.rings.flatMap((r) => r.outline));
+    const { width, depth } = l.model.size(l.values);
+    const [a, b, c, d] = extent(all);
+    return [a + width / 2, width / 2 - b, c + depth / 2, depth / 2 - d].map((x) => +x.toFixed(2));
+  };
+  it('has room for them behind it and at each end, in any combination', () => {
+    expect(free({ behind: 'panel' })).toEqual([0, 0, 0.02, 0.03]);
+    expect(free({ behind: 'seats' })).toEqual([0, 0, 0.35, 0.03]);
+    expect(free({ behind: 'panel', seatsLeft: true })).toEqual([0.35, 0, 0.02, 0.03]);
+    expect(free({ behind: 'seats', seatsLeft: true, seatsRight: true })).toEqual([0.35, 0.35, 0.35, 0.03]);
+    expect(free({ behind: 'units', seatsRight: true })).toEqual([0, 0.35, 0.03, 0.03]);
+  });
+  it('keeps the worktop off the floor where they are', () => {
+    const ends = (values: FurnitureValues) => { const l = look('kitchen-island', { ends: true, top: '#abcdef', ...values }); return l.model.parts(l.values).filter((p) => p.color === '#abcdef' && p.rings[0].z === 0).map((p) => Math.sign(p.rings[0].outline[0].x)); };
+    expect([ends({}), ends({ seatsLeft: true }), ends({ seatsLeft: true, seatsRight: true })]).toEqual([[-1, 1], [1], []]);
+  });
+  it('always has sections between them', () => {
+    expect(look('kitchen-island', { width: 0.6, seatsLeft: true, seatsRight: true, overhang: 0.5 }).values.width).toBe(1.44);
+  });
+});
+
 describe('following walls', () => {
   const before = [wall([0, 0], [600, 0])];
   const after = [wall([0, -50], [600, -50])];
