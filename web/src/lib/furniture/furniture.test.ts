@@ -307,6 +307,17 @@ describe('a kitchen', () => {
     for (const key of sides(none).map((s) => s.key)) expect(none.values[key]).toEqual(all.values[key]);
     expect(sides(none).every((s) => s.hidden?.includes('upper'))).toBe(true);
   });
+  it('has a sink as wide as its cabinet lets it be, or as is set, with one or two bowls', () => {
+    /** How wide the sink is, and then its bowls from left to right. */
+    const sink = (width: number, values = {}) => boxes(look('kitchen-straight', { width, back: [{ lower: [{ kind: 'sink', values }], upper: [] }] })).filter(({ p }) => p.plan === 'line').map(({ b }) => +(b[1] - b[0]).toFixed(2));
+    expect([sink(0.8), sink(1.2), sink(1.6)]).toEqual([[0.74, 0.7], [1.14, 1.1], [1.2, 1.16]]);
+    expect([sink(1.2, { size: 'set', sinkWidth: 0.5 })[0], sink(0.8, { size: 'set', sinkWidth: 1.5 })[0]]).toEqual([0.5, 0.74]);
+    const [, a, b] = sink(1.2, { bowls: 2 });
+    expect(a).toBe(b);
+    const [, c, d] = sink(1.2, { bowls: 2, larger: 'left' });
+    expect(c).toBeGreaterThan(d * 1.5);
+    expect(sink(1.2, { bowls: 2, larger: 'right' })).toEqual([1.14, d, c]);
+  });
   it('as an island, has what is chosen behind it', () => {
     const behind = (kind: string) => look('kitchen-island', { behind: kind, depth: 0.6 });
     expect(['panel', 'units', 'seats'].map((x) => [behind(x).values.depth, sides(behind(x)).length])).toEqual([[0.6, 1], [1.1, 2], [0.85, 1]]);

@@ -124,19 +124,26 @@ function hob(s: Space): Part[] {
     ...rings.map(([i, j, r]) => { const size = Math.min(w, d) * 2 * r; return post(ellipse(mid + i * w, y + j * d, size, size, 24), s.deck + 0.006, s.deck + 0.007, '#4a4f52', 'line'); }),
   ];
 }
-/** Lies in the worktop, with a tap behind it. */
-function sink(s: Space, bowls: number): Part[] {
+/** The widest that one gets by itself. */
+const SINK_MOST = 1.2;
+/** How much of the sink the bowl on the left takes, of two. */
+const SHARES: Record<string, number> = { equal: 0.5, left: 0.64, right: 0.36 };
+/** Lies in the worktop, with a tap behind it. As wide as its cabinet lets it be, unless that is set. */
+function sink(s: Space, v: FurnitureValues): Part[] {
   const [a, b] = s.x;
   const mid = (a + b) / 2;
-  const w = Math.min(b - a - 0.06, 0.45 * bowls + 0.05) / 2;
+  const w = Math.min(b - a - 0.06, v.size === 'set' ? numberIn(v, 'sinkWidth') : SINK_MOST) / 2;
   const d = Math.min(0.42, s.deep - 0.16) / 2;
   const y = Math.max(s.deep - 0.06 - d, s.deep / 2);
   if (w < 0.05) return [];
   const rim = 0.018;
   const tap = y - d - 0.03;
+  const [from, to] = [mid - w + rim / 2, mid + w - rim / 2];
+  const line = from + (to - from) * SHARES[v.larger as string];
+  const bowls: Across[] = v.bowls === 2 ? [[from, line], [line, to]] : [[from, to]];
   return [
     ...solid([mid - w, mid + w, y - d, y + d, s.deck, s.deck + 0.003], STEEL, 'line'),
-    ...split(mid - w + rim / 2, mid + w - rim / 2, bowls).flatMap(([p, q]) => [
+    ...bowls.flatMap(([p, q]) => [
       ...solid([p + rim / 2, q - rim / 2, y - d + rim, y + d - rim, s.deck + 0.003, s.deck + 0.004], '#7c8488', 'line'),
       post(ellipse((p + q) / 2, y, 0.02, 0.02, 16), s.deck + 0.004, s.deck + 0.005, DARK),
     ]),
@@ -162,7 +169,17 @@ export const LOWER: readonly Made[] = [
   { id: 'doors', label: 'Doors', range: ANY, fields: [DOORS, HINGE_OF_ONE], parts: (s, v) => [...ground(s), ...doors(s, s.z, countOf(DOORS, v), v.hinge, 'top')] },
   { id: 'drawers', label: 'Drawers', range: ANY, fields: [DRAWERS(5, 3)], parts: (s, v) => [...ground(s), ...drawers(s, s.z, numberIn(v, 'drawers'))] },
   { id: 'shelves', label: 'Open shelves', range: ANY, fields: [SHELVES(4, 1)], parts: (s, v) => [...plinthOf(s.x, s.d), ...shelves(s, numberIn(v, 'shelves'))] },
-  { id: 'sink', label: 'Sink', usual: 0.8, range: [0.4, 1.6], fields: [count('bowls', 'Bowls', [1, 2], 1), DOORS, HINGE_OF_ONE], parts: (s, v) => [...ground(s), ...doors(s, s.z, countOf(DOORS, v), v.hinge, 'top'), ...sink(s, numberIn(v, 'bowls'))] },
+  {
+    id: 'sink', label: 'Sink', usual: 0.8, range: [0.4, 1.6],
+    fields: [
+      count('bowls', 'Bowls', [1, 2], 1),
+      { key: 'larger', label: 'Size of the bowls', kind: 'choice', options: [{ value: 'equal', label: 'Equal' }, { value: 'left', label: 'Left larger' }, { value: 'right', label: 'Right larger' }], start: 'equal', when: (v) => v.bowls === 2 },
+      { key: 'size', label: 'Width of the sink', kind: 'choice', options: [{ value: 'fill', label: 'Fills the cabinet' }, { value: 'set', label: 'Set' }], start: 'fill' },
+      { key: 'sinkWidth', label: 'Sink width', title: 'At most as wide as fits in the cabinet', kind: 'length', range: [0.3, 1.5], step: 0.05, start: 0.5, when: (v) => v.size === 'set' },
+      DOORS, HINGE_OF_ONE,
+    ],
+    parts: (s, v) => [...ground(s), ...doors(s, s.z, countOf(DOORS, v), v.hinge, 'top'), ...sink(s, v)],
+  },
   {
     id: 'hob', label: 'Hob', usual: 0.6, range: [0.3, 1.2],
     fields: [{ key: 'below', label: 'Below it', kind: 'choice', options: [{ value: 'drawers', label: 'Drawers' }, { value: 'oven', label: 'Oven' }, { value: 'doors', label: 'Doors' }], start: 'drawers' }, { ...DRAWERS(4, 2), when: (v) => v.below === 'drawers' }],
