@@ -23,8 +23,8 @@ export const DEFAULT_WIRING: WiringSettings = {
   groupExtraPercent: 25,
   straightenBelow: 5,
   wallDistance: 0.3,
-  colors: { entry: '#dfe6e7', feeder: '#4f9dff', socket: '#ff6f6b', light: '#ffb84a', fan: '#3fd0dc', switch: '#b39bff', motor: '#f07fb6' },
-  cuts: { entry: 10, socket_feeder: 2.5, light_feeder: 2.5, socket: 2.5, motor: 2.5, light: 1.5, fan: 1.5, switch: 1.5 },
+  colors: { entry: '#dfe6e7', generator: '#b9d65c', feeder: '#4f9dff', socket: '#ff6f6b', light: '#ffb84a', fan: '#3fd0dc', switch: '#b39bff', motor: '#f07fb6' },
+  cuts: { entry: 10, generator: 6, socket_feeder: 2.5, light_feeder: 2.5, socket: 2.5, motor: 2.5, light: 1.5, fan: 1.5, switch: 1.5 },
   switchCores: { two_way: 4, intermediate: 5 },
   conductors: { phase: '#f0706b', neutral: '#4f9dff', earth: '#57c173' },
 };
@@ -33,7 +33,7 @@ export const DEFAULT_WIRING: WiringSettings = {
 const OLD_COLORS = { entry: '#111827', feeder: '#2563eb', socket: '#dc2626', light: '#d97706', fan: '#0891b2', switch: '#7c3aed', motor: '#be185d' };
 const OLD_CONDUCTORS = { phase: '#dc2626', neutral: '#1d4ed8', earth: '#65a30d' };
 /** The defaults, with the colours that were chosen: one that equals its old default was not. */
-const chosen = <T extends Record<string, string>>(defaults: T, old: T, saved?: Partial<T>): T => ({
+const chosen = <T extends Record<string, string>>(defaults: T, old: Partial<T>, saved?: Partial<T>): T => ({
   ...defaults,
   ...Object.fromEntries(Object.entries(saved ?? {}).filter(([k, v]) => v?.toLowerCase() !== old[k])),
 });
@@ -51,6 +51,7 @@ export function resolveWiring(partial?: Partial<WiringSettings>): WiringSettings
 
 export const KIND_LABEL: Record<ElKind, string> = {
   power_entry: 'Power entry',
+  generator: 'Generator',
   main_box: 'Main box',
   local_box: 'Local box',
   socket: 'Socket',
@@ -62,6 +63,7 @@ export const KIND_LABEL: Record<ElKind, string> = {
 };
 export const CABLE_LABEL: Record<CableType, string> = {
   entry: 'Supply',
+  generator: 'Generator',
   socket_feeder: 'Main box → socket box',
   light_feeder: 'Main box → lighting box',
   socket: 'Sockets',
@@ -81,6 +83,7 @@ const WALL_LIGHT_HEIGHT = 1.8;
 
 const WIRE_KIND: Record<ElKind, WireKind | null> = {
   power_entry: null,
+  generator: null,
   main_box: 'entry',
   local_box: 'feeder',
   socket: 'socket',
@@ -93,8 +96,10 @@ const WIRE_KIND: Record<ElKind, WireKind | null> = {
 
 export const byId = (design: FloorDesign, id: string) => design.elements.find((e) => e.id === id);
 
-/** The cable that feeds an element (switch runs are tracked separately through el.controls). */
-export const supplyWire = (design: FloorDesign, id: string) => design.wires.find((w) => w.from === id && w.kind !== 'switch');
+/** The cable that feeds an element (switch runs are tracked separately through el.controls). Never the one from a generator: that only stands in. */
+export const supplyWire = (design: FloorDesign, id: string) => design.wires.find((w) => w.from === id && w.kind !== 'switch' && w.kind !== 'generator');
+/** The second cable to a main box, from a generator. */
+export const generatorWire = (design: FloorDesign, boxId: string) => design.wires.find((w) => w.from === boxId && w.kind === 'generator');
 
 // ---- cable type, color and size
 export function cableType(design: FloorDesign, wire: Wire): CableType {
@@ -102,7 +107,7 @@ export function cableType(design: FloorDesign, wire: Wire): CableType {
   if (wire.kind !== 'feeder') return wire.kind;
   return byId(design, wire.from)?.boxType === 'lighting' ? 'light_feeder' : 'socket_feeder';
 }
-const COLOR_OF: Record<CableType, WireKind> = { entry: 'entry', socket_feeder: 'socket', light_feeder: 'light', socket: 'socket', motor: 'motor', light: 'light', fan: 'fan', switch: 'switch' };
+const COLOR_OF: Record<CableType, WireKind> = { entry: 'entry', generator: 'generator', socket_feeder: 'socket', light_feeder: 'light', socket: 'socket', motor: 'motor', light: 'light', fan: 'fan', switch: 'switch' };
 export const cableColor = (type: CableType, settings: WiringSettings) => settings.colors[COLOR_OF[type]];
 
 /** Conductor cross-sections on offer, in mm², and the width each is drawn with, in screen pixels. */
@@ -113,7 +118,7 @@ export const cableWidth = (cut: number) => (CUT_WIDTH.find(([c]) => c >= cut) ??
 /** Cables have three conductors, phase, neutral and earth, except between switches that work together. */
 export const cutLabel = (cut: number, cores = 3) => `${cores}×${cut}`;
 
-export const needsSupply = (el: El) => el.kind !== 'power_entry' && el.kind !== 'switch' && el.kind !== 'riser';
+export const needsSupply = (el: El) => el.kind !== 'power_entry' && el.kind !== 'generator' && el.kind !== 'switch' && el.kind !== 'riser';
 /** Whether something feeds the element; for a cable through a riser, whether it leads anywhere. */
 export function isSupplied(design: FloorDesign, id: string) {
   const wire = supplyWire(design, id);
@@ -144,6 +149,8 @@ export function elementColor(el: El, design: FloorDesign, settings: WiringSettin
       return c.feeder;
     case 'power_entry':
       return c.entry;
+    case 'generator':
+      return c.generator;
     case 'riser':
       return '#4fd1b5';
     case 'roller_motor':
@@ -172,7 +179,7 @@ export function allowedSource(child: El, src: El) {
   if (src.kind === 'riser') return needsSupply(child);
   switch (child.kind) {
     case 'main_box':
-      return src.kind === 'power_entry';
+      return src.kind === 'power_entry' || src.kind === 'generator';
     case 'local_box':
       return src.kind === 'main_box';
     case 'socket':
@@ -260,17 +267,21 @@ export function pickSource(design: FloorDesign, settings: WiringSettings, el: El
   }
 }
 
-/** Feeds child from source, replacing its current supply. Returns an error message when the link is not allowed. */
-export function setSource(design: FloorDesign, childId: string, sourceId: string): string | null {
+/**
+ * Feeds child from source, replacing its current supply, or its current generator when the source is one. Returns an error
+ * message when the link is not allowed. generator: the source is a riser, and what it leads to is a generator.
+ */
+export function setSource(design: FloorDesign, childId: string, sourceId: string, generator = false): string | null {
   const child = byId(design, childId);
   const src = byId(design, sourceId);
   if (!child || !src) return 'Element not found.';
   if (!allowedSource(child, src)) return `${KIND_LABEL[child.kind]} cannot be fed from ${KIND_LABEL[src.kind].toLowerCase()}.`;
   if (isDownstream(design, childId, sourceId)) return 'That would create a loop: the target is fed from this element.';
-  const existing = supplyWire(design, childId);
+  const backup = child.kind === 'main_box' && (generator || src.kind === 'generator');
+  const existing = backup ? generatorWire(design, childId) : supplyWire(design, childId);
   if (existing?.to === sourceId) return null;
   design.wires = design.wires.filter((w) => w !== existing);
-  const wire: Wire = { id: uid(), from: childId, to: sourceId, kind: WIRE_KIND[child.kind]!, waypoints: [] };
+  const wire: Wire = { id: uid(), from: childId, to: sourceId, kind: backup ? 'generator' : WIRE_KIND[child.kind]!, waypoints: [] };
   if (existing?.cut != null) wire.cut = existing.cut;
   design.wires.push(wire);
   return null;
@@ -367,6 +378,7 @@ export function elementHeight(el: El, settings: WiringSettings, floor: Floor, le
       return settings.switchHeight;
     case 'main_box':
     case 'power_entry':
+    case 'generator':
       return settings.mainBoxHeight;
     case 'local_box': {
       const usual = Math.max(floor.ceiling_height - settings.boxCeilingOffset, 0);
@@ -458,7 +470,7 @@ export function summarize(design: FloorDesign, settings: WiringSettings, floor: 
     counts[key] = (counts[key] ?? 0) + socketCount(el);
     if (key === 'socket') counts.socket_groups = (counts.socket_groups ?? 0) + 1;
   }
-  const lengths: Record<CableType, number> = { entry: 0, socket_feeder: 0, light_feeder: 0, socket: 0, motor: 0, light: 0, fan: 0, switch: 0 };
+  const lengths: Record<CableType, number> = { entry: 0, generator: 0, socket_feeder: 0, light_feeder: 0, socket: 0, motor: 0, light: 0, fan: 0, switch: 0 };
   const sizes = new Sizes();
   const levels = levelsOf(floor);
   for (const w of design.wires) {
@@ -477,7 +489,7 @@ export type Summary = ReturnType<typeof summarize>;
 /** The totals of several floors. */
 export function addSummaries(list: Summary[]): Summary {
   const counts: Record<string, number> = {};
-  const lengths: Record<CableType, number> = { entry: 0, socket_feeder: 0, light_feeder: 0, socket: 0, motor: 0, light: 0, fan: 0, switch: 0 };
+  const lengths: Record<CableType, number> = { entry: 0, generator: 0, socket_feeder: 0, light_feeder: 0, socket: 0, motor: 0, light: 0, fan: 0, switch: 0 };
   const sizes = new Sizes();
   for (const s of list) {
     // Every floor has the same risers.

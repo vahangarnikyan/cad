@@ -238,6 +238,7 @@ const KIND_LAYER: Record<ElKind, 'sockets' | 'lights' | 'fans' | 'switches' | 'm
   local_box: 'boxes',
   main_box: 'boxes',
   power_entry: 'boxes',
+  generator: 'boxes',
   riser: 'boxes',
   roller_motor: 'motors',
 };
@@ -315,7 +316,7 @@ const elTexts = computed(() =>
 );
 
 // ---- interaction state
-const PLACE: ElKind[] = ['power_entry', 'main_box', 'local_box', 'socket', 'light', 'fan', 'switch', 'riser'];
+const PLACE: ElKind[] = ['power_entry', 'generator', 'main_box', 'local_box', 'socket', 'light', 'fan', 'switch', 'riser'];
 const placeKind = computed(() => (PLACE.includes(ed.tool as ElKind) && !ed.linkingSwitchId ? (ed.tool as ElKind) : null));
 const hover = ref<Pt | null>(null);
 const spaceDown = ref(false);
@@ -624,7 +625,7 @@ function onItemDown(e: PointerEvent, type: 'element' | 'wall' | 'wire' | 'openin
       e.stopPropagation();
       if (!ed.connectFromId) {
         if (needsSupply(el)) ed.connectFromId = id;
-        else ed.flash(el.kind === 'switch' ? 'Switches are linked to lights and fans: select the switch and use "Link lights and fans".' : el.kind === 'riser' ? 'Click the element first, then the riser that should feed it.' : 'The power entry has no source.', 'error');
+        else ed.flash(el.kind === 'switch' ? 'Switches are linked to lights and fans: select the switch and use "Link lights and fans".' : el.kind === 'riser' ? 'Click the element first, then the riser that should feed it.' : el.kind === 'generator' ? 'Click the main box first, then its generator.' : 'The power entry has no source.', 'error');
       } else if (ed.connect(ed.connectFromId, id)) ed.connectFromId = null;
       return;
     }
@@ -830,7 +831,7 @@ watch(
 const SHORTCUTS: Record<Mode, Record<string, Tool>> = {
   plan: { v: 'select', w: 'wall', s: 'separator', k: 'column', b: 'beam', u: 'stair', d: 'door', n: 'window', o: 'roller', t: 'room', c: 'calibrate', r: 'ruler', l: 'dimension', m: 'anchor' },
   ceiling: { v: 'select', s: 'ceilingSeparator', b: 'beam', r: 'ruler' },
-  wiring: { v: 'select', e: 'power_entry', m: 'main_box', b: 'local_box', s: 'socket', l: 'light', a: 'fan', k: 'switch', c: 'connect', r: 'ruler', u: 'riser' },
+  wiring: { v: 'select', e: 'power_entry', p: 'generator', m: 'main_box', b: 'local_box', s: 'socket', l: 'light', a: 'fan', k: 'switch', c: 'connect', r: 'ruler', u: 'riser' },
   furniture: { v: 'select', s: 'sofa', a: 'armchair', c: 'coffeeTable', u: 'tvUnit', t: 'tv', d: 'diningTable', h: 'chair', l: 'floorLamp', p: 'fireplace', b: 'robotStation', k: 'kitchen', r: 'ruler' },
 };
 function onKeyDown(e: KeyboardEvent) {

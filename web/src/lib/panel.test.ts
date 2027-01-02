@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { BoxBuild, El, Floor, PanelSetup, Project } from '../types';
 import { RANGES } from './enclosures';
-import { addBlocks, addIsolator, addRcd, busesOf, circuitWith, circuitsOf, connectTo, deviceName, editBuild, feedOf, MAIN_RATINGS, ratingsFor, layoutPanel, moveBehind, moveDevice, panelDevices, panelOf, rcdGroups, removeGroup, smallestFit, supplyCut, type Circuit } from './panel';
+import { addBlocks, addIsolator, addRcd, addTransfer, busesOf, circuitWith, circuitsOf, connectTo, deviceName, editBuild, feedOf, generatorCut, MAIN_RATINGS, ratingsFor, layoutPanel, moveBehind, moveDevice, panelDevices, panelOf, rcdGroups, removeGroup, smallestFit, supplyCut, utilityOf, type Circuit } from './panel';
 import { rebuildSwitchWires, resolveWiring, setSource } from './wiring';
 
 const settings = resolveWiring();
@@ -490,5 +490,76 @@ describe('layout', () => {
     const p = panelOf(el('m', 'main_box'));
     expect(p.rcd).toBe(true);
     expect(RANGES.find((r) => r.id === p.range)!.sizes).toContainEqual([p.rows, p.cols]);
+  });
+});
+
+describe('a changeover switch', () => {
+  const circuits = [...many(3), ...many(2, 'light')];
+  const edited = (change: Parameters<typeof editBuild>[2], from = setup()) => ({ ...from, build: editBuild(circuits, from, change) });
+  const devices = (s: PanelSetup, generator?: number, supply = 10) => panelDevices(circuits, s, supply, undefined, generator);
+  const find = (s: PanelSetup, id: string, generator?: number) => devices(s, generator).find((d) => d.id === id)!;
+  const id = 'transfer:1';
+  it('starts on the main breaker with nothing behind it, or on the distribution blocks', () => {
+    const s = edited(addTransfer);
+    expect(find(s, id)).toMatchObject({ kind: 'transfer', width: 4, feeder: undefined, load: 0 });
+    expect(devices(s).filter((d) => d.feeder === id)).toEqual([]);
+    for (const order of [[addTransfer, addBlocks], [addBlocks, addTransfer]] as const) {
+      const both = edited((b) => order.forEach((add) => add(b, circuits)));
+      expect(find(both, id).feeder).toBe('cross:1');
+      expect(find(both, 'cross:1').needed).toBe(2);
+    }
+  });
+  it('is wider when it is automatic', () => expect(find(edited((b) => (addTransfer(b), (b.transfer!.auto = true))), id).width).toBe(6));
+  it('carries the breakers behind it, also through RCDs and isolators', () => {
+    const s = edited((b) => connectTo(b, 'sockets@f0', addTransfer(b)));
+    expect(find(s, id)).toMatchObject({ load: 48, rating: 63 });
+    const through = edited((b) => (connectTo(b, 'isolator:1', addTransfer(b))), setup());
+    expect(find(through, 'isolator:1').feeder).toBe(id);
+    expect(find(through, id).load).toBe(50);
+  });
+  it('needs no more than the main breaker and the generator cable allow', () => {
+    const s = edited((b) => connectTo(b, 'isolator:1', addTransfer(b)), setup({ mainRating: 20 }));
+    expect([find(s, id).load, find(s, id, 4).load, find(s, id, 6).load]).toEqual([20, 25, 32]);
+    s.build!.transfer!.rating = 25;
+    expect([find(s, id, 4).tooLow, find(s, id, 6).tooLow]).toEqual([false, true]);
+  });
+  it('takes a single circuit, which keeps an RCD', () => {
+    const s = edited((b) => moveBehind(b, 'socket0', addTransfer(b), circuits));
+    const rcd = find(s, find(s, 'socket0').group!);
+    expect(rcd.feeder).toBe(id);
+    expect(find(s, 'socket1').group).toBe('sockets@f0');
+    const back = { ...s, build: editBuild(circuits, s, (b) => moveBehind(b, 'socket0', utilityOf(b), circuits)) };
+    expect(find(back, find(back, 'socket0').group!).feeder).toBe('isolator:1');
+  });
+  it('hands what it fed to what fed it when it is removed', () => {
+    const s = edited((b) => {
+      addBlocks(b, circuits);
+      connectTo(b, 'isolator:1', addTransfer(b));
+      removeGroup(b, id);
+    });
+    expect(s.build.transfer).toBeUndefined();
+    expect(find(s, 'isolator:1').feeder).toBe('cross:1');
+  });
+  it('keeps what is behind it when blocks are added', () => {
+    const s = edited((b) => (connectTo(b, 'isolator:1', addTransfer(b)), addBlocks(b, circuits)));
+    expect(find(s, 'isolator:1').feeder).toBe(id);
+  });
+  it('does not get new cables by itself', () => {
+    const s = setup({ rcd: false });
+    s.build = editBuild([], s, (b) => (connectTo(b, 'isolator:1', addTransfer(b)), addIsolator(b)));
+    expect(find(s, 'socket0')).toMatchObject({ feeder: 'isolator:2', fresh: true });
+  });
+  it('is what the cable of a generator belongs to, which is no circuit', () => {
+    const p = house();
+    const [g] = p.floors;
+    const before = circuitsOf(p, g, 'm', settings).length;
+    g.design.elements.push(el('gen', 'generator'));
+    expect(generatorCut(g, 'm', settings)).toBeUndefined();
+    setSource(g.design, 'm', 'gen');
+    const list = circuitsOf(p, g, 'm', settings);
+    expect(list).toHaveLength(before);
+    expect(generatorCut(g, 'm', settings)).toBe(6);
+    const wire = g.design.wires.find((w) => w.to === 'gen')!;
+    expect(circuitWith(list, p, g, 'm', { type: 'wire', id: wire.id })).toBe('generator');
   });
 });

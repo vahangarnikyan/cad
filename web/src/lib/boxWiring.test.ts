@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import type { PanelSetup, Pt } from '../types';
 import { boxWiring, DEVICE_HEIGHT, MODULE, PAD, type BoxWiring } from './boxWiring';
-import { addBlocks, addIsolator, addRcd, busesOf, connectTo, editBuild, layoutPanel, panelDevices, placeKey, removeGroup, type Circuit } from './panel';
+import { addBlocks, addIsolator, addRcd, addTransfer, busesOf, connectTo, editBuild, layoutPanel, panelDevices, placeKey, removeGroup, type Circuit } from './panel';
 
 const circuit = (id: string, type: Circuit['type'], more: Partial<Circuit> = {}): Circuit => ({ id, name: id, short: id, fed: id, areas: [], type, cut: 1.5, cable: 2.5, floor: { id: 'f', idx: 0, name: 'F' }, ...more });
 const setup = (more: Partial<PanelSetup> = {}): PanelSetup => ({ range: 'custom', rows: 2, cols: 12, rcd: true, rcdBy: 'floor', ...more });
 const four = [circuit('a', 'socket'), circuit('b', 'socket'), circuit('c', 'light'), circuit('d', 'light')];
-const build = (circuits: Circuit[], s: PanelSetup) => {
-  const layout = layoutPanel(panelDevices(circuits, s, 10, 50), [s.rows, s.cols], s.places);
-  return { layout, w: boxWiring(layout, s.cols, 10, busesOf(layout, s)) };
+const build = (circuits: Circuit[], s: PanelSetup, generator?: number) => {
+  const layout = layoutPanel(panelDevices(circuits, s, 10, 50, generator), [s.rows, s.cols], s.places);
+  return { layout, w: boxWiring(layout, s.cols, 10, busesOf(layout, s), generator) };
 };
 
 /** Follows the wires of one conductor from a point to everything that touches their ends. */
@@ -18,8 +18,8 @@ function reach(w: BoxWiring, conductor: string, from: Pt) {
 }
 
 /** Pieces of wires of different nets that lie on each other, and pieces that run over a device in any way but straight up behind it. */
-function faults(circuits: Circuit[], s: PanelSetup) {
-  const { layout, w } = build(circuits, s);
+function faults(circuits: Circuit[], s: PanelSetup, generator?: number) {
+  const { layout, w } = build(circuits, s, generator);
   const pieces = w.wires.flatMap((wire) => wire.points.slice(1).map((b, i) => ({ net: `${wire.conductor} ${wire.points[0].x} ${wire.points[0].y}`, a: wire.points[i], b })));
   const box = ({ a, b }: { a: Pt; b: Pt }) => [Math.min(a.x, b.x), Math.max(a.x, b.x), Math.min(a.y, b.y), Math.max(a.y, b.y)];
   const found: string[] = [];
@@ -129,6 +129,33 @@ describe('wiring in the main box', () => {
       expect(byX(ends('neutral', 1))).toEqual(byX([{ x: cable.x + 25, y: cable.y + 54 }, top('lighting@f', 1), top('isolator:1', 1)]));
       expect(w.neutral.map((b) => b.key).sort()).toEqual(['lighting@f', 'sockets@f']);
     }
+  });
+  it('leads utility and generator to an input each of the changeover switch, and keeps the neutrals behind it apart', () => {
+    const s = setup({ cols: 18 });
+    s.build = editBuild(four, s, (b) => {
+      connectTo(b, 'lighting@f', addTransfer(b));
+      connectTo(b, 'a', b.transfer!.id);
+    });
+    const { layout, w } = build(four, s, 6);
+    const pole = (id: string, n: number, out = false) => ({ x: w.rows[0].x + PAD + (layout.rows[0].find((x) => x.device.id === id)!.at + n) * MODULE + (out ? 29 : 19), y: w.rows[0].y + PAD + (out ? DEVICE_HEIGHT : 0) });
+    const t = 'transfer:1';
+    const cable = w.cables[1];
+    expect(cable.generator).toBe(true);
+    const from = (x: number) => ({ x: cable.x + x, y: cable.y + 54 });
+    expect(reach(w, 'phase', from(13))).toEqual([pole(t, 2)]);
+    expect(reach(w, 'neutral', from(25))).toEqual([pole(t, 3)]);
+    expect(reach(w, 'phase', pole('main', 0, true))).toContainEqual(pole(t, 0));
+    expect(reach(w, 'neutral', pole('main', 1, true))).toContainEqual(pole(t, 1));
+    expect(reach(w, 'phase', pole(t, 0, true))).toHaveLength(2);
+    const bar = w.neutral.find((b) => b.key === t)!;
+    expect(bar.circuits).toEqual(['a']);
+    expect(reach(w, 'neutral', pole(t, 1, true))).toContainEqual({ x: bar.terminals[0], y: bar.y });
+  });
+  it('connects only the earth of a generator cable when there is no changeover switch', () => {
+    const { w } = build(four, setup(), 6);
+    const cable = w.cables[1];
+    const on = w.wires.filter((k) => k.points.some((p) => p.y === cable.y + 54 && p.x > cable.x && p.x < cable.x + 50));
+    expect(on.map((k) => k.conductor)).toEqual(['earth']);
   });
   it('feeds neighbours through a busbar, with a wire only to the first', () => {
     const s = setup({ bus: true, cols: 18 });
@@ -254,6 +281,7 @@ describe('wiring in the main box', () => {
     let seed = 7;
     const rnd = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
     for (let i = 0; i < 300; i++) {
+      const generator = i % 2 ? 6 : undefined;
       const circuits = Array.from({ length: rnd(22) }, (_, k) => circuit('c' + k, rnd(2) ? 'socket' : 'light', { floor: { id: 'f' + rnd(3), idx: 0, name: '' } }));
       const s = setup({ bus: i % 5 < 3, noMain: i % 3 === 0, rows: 1 + rnd(4), cols: 6 + rnd(18), rcd: rnd(5) > 0, circuits: Object.fromEntries(circuits.filter(() => !rnd(5)).map((c) => [c.id, { rcd: null }])) });
       if (rnd(2)) {
@@ -262,16 +290,20 @@ describe('wiring in the main box', () => {
           for (const c of circuits) if (rnd(2)) connectTo(b, c.id, feeders[rnd(feeders.length)]);
           for (const r of b.rcds) if (rnd(2)) connectTo(b, r.id, feeders[rnd(2)]);
           if (!rnd(3)) removeGroup(b, 'isolator:1');
+          if (i % 7 < 4) {
+            const id = addTransfer(b);
+            for (const x of [...circuits, ...b.rcds, ...b.isolators]) if (!rnd(3)) connectTo(b, x.id, id);
+          }
           if (i % 4 < 2) {
             const id = addBlocks(b, circuits);
             for (const c of circuits) if (!rnd(4)) connectTo(b, c.id, id);
           }
         });
       }
-      if (rnd(3)) s.places = Object.fromEntries(panelDevices(circuits, s, 10, 50).map((d) => [placeKey(d), { row: rnd(s.rows), at: rnd(s.cols) }]));
-      expect(faults(circuits, s)).toEqual([]);
+      if (rnd(3)) s.places = Object.fromEntries(panelDevices(circuits, s, 10, 50, generator).map((d) => [placeKey(d), { row: rnd(s.rows), at: rnd(s.cols) }]));
+      expect(faults(circuits, s, generator)).toEqual([]);
       // Beside the rows, phases are on the left and neutrals on the right.
-      const { w } = build(circuits, s);
+      const { w } = build(circuits, s, generator);
       for (const k of w.wires) for (const p of k.points) if (p.x < w.rows[0].x) expect(k.conductor).toBe('phase');
     }
   });

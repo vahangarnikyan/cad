@@ -10,7 +10,7 @@ import { STAIR_DEFAULT, arrivalsOn, stairsOf } from '../lib/stairs';
 import { THICKNESS_RANGE, carryCeilings, ceilingShapes, ceilingSheets, sidesOf, withCeiling, type CeilingSheet, type CeilingStep } from '../lib/ceilings';
 import { carrySides, withSides, type Sides } from '../lib/ceilingSides';
 import { hatchesOf as hatchesIn, type Hatch } from '../lib/hatches';
-import { groundFloor, linedUp, mapRisers, putRisers, risersOf, sourceThrough, viaRiser, wiredDesign } from '../lib/risers';
+import { connectGenerators, groundFloor, linedUp, mapRisers, putRisers, risersOf, sourceThrough, viaRiser, wiredDesign } from '../lib/risers';
 import { canBeWireOut, isWallMounted } from '../lib/elements';
 import { uid } from '../lib/geometry';
 import { categoryOf, isCategory, lookOf, modelById, nextFurnitureName, plainLook, type Look as FurnitureLook } from '../lib/furniture';
@@ -898,6 +898,7 @@ export const useEditor = defineStore('editor', () => {
       connectOrphans(f.design, wiring.value, { viaRiser: viaRiser(project.value!, f) });
       if (f.design.wires.length !== before) touch(f.id);
     }
+    if (project.value) connectGenerators(project.value).forEach((id) => touch(id));
   }
   /** Brings the other floors in line after the active one's risers changed. before: riserKey() from before the change. */
   function shareRisers(before: string) {
@@ -1102,7 +1103,7 @@ export const useEditor = defineStore('editor', () => {
       connectOrphans(d, wiring.value, { viaRiser: via });
       rebuildSwitchWires(d, wiring.value);
     });
-    if (kind === 'main_box' || kind === 'power_entry') connectOtherFloors();
+    if (kind === 'main_box' || kind === 'power_entry' || kind === 'generator') connectOtherFloors();
     if (moved) flash(`${moved} ${moved === 1 ? 'cable' : 'cables'} now ${moved === 1 ? 'goes' : 'go'} to this main box instead of the riser.`);
     if (kind === 'riser') {
       const others = project.value!.floors.filter((f) => !linedUp(floor.value!, f));
@@ -1123,12 +1124,16 @@ export const useEditor = defineStore('editor', () => {
   function connect(childId: string, sourceId: string) {
     if (!design.value || readOnly.value) return false;
     const child = byId(design.value, childId);
-    if (child && byId(design.value, sourceId)?.kind === 'riser' && needsSupply(child) && !sourceThrough(project.value!, floor.value!, child, sourceId)) {
-      flash(`This riser does not lead to a ${child.kind === 'main_box' ? 'main box or power entry' : 'main box'} that can feed it from another floor.`, 'error');
+    const riser = !!child && byId(design.value, sourceId)?.kind === 'riser' && needsSupply(child);
+    const leadsTo = (generator: boolean) => riser && !!sourceThrough(project.value!, floor.value!, child, sourceId, generator);
+    // Utility comes first: to the generator if there is none that way, or if the box has its supply from there already.
+    const backup = leadsTo(true) && (!leadsTo(false) || supplyWire(design.value, childId)?.to === sourceId);
+    if (riser && !backup && !leadsTo(false)) {
+      flash(`This riser does not lead to a ${child.kind === 'main_box' ? 'main box, power entry or generator' : 'main box'} that can feed it from another floor.`, 'error');
       return false;
     }
     pushUndo();
-    const err = setSource(design.value, childId, sourceId);
+    const err = setSource(design.value, childId, sourceId, backup);
     if (err) {
       stacks().undo.pop();
       syncHistory();

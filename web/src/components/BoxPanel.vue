@@ -5,8 +5,8 @@ const showWires = ref(true);
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { CUSTOM, CUSTOM_LIMITS, RANGES, sizesOf } from '../lib/enclosures';
-import { addBlocks, addIsolator, addRcd, blockSizes, busesOf, circuitWith, BREAKER_RATINGS, MAIN_RATINGS, circuitsOf, connectTo, deviceName, editBuild, feedOf, isSocketCircuit, layoutPanel, maxRating, modulesOf, moveBehind, moveDevice, panelDevices, panelOf, placeKey, placesOf, RCD_RATINGS, ratingsFor, removeGroup, smallestFit, supplyCut, usualRating, type Circuit, type Device } from '../lib/panel';
-import { BAR_HEIGHT, boxWiring, CABLE_HEIGHT, CABLE_WIDTH, MODULE, PAD, wireWidth, type BoxWire } from '../lib/boxWiring';
+import { addBlocks, addIsolator, addRcd, addTransfer, blockSizes, busesOf, circuitWith, BREAKER_RATINGS, MAIN_RATINGS, circuitsOf, connectTo, deviceName, editBuild, feedOf, generatorCut, isSocketCircuit, layoutPanel, maxRating, modulesOf, moveBehind, moveDevice, panelDevices, panelOf, placeKey, placesOf, RCD_RATINGS, ratingsFor, removeGroup, smallestFit, supplyCut, TRANSFER_RATINGS, usualRating, utilityOf, type Circuit, type Device } from '../lib/panel';
+import { BAR_HEIGHT, boxWiring, CABLE_HEIGHT, CABLE_WIDTH, MODULE, PAD, wireWidth, type BoxWire, type BoxWiring } from '../lib/boxWiring';
 import { partsOf, partsText } from '../lib/parts';
 import { cableColor, cutLabel, elementName } from '../lib/wiring';
 import { useEditor } from '../stores/editor';
@@ -25,16 +25,19 @@ const ed = useEditor();
 const setup = computed(() => panelOf(props.box));
 const circuits = computed(() => circuitsOf(ed.project!, ed.floor!, props.box.id, ed.wiring, ed.areasOf));
 const supply = computed(() => supplyCut(ed.floor!, props.box.id, ed.wiring));
+/** The size of the cable from a generator, if there is one. */
+const generator = computed(() => generatorCut(ed.floor!, props.box.id, ed.wiring));
 /** The breaker in another main box that feeds this one, if one does. */
 const feed = computed(() => feedOf(ed.project!, ed.floor!, props.box, ed.wiring));
-const devices = computed(() => panelDevices(circuits.value, setup.value, supply.value, feed.value?.rating));
+const devices = computed(() => panelDevices(circuits.value, setup.value, supply.value, feed.value?.rating, generator.value));
 const hasMain = computed(() => devices.value.some((d) => d.kind === 'main'));
 /** The distribution blocks: the one for phase stands for both. */
 const blocks = computed(() => devices.value.find((d) => d.kind === 'block' && !d.pair));
+const transfer = computed(() => devices.value.find((d) => d.kind === 'transfer'));
 const idOf = (d: Device) => d.pair ?? d.id;
 const nameOf = (d: Device) => (d.kind === 'block' ? (d.name ?? 'Distribution blocks') : deviceName(d));
-/** Without a main breaker, only isolators can turn things off by hand. */
-const noSwitch = computed(() => (hasMain.value ? 0 : devices.value.filter((d) => d.kind !== 'isolator' && d.kind !== 'block' && (!d.feeder || d.feeder === blocks.value?.id)).length));
+/** Without a main breaker, only isolators and a changeover switch with a 0 can turn things off by hand. */
+const noSwitch = computed(() => (hasMain.value ? 0 : devices.value.filter((d) => d.kind !== 'isolator' && d.kind !== 'block' && (d.kind !== 'transfer' || d.auto) && (!d.feeder || d.feeder === blocks.value?.id)).length));
 function setMain(on: boolean) {
   if (ed.circuitId === 'main') ed.pickInBox(null);
   ed.updatePanel(props.box.id, { noMain: !on || undefined });
@@ -49,7 +52,7 @@ const openSockets = computed(() => devices.value.filter((d) => d.circuit && isSo
 
 // ---- parts list
 const view = ref<'box' | 'parts'>('box');
-const parts = computed(() => partsOf(devices.value, setup.value, buses.value));
+const parts = computed(() => partsOf(devices.value, setup.value, buses.value, !!generator.value));
 function show(v: 'box' | 'parts') {
   ed.circuitId = ed.groupId = null;
   view.value = v;
@@ -96,27 +99,27 @@ function setRating(value: number | null) {
 }
 
 // ---- isolators, RCDs and what is connected to them
-/** The selected isolator, RCD or distribution blocks. */
+/** The selected isolator, RCD, changeover switch or distribution blocks. */
 const groupId = computed(() => ed.groupId);
 /** What is clicked on the plan lights up its breaker here. */
 watch(
   () => ed.selection,
   (s) => {
     if (!s) return;
-    ed.groupId = null;
-    ed.circuitId = circuitWith(circuits.value, ed.project!, ed.floor!, props.box.id, s);
+    const id = circuitWith(circuits.value, ed.project!, ed.floor!, props.box.id, s);
+    ed.groupId = id === 'generator' ? (transfer.value?.id ?? null) : null;
+    ed.circuitId = id === 'generator' ? null : id;
   },
   { immediate: true },
 );
-const group = computed(() => [...(blocks.value ? [blocks.value] : []), ...isolators.value, ...rcds.value].find((d) => d.id === groupId.value));
+const group = computed(() => [...(blocks.value ? [blocks.value] : []), ...(transfer.value ? [transfer.value] : []), ...isolators.value, ...rcds.value].find((d) => d.id === groupId.value));
 const rcdOf = (d: Device) => rcds.value.find((r) => r.id === d.group);
 /** The isolator or distribution blocks that a device is connected to, a breaker also through its RCD; null for none. */
 const sourceOf = (d: Device) => (d.group ? rcdOf(d)?.feeder : d.feeder) ?? null;
-/** The breakers behind a device, also through others. */
-const behind = (g: Device) => {
-  const leadsTo = (d?: Device): boolean => !!d?.feeder && (d.feeder === idOf(g) || leadsTo(devices.value.find((x) => x.kind !== 'breaker' && x.id === d.feeder)));
-  return devices.value.filter((d) => d.kind === 'breaker' && leadsTo(d));
-};
+/** Whether a device is fed by another, also through others. */
+const isBehind = (d: Device | undefined, g: Device): boolean => !!d?.feeder && (d.feeder === idOf(g) || isBehind(devices.value.find((x) => x.kind !== 'breaker' && x.id === d.feeder), g));
+/** The breakers behind a device. */
+const behind = (g: Device) => devices.value.filter((d) => d.kind === 'breaker' && isBehind(d, g));
 const isEmpty = (g: Device) => !devices.value.some((d) => d.feeder === g.id);
 /** Everything stays where it is, so that nothing jumps away while things are being connected. */
 function change<T>(edit: (b: BoxBuild) => T): T {
@@ -132,21 +135,26 @@ function remove() {
   change((b) => removeGroup(b, g.id));
   selectGroup(null);
 }
+/** Everything in a build that has a name of its own. */
+const named = (b: BoxBuild) => [...b.isolators, ...b.rcds, ...(b.cross ? [b.cross] : []), ...(b.transfer ? [b.transfer] : [])];
 function rename(e: Event) {
   const name = (e.target as HTMLInputElement).value.trim() || undefined;
   const id = group.value!.id;
-  if (name !== group.value!.name) change((b) => [...b.isolators, ...b.rcds, ...(b.cross ? [b.cross] : [])].forEach((x) => x.id === id && (x.name = name)));
+  if (name !== group.value!.name) change((b) => named(b).forEach((x) => x.id === id && (x.name = name)));
 }
-/** The rating chosen for the selected RCD or distribution blocks, if any. */
+const setAuto = (auto: boolean) => change((b) => b.transfer && (b.transfer.auto = auto || undefined));
+/** What has a rating that can be chosen, apart from breakers. */
+const rated = (b: BoxBuild) => [...b.rcds, ...(b.cross ? [b.cross] : []), ...(b.transfer ? [b.transfer] : [])];
+/** The rating chosen for the selected device, if any. */
 const groupRating = computed(() => {
   const b = setup.value.build;
-  return [...(b?.rcds ?? []), ...(b?.cross ? [b.cross] : [])].find((x) => x.id === groupId.value)?.rating;
+  return b && rated(b).find((x) => x.id === groupId.value)?.rating;
 });
 /** What is large enough, and what was chosen. */
 const groupRatings = computed(() => {
   const g = group.value;
   if (!g) return [];
-  const all = g.kind === 'block' ? blockSizes(supply.value).filter((s) => s.outputs >= (g.needed ?? 0)).map((s) => s.rating) : RCD_RATINGS;
+  const all = g.kind === 'block' ? blockSizes(supply.value).filter((s) => s.outputs >= (g.needed ?? 0)).map((s) => s.rating) : g.kind === 'transfer' ? TRANSFER_RATINGS : RCD_RATINGS;
   const fit = all.filter((r) => r >= (g.load ?? 0));
   const own = groupRating.value;
   return own && !fit.includes(own) ? [own, ...fit].sort((a, b) => a - b) : fit;
@@ -154,18 +162,24 @@ const groupRatings = computed(() => {
 function setGroupRating(value: number | null) {
   const rating = value ?? undefined;
   const id = group.value!.id;
-  change((b) => [...b.rcds, ...(b.cross ? [b.cross] : [])].forEach((x) => x.id === id && (x.rating = rating)));
+  change((b) => rated(b).forEach((x) => x.id === id && (x.rating = rating)));
 }
-/** With an RCD selected, breakers can be ticked; with an isolator, RCDs and the breakers that have none; with the distribution blocks, also isolators. */
+/** With an RCD selected, breakers can be ticked; with an isolator, RCDs and the breakers that have none; with the distribution blocks, also isolators and the changeover switch. With that switch, everything after it: a breaker keeps its RCD, or gets another one. */
 const canTick = (d: Device) => {
   const by = group.value?.kind;
   if (!by || ed.readOnly) return false;
-  if (d.kind === 'breaker') return by === 'rcd' || !d.group;
-  return (d.kind === 'rcd' && by !== 'rcd') || (d.kind === 'isolator' && by === 'block');
+  if (d.kind === 'breaker') return by === 'rcd' || by === 'transfer' || !d.group;
+  return (d.kind === 'rcd' && by !== 'rcd') || (d.kind === 'isolator' && (by === 'block' || by === 'transfer')) || (d.kind === 'transfer' && by === 'block');
 };
+/** Behind the changeover switch counts however it gets there; for the others, only what is connected to them. */
+const isTicked = (d: Device) => (group.value?.kind === 'transfer' ? isBehind(d, group.value) : d.feeder === groupId.value);
 function tick(d: Device, on: boolean) {
   const g = group.value!;
-  change((b) => connectTo(b, d.id, on ? g.id : (g.feeder ?? null)));
+  if (g.kind !== 'transfer') return void change((b) => connectTo(b, d.id, on ? g.id : (g.feeder ?? null)));
+  change((b) => {
+    if (d.kind === 'breaker') moveBehind(b, d.id, on ? g.id : utilityOf(b), circuits.value);
+    else connectTo(b, d.id, on ? g.id : d.kind === 'isolator' ? (g.feeder ?? null) : utilityOf(b));
+  });
 }
 function setRcd(v: string) {
   const d = selected.value!;
@@ -173,8 +187,9 @@ function setRcd(v: string) {
   change((b) => connectTo(b, d.id, v === 'none' ? source : v === 'new' ? addRcd(b, source) : v));
 }
 /** What a device can be connected to. */
-const sourcesFor = (withIsolators: boolean) => [
+const sourcesFor = (withIsolators: boolean, withTransfer = withIsolators) => [
   ...(blocks.value ? [{ value: blocks.value.id, label: nameOf(blocks.value) }] : []),
+  ...(withTransfer && transfer.value ? [{ value: transfer.value.id, label: nameOf(transfer.value) }] : []),
   ...(withIsolators ? [...isolators.value.map((d) => ({ value: d.id, label: nameOf(d) })), { value: 'new', label: 'New isolator' }] : []),
   { value: 'none', label: hasMain.value ? 'Main breaker' : 'Supply cable' },
 ];
@@ -195,7 +210,8 @@ function setPreset(by: string) {
 }
 /** Before the plan gets them: there, these keys are about the main box itself. */
 function onGroupKey(e: KeyboardEvent) {
-  if (!group.value || (ed.readOnly && e.key !== 'Escape') || drag.value?.moving || (e.target as HTMLElement).closest('input:not([type=checkbox], [type=radio]), textarea, [role=combobox]')) return;
+  // With the generator cable selected on the plan, they are about that.
+  if (!group.value || ed.selection || (ed.readOnly && e.key !== 'Escape') || drag.value?.moving || (e.target as HTMLElement).closest('input:not([type=checkbox], [type=radio]), textarea, [role=combobox]')) return;
   if (e.key === 'Escape') selectGroup(null);
   else if (e.key === 'Delete' || e.key === 'Backspace') remove();
   else return;
@@ -218,13 +234,14 @@ const titleOf = (d: Device) =>
     d.kind === 'block' && 'feeds',
     d.kind === 'rcd' && '30 mA, type A',
     d.kind === 'isolator' && 'switches off',
-    (d.kind === 'rcd' || d.kind === 'isolator' || d.kind === 'block') && (behind(d).map(nameOf).join(', ') || 'nothing connected'),
+    d.kind === 'transfer' && `${d.auto ? 'automatic' : 'I-0-II, by hand'} · utility or generator for`,
+    (d.kind === 'rcd' || d.kind === 'isolator' || d.kind === 'block' || d.kind === 'transfer') && (behind(d).map(nameOf).join(', ') || 'nothing connected'),
     d.group && `behind ${nameOf(rcdOf(d)!)}`,
     d.tooHigh && 'too high for the cable',
     d.tooLow && (d.kind === 'block' ? 'too small for the main breaker' : 'too small for its breakers'),
     isFull(d) && 'too few outputs',
   ].filter(Boolean).join(' · ');
-const colorOf = (d: Device) => (d.circuit ? cableColor(d.circuit.type, ed.wiring) : d.kind === 'main' ? ed.wiring.colors.entry : d.pole ? ed.wiring.conductors[d.pole] : d.kind === 'isolator' ? '#8fa3aa' : '#8bb536');
+const colorOf = (d: Device) => (d.circuit ? cableColor(d.circuit.type, ed.wiring) : d.kind === 'main' ? ed.wiring.colors.entry : d.kind === 'transfer' ? ed.wiring.colors.generator : d.pole ? ed.wiring.conductors[d.pole] : d.kind === 'isolator' ? '#8fa3aa' : '#8bb536');
 /** Rows as drawn; what does not fit goes into one more, below the box. */
 const drawn = computed(() => {
   let at = 0;
@@ -306,10 +323,11 @@ function onClick(d: Device) {
 const select = (id: string) => ed.pickInBox(ed.circuitId === id && !ed.selection ? null : id);
 
 // ---- wiring
-const wiring = computed(() => (showWires.value && circuits.value.length ? boxWiring(layout.value, setup.value.cols, supply.value, buses.value) : null));
+const wiring = computed(() => (showWires.value && (circuits.value.length || generator.value) ? boxWiring(layout.value, setup.value.cols, supply.value, buses.value, generator.value) : null));
 // In steps, so that small changes in the wiring do not move the sidebar.
 const needed = computed(() => Math.ceil(((wiring.value?.width ?? setup.value.cols * MODULE + 2 * PAD) + 46) / 40) * 40);
 watch(needed, (w) => emit('need', w), { immediate: true });
+const cableSize = (c: BoxWiring['cables'][number]) => c.circuit?.cable ?? (c.generator ? generator.value! : supply.value);
 /** Circuits to highlight; null for all. */
 const lit = computed(() => {
   if (group.value) return new Set(behind(group.value).map((d) => d.id));
@@ -344,7 +362,7 @@ const rowStyle = (i: number, over: boolean) => {
       <div class="line">
         <SelectField
           label="Start from"
-          title="Automatic groups to start from. Choosing one replaces your own isolators and RCDs."
+          title="Automatic groups to start from. Choosing one replaces your own isolators, RCDs, distribution blocks and changeover switch."
           :disabled="ed.readOnly"
           :options="[...(setup.build ? [{ value: 'own', label: 'Your own groups', disabled: true }] : []), { value: 'floor', label: 'RCDs per floor: sockets, lights' }, { value: 'boxes', label: 'RCDs per local boxes (S+L)' }, { value: 'off', label: 'No RCDs' }]"
           :model-value="setup.build ? 'own' : setup.rcd ? (setup.rcdBy as string) : 'off'"
@@ -354,6 +372,7 @@ const rowStyle = (i: number, over: boolean) => {
           <button type="button" class="btn small" title="Add a switch-disconnector, to turn off everything behind it by hand" @click="add(addIsolator)">+ Isolator</button>
           <button type="button" class="btn small" title="Add a 30 mA residual current device, to protect a group of circuits" @click="add((b) => addRcd(b))">+ RCD</button>
           <button type="button" class="btn small" :disabled="!!blocks" :title="blocks ? 'This box has them already' : 'Add two distribution blocks after the main breaker, one for phase and one for neutral: what is straight on the main breaker moves to them, and so do breakers for other main boxes'" @click="add((b) => addBlocks(b, circuits))">+ Distribution blocks</button>
+          <button type="button" class="btn small" :disabled="!!transfer" :title="transfer ? 'This box has one already' : 'Add a switch between utility and generator, and choose what it powers'" @click="add(addTransfer)">+ Changeover switch</button>
         </div>
       </div>
       <div class="line">
@@ -377,6 +396,11 @@ const rowStyle = (i: number, over: boolean) => {
         <template v-if="better && !ed.readOnly" #action><button type="button" class="btn" @click="setSize(better)">Use {{ sizeLabel(...better) }}</button></template>
       </AppAlert>
       <AppAlert v-if="openSockets" tone="warning">{{ openSockets }} socket circuit{{ openSockets === 1 ? ' has' : 's have' }} no RCD.</AppAlert>
+      <AppAlert v-if="generator && !transfer" tone="warning">
+        The generator's cable is not connected to anything in this box: that takes a changeover switch.
+        <template v-if="!ed.readOnly && view === 'box'" #action><button type="button" class="btn" @click="add(addTransfer)">Add changeover switch</button></template>
+      </AppAlert>
+      <AppAlert v-if="transfer && !generator" tone="warning">No cable from a generator comes into this box. Place a generator on the plan, or connect this box to one: with Connect, click the box, then the generator.</AppAlert>
       <AppAlert v-if="noSwitch" tone="warning">{{ noSwitch }} device{{ noSwitch === 1 ? ' is' : 's are' }} not behind an isolator. Without a main breaker, nothing in this box can switch {{ noSwitch === 1 ? 'it' : 'them' }} off from the supply.</AppAlert>
       <AppAlert v-if="setup.bus && !buses.length && circuits.length">No busbars yet: they need RCDs, or breakers, side by side with the same feed{{ setup.places ? '. Move them together, or use Reset layout' : '' }}.</AppAlert>
       <p v-if="!circuits.length" class="hint">No cables leave this box yet. Each one gets its own breaker here.</p>
@@ -412,7 +436,7 @@ const rowStyle = (i: number, over: boolean) => {
             <em v-if="s.device.fresh">New</em>
           </button>
           <template v-for="s in r.slots" :key="'t' + s.device.kind + s.device.id">
-            <label v-if="canTick(s.device)" class="check tick" :style="{ gridColumn: `${s.at + 1} / span ${s.device.width}` }"><input type="checkbox" :checked="s.device.feeder === groupId" :aria-label="`${nameOf(s.device)} behind ${nameOf(group!)}`" @change="(e) => tick(s.device, (e.target as HTMLInputElement).checked)" /></label>
+            <label v-if="canTick(s.device)" class="check tick" :style="{ gridColumn: `${s.at + 1} / span ${s.device.width}` }"><input type="checkbox" :checked="isTicked(s.device)" :aria-label="`${nameOf(s.device)} behind ${nameOf(group!)}`" @change="(e) => tick(s.device, (e.target as HTMLInputElement).checked)" /></label>
           </template>
           <template v-if="!r.over"><div v-for="at in freeIn(r.slots)" :key="'free' + at" class="device free" :style="{ gridColumn: at + 1 }"></div></template>
           <div v-if="drag && target && !r.over && target.row === i" class="drop" :class="{ no: !target.move }" :style="{ gridColumn: `${target.at + 1} / span ${drag.device.width}` }"></div>
@@ -438,16 +462,16 @@ const rowStyle = (i: number, over: boolean) => {
           <component
             :is="c.circuit ? 'button' : 'div'"
             v-for="c in wiring.cables"
-            :key="c.circuit?.id ?? 'supply'"
+            :key="c.circuit?.id ?? (c.generator ? 'generator' : 'supply')"
             class="cable"
             :class="{ dim: c.circuit && !isLit([c.circuit.id]) }"
             :aria-pressed="c.circuit ? c.circuit.id === ed.circuitId : undefined"
             :style="{ left: `${c.x}px`, top: `${c.y}px`, width: `${CABLE_WIDTH}px`, height: `${CABLE_HEIGHT}px` }"
-            :title="`${c.circuit?.name ?? 'Supply'} · ${cutLabel(c.circuit?.cable ?? supply)} mm²`"
+            :title="`${c.circuit?.name ?? (c.generator ? 'Generator' : 'Supply')} · ${cutLabel(cableSize(c))} mm²`"
             @click="c.circuit && select(c.circuit.id)"
           >
-            <span>{{ c.circuit?.short ?? 'Supply' }}</span>
-            <strong>{{ cutLabel(c.circuit?.cable ?? supply) }}</strong>
+            <span>{{ c.circuit?.short ?? (c.generator ? 'Generator' : 'Supply') }}</span>
+            <strong>{{ cutLabel(cableSize(c)) }}</strong>
           </component>
         </template>
       </div>
@@ -479,28 +503,30 @@ const rowStyle = (i: number, over: boolean) => {
           <h3>{{ nameOf(group) }}</h3>
           <div class="fields">
             <TextField :key="group.id" label="Name" maxlength="24" :value="group.name ?? ''" :placeholder="nameOf(group)" raised @change="rename" />
+            <SelectField v-if="group.kind === 'transfer'" label="Type" :options="[{ value: 'manual', label: 'Manual (I-0-II)' }, { value: 'auto', label: 'Automatic' }]" :model-value="group.auto ? 'auto' : 'manual'" @update:model-value="setAuto($event === 'auto')" />
             <SelectField
               v-if="group.kind !== 'isolator'"
               label="Rating"
-              :title="group.kind === 'rcd' ? 'Automatic: the smallest size that carries what the breakers behind it let through together, or the breaker before it if that is less.' : 'Automatic: the smallest size for the main breaker that has an output for every device, thick enough for the wires.'"
+              :title="group.kind === 'transfer' ? 'Automatic: the smallest size that carries what the breakers behind it let through together, or what the main breaker and the generator cable allow if that is less.' : group.kind === 'rcd' ? 'Automatic: the smallest size that carries what the breakers behind it let through together, or the breaker before it if that is less.' : 'Automatic: the smallest size for the main breaker that has an output for every device, thick enough for the wires.'"
               :options="[{ value: null as number | null, label: `Auto${groupRating ? '' : ` (${group.rating} A)`}` }, ...groupRatings.map((a) => ({ value: a as number | null, label: `${a} A` }))]"
               :model-value="groupRating ?? null"
               @update:model-value="setGroupRating"
             />
-            <SelectField v-if="group.kind === 'rcd' || (group.kind === 'isolator' && blocks)" label="Connected to" :options="sourcesFor(group.kind === 'rcd')" :model-value="group.feeder ?? 'none'" @update:model-value="setSource" />
+            <SelectField v-if="group.kind === 'rcd' || (group.kind === 'isolator' && (blocks || transfer)) || (group.kind === 'transfer' && blocks)" label="Connected to" :options="sourcesFor(group.kind === 'rcd', group.kind !== 'transfer')" :model-value="group.feeder ?? 'none'" @update:model-value="setSource" />
           </div>
-          <AppAlert v-if="group.kind === 'rcd' && group.tooLow" tone="warning">Too small: up to {{ group.load }} A can flow through it.</AppAlert>
+          <AppAlert v-if="(group.kind === 'rcd' || group.kind === 'transfer') && group.tooLow" tone="warning">Too small: up to {{ group.load }} A can flow through it.</AppAlert>
           <AppAlert v-if="group.kind === 'block' && isFull(group)" tone="warning">Too few outputs: each block needs {{ group.needed }}, and this one has {{ group.outputs }} that take the wires.</AppAlert>
           <AppAlert v-if="group.kind === 'block' && group.tooLow" tone="warning">Too small: the main breaker lets through {{ group.load }} A.</AppAlert>
-          <AppAlert v-if="isEmpty(group)" tone="warning">Nothing is connected to {{ group.kind === 'block' ? 'them' : 'it' }} yet.</AppAlert>
+          <AppAlert v-if="group.kind === 'transfer' ? !behind(group).length : isEmpty(group)" tone="warning">{{ group.kind === 'transfer' ? 'The generator powers nothing yet.' : `Nothing is connected to ${group.kind === 'block' ? 'them' : 'it'} yet.` }}</AppAlert>
           <dl v-if="group.kind !== 'isolator'" class="values">
-            <div v-if="group.kind === 'rcd'"><dt>Has to carry</dt><dd>{{ group.load }} A</dd></div>
+            <div v-if="group.kind !== 'block'"><dt>Has to carry</dt><dd>{{ group.load }} A</dd></div>
             <div v-else title="On each of the two blocks, of those that take the wires"><dt>Outputs used</dt><dd>{{ group.needed }} of {{ group.outputs }}</dd></div>
           </dl>
-          <p class="how">{{ group.kind === 'rcd' ? 'Tick the breakers that this RCD protects.' : group.kind === 'block' ? 'Tick what is connected to them. They only distribute: they protect and switch off nothing.' : 'Tick the RCDs and breakers that this isolator switches off.' }}</p>
-          <div><button type="button" class="btn small quiet danger" title="Delete. What is connected moves one step up." @click="remove">Delete {{ group.kind === 'rcd' ? 'RCD' : group.kind === 'block' ? 'both blocks' : 'isolator' }}</button></div>
+          <p class="how">{{ group.kind === 'transfer' ? 'Tick what should run on the generator when utility power fails. The rest stays on utility only.' : group.kind === 'rcd' ? 'Tick the breakers that this RCD protects.' : group.kind === 'block' ? 'Tick what is connected to them. They only distribute: they protect and switch off nothing.' : 'Tick the RCDs and breakers that this isolator switches off.' }}</p>
+          <p v-if="group.kind === 'transfer'" class="hint">The generator needs a breaker of its own, at the generator, to protect its cable.{{ group.auto ? ' Starting it automatically also takes control wires to it, which are not counted here. Automatic switches differ in width: check yours.' : '' }}</p>
+          <div><button type="button" class="btn small quiet danger" title="Delete. What is connected moves one step up." @click="remove">Delete {{ group.kind === 'rcd' ? 'RCD' : group.kind === 'block' ? 'both blocks' : group.kind === 'transfer' ? 'changeover switch' : 'isolator' }}</button></div>
         </template>
-        <p v-else class="hint how">Click a breaker to see its circuit on the plan and change it. Click an RCD, isolator or distribution block to choose what is behind it.</p>
+        <p v-else class="hint how">Click a breaker to see its circuit on the plan and change it. Click an RCD, isolator, changeover switch or distribution block to choose what is behind it.</p>
       </fieldset>
       <p class="hint">Single-phase planning defaults. Have an electrician check them against local rules.</p>
     </aside>

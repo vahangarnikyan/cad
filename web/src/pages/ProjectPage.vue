@@ -82,6 +82,7 @@ const TOOLS: Record<Mode, { id: Tool; label: string; key: string; icon: IconName
     [{ id: 'select', label: 'Select', key: 'V', icon: 'select' }],
     [
       { id: 'power_entry', label: 'Entry', key: 'E', icon: 'entry' },
+      { id: 'generator', label: 'Generator', key: 'P', icon: 'generator' },
       { id: 'main_box', label: 'Main box', key: 'M', icon: 'mainBox' },
       { id: 'local_box', label: 'Local box', key: 'B', icon: 'localBox' },
     ],

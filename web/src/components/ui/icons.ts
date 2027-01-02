@@ -27,6 +27,7 @@ export const ICONS = {
   ruler: '<g transform="rotate(-45 10 10)"><rect x="1.5" y="6.7" width="17" height="6.6" rx="1"/><path d="M5 6.7v2.3M8.3 6.7v3.5M11.7 6.7v2.3M15 6.7v3.5"/></g>',
   dimension: '<path d="M3.5 8.5v8M16.5 8.5v8M3.5 12.5h13M2.3 13.7l2.4-2.4M15.3 13.7l2.4-2.4M8.9 4.2L10.3 3v5.5"/>',
   lineUp: '<circle cx="10" cy="10" r="4.5"/><path d="M10 2v5M10 13v5M2 10h5M13 10h5"/>',
+  generator: '<circle cx="10" cy="10" r="7.5"/><path d="M12.8 7.9A3.4 3.4 0 1 0 13.4 10.5H10.6"/>',
   entry: '<circle cx="10" cy="10" r="7.5"/><path d="M11 5L7.3 10.7h2.5L9 15l3.7-5.7h-2.5z" fill="currentColor" stroke="none"/>',
   mainBox: '<path d="M5.5 2.5h9l-9 15z" fill="currentColor"/><rect x="5.5" y="2.5" width="9" height="15"/>',
   localBox: '<rect x="3.5" y="3.5" width="13" height="13" rx="1"/><circle cx="10" cy="10" r="2.3"/>',

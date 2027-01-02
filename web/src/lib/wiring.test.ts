@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { El, Floor, FloorDesign, Wire } from '../types';
-import { connectedTo, CUTS, DEFAULT_WIRING, byId, cableColor, cableCut, cableType, cableWidth, addSummaries, elementHeight, elementName, isDirectCable, isDirectSocket, rebuildSwitchWires, resolveWiring, setSource, summarize } from './wiring';
+import { connectedTo, CUTS, DEFAULT_WIRING, byId, cableColor, cableCut, cableType, cableWidth, addSummaries, elementHeight, elementName, generatorWire, isDirectCable, isDirectSocket, isSupplied, rebuildSwitchWires, removeElement, resolveWiring, setSource, summarize, supplyWire } from './wiring';
 
 const el = (id: string, kind: El['kind'], x: number, more: Partial<El> = {}): El => ({ id, kind, x, y: 0, rot: 90, ...more });
 function sample(): FloorDesign {
@@ -13,6 +13,35 @@ function sample(): FloorDesign {
 }
 const from = (d: FloorDesign, id: string): Wire => d.wires.find((w) => w.from === id)!;
 const settings = resolveWiring();
+
+describe('a generator', () => {
+  const withGenerator = () => {
+    const d = sample();
+    d.elements.push(el('g', 'generator', 50), el('g2', 'generator', 60));
+    expect(setSource(d, 'm', 'g')).toBeNull();
+    return d;
+  };
+  it('is a second source of a main box, beside its supply', () => {
+    const d = withGenerator();
+    expect(supplyWire(d, 'm')).toMatchObject({ to: 'e', kind: 'entry' });
+    expect(generatorWire(d, 'm')).toMatchObject({ to: 'g', kind: 'generator' });
+    expect(cableCut(d, generatorWire(d, 'm')!, settings)).toBe(6);
+  });
+  it('is replaced by another one, and leaves the supply alone', () => {
+    const d = withGenerator();
+    setSource(d, 'm', 'g2');
+    expect(d.wires.filter((w) => w.from === 'm').map((w) => w.to).sort()).toEqual(['e', 'g2']);
+    removeElement(d, settings, 'g2');
+    expect(d.wires.filter((w) => w.from === 'm').map((w) => w.to)).toEqual(['e']);
+  });
+  it('does not count as supply', () => {
+    const d = withGenerator();
+    removeElement(d, settings, 'e');
+    expect(generatorWire(d, 'm')?.to).toBe('g');
+    expect(isSupplied(d, 'm')).toBe(false);
+  });
+  it('feeds main boxes only', () => expect(setSource(withGenerator(), 's', 'g')).toBe('Socket cannot be fed from generator.'));
+});
 
 describe('cables', () => {
   it('are typed, colored and sized by the circuit they feed', () => {

@@ -4,7 +4,7 @@ import { isWireOut, socketCount } from './elements';
 import { dist } from './geometry';
 import { sizesOf, type BoardSize } from './enclosures';
 import { sourceThrough, wiredDesign } from './risers';
-import { byId, cableCut, cableType, connectedTo, elementName, supplyWire } from './wiring';
+import { byId, cableCut, cableType, connectedTo, elementName, generatorWire, supplyWire } from './wiring';
 
 /** What a main box contains: planning defaults for a single-phase board, not a check against any regulations. */
 const DEFAULT_PANEL: PanelSetup = { range: 'abb-mistral41f', rows: 2, cols: 12, rcd: true, rcdBy: 'floor' };
@@ -21,6 +21,9 @@ export const MAIN_RATINGS = [10, 16, 20, 25, 32, 40, 50, 63, 80, 100];
 export const RCD_RATINGS = [25, 40, 63, 80, 100];
 const ISOLATOR_RATINGS = [40, 63, 80, 100];
 const BUS_RATINGS = [63, 80, 100];
+export const TRANSFER_RATINGS = [25, 40, 63, 80, 100];
+/** Modules of a 2-pole changeover switch. By hand: as in catalogues, for I-0-II. Automatic ones differ a lot between makers, so that one is an estimate. */
+const TRANSFER_WIDTH = { manual: 4, auto: 6 };
 /**
  * Distribution blocks for one conductor, smallest first. Only the outputs that take the wires to the devices count: those are
  * as thick as the supply cable, as nothing but the main breaker protects them. The widths, in modules, are estimates.
@@ -153,7 +156,8 @@ export function circuitsOf(project: Project, floor: Floor, boxId: string, settin
   return circuits;
 }
 /**
- * The circuit that an element or cable on a floor belongs to: its id, 'main' for the supply cable, or null.
+ * The circuit that an element or cable on a floor belongs to: its id, 'main' for the supply cable, 'generator' for the cable from
+ * a generator, or null.
  * A switch for lights on several circuits counts to the first of them.
  */
 export function circuitWith(circuits: Circuit[], project: Project, floor: Floor, boxId: string, item: { type: string; id: string }): string | null {
@@ -163,13 +167,18 @@ export function circuitWith(circuits: Circuit[], project: Project, floor: Floor,
     // The part of a cable that comes out of a riser belongs to a cable on another floor.
     const wire = [floor, ...project.floors].flatMap((f) => f.design.wires.map((w) => ({ f, w }))).find(({ f, w }) => (f === floor ? w.id : `${w.id}:leg`) === item.id);
     if (!wire) return null;
-    if (wire.w.from === boxId) return 'main';
+    if (wire.w.from === boxId) return wire.w.kind === 'generator' ? 'generator' : 'main';
     home = wire.f;
     id = wire.w.from;
   } else if (item.type !== 'element') return null;
   return circuits.find((c) => c.floor.id === home.id && (c.id === id || connectedTo(home.design, c.id).has(id)))?.id ?? null;
 }
 export const supplyCut = (floor: Floor, boxId: string, settings: WiringSettings) => supplyWire(floor.design, boxId)?.cut ?? settings.cuts.entry;
+/** Of the cable from a generator; undefined without one. */
+export function generatorCut(floor: Floor, boxId: string, settings: WiringSettings): number | undefined {
+  const wire = generatorWire(floor.design, boxId);
+  return wire && (wire.cut ?? settings.cuts.generator);
+}
 
 /** The breaker in another main box that feeds this one; null for a box fed from a power entry or not at all. */
 export function feedOf(project: Project, floor: Floor, box: El, settings: WiringSettings): { box: El; floor: Floor; rating: number } | null {
@@ -182,8 +191,8 @@ export function feedOf(project: Project, floor: Floor, box: El, settings: Wiring
 
 // ---- devices
 export interface Device {
-  /** isolator: a switch-disconnector, to turn off everything behind it by hand. block: a distribution block, for one conductor. */
-  kind: 'main' | 'block' | 'isolator' | 'rcd' | 'breaker';
+  /** isolator: a switch-disconnector, to turn off everything behind it by hand. block: a distribution block, for one conductor. transfer: the changeover switch between utility and generator. */
+  kind: 'main' | 'block' | 'transfer' | 'isolator' | 'rcd' | 'breaker';
   /** Of a breaker: its circuit's id. Of the others: its id in the build. */
   id: string;
   /** Modules. */
@@ -193,7 +202,7 @@ export interface Device {
   no: number;
   /** Given by the user, but not to breakers. */
   name?: string;
-  /** Id of the distribution blocks (that of the one for phase), isolator or RCD that it is connected to; none for the main breaker, or the supply cable in a box without one. */
+  /** Id of the distribution blocks (that of the one for phase), changeover switch, isolator or RCD that it is connected to; none for the main breaker, or the supply cable in a box without one. */
   feeder?: string;
   /** Of a breaker: came with a new cable, and nothing was chosen for it yet. */
   fresh?: boolean;
@@ -204,7 +213,9 @@ export interface Device {
   group?: string;
   /** The rating is more than the cable can carry. */
   tooHigh?: boolean;
-  /** Of an RCD or distribution block, which does not limit the current itself: the most that can flow through it, in amperes. */
+  /** Of a changeover switch: changes over by itself. */
+  auto?: boolean;
+  /** Of an RCD, changeover switch or distribution block, which does not limit the current itself: the most that can flow through it, in amperes. */
   load?: number;
   /** The rating is less than that. */
   tooLow?: boolean;
@@ -265,6 +276,8 @@ interface Resolved extends Omit<BoxBuild, 'feeds'> {
   /** Circuits that came later and found no RCD for their kind. */
   fresh: Set<string>;
 }
+/** Where to connect what should only run on utility: the first isolator that is not behind the changeover switch, else the distribution blocks; null for the main breaker. */
+export const utilityOf = (b: Pick<BoxBuild, 'isolators' | 'cross' | 'transfer'>): string | null => b.isolators.find((i) => !b.transfer || i.feeder !== b.transfer.id)?.id ?? b.cross?.id ?? null;
 /** The user's own build, or the automatic one: everything behind one isolator, with the RCD groups that were asked for. */
 function resolveBuild(circuits: Circuit[], setup: PanelSetup): Resolved {
   const own = setup.build;
@@ -278,8 +291,8 @@ function resolveBuild(circuits: Circuit[], setup: PanelSetup): Resolved {
     return { isolators: [{ id: isolator }], rcds: keys.map((id) => ({ id, isolator })), feeds: new Map(circuits.map((c) => [c.id, groups.get(c.id) ?? isolator])), fresh };
   }
   const rcds = new Set(own.rcds.map((r) => r.id));
-  const known = new Set([...rcds, ...own.isolators.map((i) => i.id), ...(own.cross ? [own.cross.id] : [])]);
-  const first = own.isolators[0]?.id ?? own.cross?.id ?? null;
+  const known = new Set([...rcds, ...own.isolators.map((i) => i.id), ...[own.cross, own.transfer].flatMap((x) => (x ? [x.id] : []))]);
+  const first = utilityOf(own);
   const settled = (c: Circuit) => own.feeds[c.id] === null || known.has(own.feeds[c.id]!);
   const feeds = new Map(
     circuits.map((c) => {
@@ -291,15 +304,16 @@ function resolveBuild(circuits: Circuit[], setup: PanelSetup): Resolved {
       return [c.id, like ? own.feeds[like.id] : first];
     }),
   );
-  return { isolators: own.isolators, rcds: own.rcds, cross: own.cross, feeds, fresh };
+  return { isolators: own.isolators, rcds: own.rcds, cross: own.cross, transfer: own.transfer, feeds, fresh };
 }
 /** The build of a box as it is now, with one change made to it, ready to be saved. */
 export function editBuild(circuits: Circuit[], setup: PanelSetup, change: (b: BoxBuild) => void): BoxBuild {
-  const { isolators, rcds, cross, feeds, fresh } = resolveBuild(circuits, setup);
+  const { isolators, rcds, cross, transfer, feeds, fresh } = resolveBuild(circuits, setup);
   const build: BoxBuild = {
     isolators: isolators.map((i) => ({ ...i })),
     rcds: rcds.map((r) => ({ ...r })),
     ...(cross && { cross: { ...cross } }),
+    ...(transfer && { transfer: { ...transfer } }),
     feeds: { ...setup.build?.feeds, ...Object.fromEntries([...feeds].filter(([id]) => !fresh.has(id))) },
   };
   change(build);
@@ -310,6 +324,11 @@ export function addIsolator(b: BoxBuild) {
   b.isolators.push({ id, ...(b.cross && { feeder: b.cross.id }) });
   return id;
 }
+/** Adds the changeover switch, with nothing behind it yet: what the generator powers is a choice. */
+export function addTransfer(b: BoxBuild) {
+  b.transfer ??= { id: 'transfer:1', ...(b.cross && { feeder: b.cross.id }) };
+  return b.transfer.id;
+}
 /**
  * Adds the distribution blocks, and connects to them what was straight on the main breaker. Breakers for other main boxes come along
  * from behind an isolator: they are what the blocks are there for.
@@ -317,10 +336,12 @@ export function addIsolator(b: BoxBuild) {
 export function addBlocks(b: BoxBuild, circuits: Circuit[]) {
   if (b.cross) return b.cross.id;
   const { id } = (b.cross = { id: 'cross:1' });
-  for (const i of b.isolators) i.feeder = id;
+  // Isolators behind the changeover switch stay there.
+  for (const i of b.isolators) i.feeder ??= id;
+  if (b.transfer) b.transfer.feeder = id;
   for (const r of b.rcds) r.isolator ??= id;
   for (const [circuit, feed] of Object.entries(b.feeds)) b.feeds[circuit] = feed ?? id;
-  for (const c of circuits) if (isBoxCircuit(c) && b.isolators.some((i) => i.id === b.feeds[c.id])) b.feeds[c.id] = id;
+  for (const c of circuits) if (isBoxCircuit(c) && b.isolators.some((i) => i.id === b.feeds[c.id] && i.feeder === id)) b.feeds[c.id] = id;
   return id;
 }
 export function addRcd(b: BoxBuild, isolator: string | null = b.isolators[0]?.id ?? null) {
@@ -328,26 +349,32 @@ export function addRcd(b: BoxBuild, isolator: string | null = b.isolators[0]?.id
   b.rcds.push({ id, isolator });
   return id;
 }
-/** Connects a circuit to an RCD, isolator or the distribution blocks, an RCD to one of the last two, or an isolator to the blocks; null for the main breaker. */
+/** Connects a circuit to any other device, an RCD to any but another RCD, an isolator to the changeover switch or the blocks, or the switch to the blocks; null for the main breaker. */
 export function connectTo(b: BoxBuild, id: string, to: string | null) {
   const rcd = b.rcds.find((r) => r.id === id);
   const isolator = b.isolators.find((i) => i.id === id);
   if (rcd) rcd.isolator = to;
   else if (isolator) isolator.feeder = to ?? undefined;
+  else if (b.transfer?.id === id) b.transfer.feeder = to ?? undefined;
   else b.feeds[id] = to;
 }
-/** Removes an isolator, RCD or the distribution blocks; what it fed is then fed by what fed it. */
+/** Removes an isolator, RCD, the changeover switch or the distribution blocks; what it fed is then fed by what fed it. */
 export function removeGroup(b: BoxBuild, id: string) {
-  const up = b.rcds.find((r) => r.id === id)?.isolator ?? b.isolators.find((i) => i.id === id)?.feeder ?? null;
+  const up = b.rcds.find((r) => r.id === id)?.isolator ?? [...b.isolators, ...(b.transfer ? [b.transfer] : [])].find((i) => i.id === id)?.feeder ?? null;
   if (b.cross?.id === id) delete b.cross;
+  if (b.transfer?.id === id) delete b.transfer;
   b.isolators = b.isolators.filter((i) => i.id !== id);
   b.rcds = b.rcds.filter((r) => r.id !== id);
-  for (const i of b.isolators) if (i.feeder === id) delete i.feeder;
+  for (const i of [...b.isolators, ...(b.transfer ? [b.transfer] : [])]) {
+    if (i.feeder !== id) continue;
+    if (up) i.feeder = up;
+    else delete i.feeder;
+  }
   for (const r of b.rcds) if (r.isolator === id) r.isolator = up;
   for (const [circuit, feed] of Object.entries(b.feeds)) if (feed === id) b.feeds[circuit] = up;
 }
 /**
- * Puts one circuit behind another isolator. If it has an RCD, it keeps being protected: that RCD moves along when it has
+ * Puts one circuit behind another isolator, or the changeover switch. If it has an RCD, it keeps being protected: that RCD moves along when it has
  * no other circuits, otherwise the circuit gets one that is there, or a new one.
  */
 export function moveBehind(b: BoxBuild, circuit: string, isolator: string | null, circuits: Circuit[]) {
@@ -370,14 +397,15 @@ function rcdLabel(key: string, circuits: Circuit[], all: Circuit[]) {
   return what + (floors.size === 1 && all.some((c) => !floors.has(c.floor.id)) ? ` (${circuits[0].floor.name})` : '');
 }
 export const deviceName = (d: Device): string => (d.kind === 'block' ? `${d.name ?? 'Distribution block'} ${d.pole === 'phase' ? 'L' : 'N'}` : ownName(d));
-const ownName = (d: Device) => d.name ?? (d.kind === 'main' ? 'Main breaker' : d.kind === 'isolator' ? `Isolator ${d.no}` : d.kind === 'rcd' ? `RCD ${d.no}` : d.circuit!.name);
+const ownName = (d: Device) => d.name ?? (d.kind === 'main' ? 'Main breaker' : d.kind === 'transfer' ? 'Changeover switch' : d.kind === 'isolator' ? `Isolator ${d.no}` : d.kind === 'rcd' ? `RCD ${d.no}` : d.circuit!.name);
 
 /**
  * Everything in the box in its order: each device is followed by what it feeds, breakers first. With busbars, RCDs that
  * share a feed come right after each other, and what they feed after them.
  * feed: the rating of the breaker in another main box that feeds this one, if one does. Only then the main breaker can be left out.
+ * generator: the size of the cable from a generator, if there is one.
  */
-export function panelDevices(circuits: Circuit[], setup: PanelSetup, supply: number, feed?: number): Device[] {
+export function panelDevices(circuits: Circuit[], setup: PanelSetup, supply: number, feed?: number, generator?: number): Device[] {
   const own = !setup.noMain || feed === undefined;
   const mainRating = own ? setup.mainRating ?? usualRating(supply) : feed;
   const devices: Device[] = own ? [{ kind: 'main', id: 'main', width: 2, rating: mainRating, no: 1, tooHigh: mainRating > maxRating(supply) }] : [];
@@ -407,9 +435,9 @@ export function panelDevices(circuits: Circuit[], setup: PanelSetup, supply: num
     for (const id of later) addBreakers(id, id);
   };
   addFed(null);
-  const cross = build.cross;
+  const { cross, transfer } = build;
   if (cross) {
-    const on = [...build.feeds.values(), ...build.rcds.map((r) => r.isolator), ...build.isolators.map((i) => i.feeder)];
+    const on = [...build.feeds.values(), ...build.rcds.map((r) => r.isolator), ...build.isolators.map((i) => i.feeder), transfer?.feeder];
     const needed = on.filter((id) => id === cross.id).length;
     const sizes = blockSizes(supply);
     const size = sizes.find((s) => s.rating === cross.rating) ?? sizes.find((s) => s.rating >= mainRating && s.outputs >= needed) ?? sizes[sizes.length - 1];
@@ -417,8 +445,21 @@ export function panelDevices(circuits: Circuit[], setup: PanelSetup, supply: num
     devices.push({ ...block, id: cross.id, no: 1, pole: 'phase' }, { ...block, id: `${cross.id}:n`, no: 2, pole: 'neutral', pair: cross.id });
     addFed(cross.id);
   }
+  /** Of an isolator or the changeover switch, which was possibly connected to something that is gone. */
+  const fedFrom = (feeder: string | undefined, ids: (string | undefined)[]) => (feeder && ids.includes(feeder) ? feeder : undefined);
+  if (transfer) {
+    const on = (id: string | null | undefined): boolean =>
+      !!id && (id === transfer.id || on(build.rcds.find((r) => r.id === id)?.isolator) || on(build.isolators.find((i) => i.id === id)?.feeder));
+    const behind = circuits.filter((c) => on(build.feeds.get(c.id))).reduce((sum, c) => sum + ratingOf(c), 0);
+    // On utility, the main breaker protects it as well; on the generator, a breaker there, which the cable limits.
+    const load = Math.min(behind, Math.max(mainRating, generator ? maxRating(generator) : 0));
+    const rating = transfer.rating ?? sizeFor(TRANSFER_RATINGS, load);
+    const { id, name, auto } = transfer;
+    devices.push({ kind: 'transfer', id, name, auto, width: auto ? TRANSFER_WIDTH.auto : TRANSFER_WIDTH.manual, rating, no: 1, feeder: fedFrom(transfer.feeder, [cross?.id]), load, tooLow: rating < load });
+    addFed(id);
+  }
   build.isolators.forEach(({ id, name, feeder }, i) => {
-    devices.push({ kind: 'isolator', id, name, width: 2, rating: sizeFor(ISOLATOR_RATINGS, mainRating), no: i + 1, feeder: feeder && feeder === cross?.id ? feeder : undefined });
+    devices.push({ kind: 'isolator', id, name, width: 2, rating: sizeFor(ISOLATOR_RATINGS, mainRating), no: i + 1, feeder: fedFrom(feeder, [cross?.id, transfer?.id]) });
     addFed(id);
   });
   return devices;

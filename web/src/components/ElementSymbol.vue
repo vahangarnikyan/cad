@@ -69,6 +69,12 @@ const shape = computed(() => shapeOf(props.el, props.role));
         <text class="glyph" :fill="color" stroke="none" font-size="0.2" text-anchor="middle" dominant-baseline="central">M</text>
       </g>
     </template>
+    <template v-else-if="el.kind === 'generator'">
+      <circle cx="0.5" cy="0" r="0.5" fill="var(--well)" />
+      <g :transform="`translate(0.5 0) rotate(${-el.rot})`">
+        <text class="glyph" :fill="color" stroke="none" font-size="0.6" text-anchor="middle" dominant-baseline="central">G</text>
+      </g>
+    </template>
     <template v-else>
       <circle cx="0.5" cy="0" r="0.5" fill="var(--well)" />
       <g :transform="`translate(0.5 0) rotate(${-el.rot})`">

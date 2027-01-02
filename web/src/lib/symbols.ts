@@ -24,6 +24,7 @@ const SHAPES: Record<ElKind, SymbolShape> = {
   riser: { x: -0.3, y: -0.3, w: 0.6, h: 0.6 },
   roller_motor: { x: 0, y: -0.16, w: 0.32, h: 0.32, round: true },
   power_entry: { x: 0, y: -0.5, w: 1, h: 1, round: true },
+  generator: { x: 0, y: -0.5, w: 1, h: 1, round: true },
 };
 
 /** The loose end of a wire-out: a pigtail that leaves its circle at 45 degrees, as the cable that feeds it comes in straight or along the wall. */

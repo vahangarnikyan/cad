@@ -182,7 +182,8 @@ export interface Room {
 
 /** roller_motor: belongs to an automatic roller door and follows it, see lib/walls/motors. */
 /** riser: where cables pass through the slab. Every floor has the same risers, with the same ids, in the same place. */
-export type ElKind = 'power_entry' | 'main_box' | 'local_box' | 'socket' | 'light' | 'fan' | 'switch' | 'riser' | 'roller_motor';
+/** generator: the generator, or the inlet that it is plugged into. */
+export type ElKind = 'power_entry' | 'generator' | 'main_box' | 'local_box' | 'socket' | 'light' | 'fan' | 'switch' | 'riser' | 'roller_motor';
 export type BoxType = 'sockets' | 'lighting';
 
 /** Where devices sit in a main box: row and first module, both from 0. The keys are those of placeKey in lib/panel. */
@@ -192,13 +193,15 @@ export type Places = Record<string, { row: number; at: number }>;
  * between may be left out. The ids of isolators, RCDs and the distribution blocks are unique together; null is the main breaker.
  */
 export interface BoxBuild {
-  /** feeder: the distribution blocks, if it is connected to that instead of the main breaker. */
+  /** feeder: the distribution blocks or the changeover switch, if it is connected to that instead of the main breaker. */
   isolators: { id: string; name?: string; feeder?: string }[];
   /** Two distribution blocks, one for phase and one for neutral. They hand on what comes from the main breaker, without protecting or switching it: other devices can be connected to them instead. */
   cross?: { id: string; name?: string; rating?: number };
+  /** The changeover switch between utility and generator: what is connected to it can run on either. auto: changes over by itself. feeder: as for isolators, but only the blocks. */
+  transfer?: { id: string; name?: string; auto?: boolean; rating?: number; feeder?: string };
   /** rating: amperes; without it, the rating follows from the breakers behind the RCD and the one before it. */
   rcds: { id: string; name?: string; isolator: string | null; rating?: number }[];
-  /** Per circuit: the RCD, isolator or distribution blocks that its breaker is connected to. */
+  /** Per circuit: the RCD, isolator, changeover switch or distribution blocks that its breaker is connected to. */
   feeds: Record<string, string | null>;
 }
 export type RcdBy = 'floor' | 'boxes';
@@ -262,9 +265,10 @@ export interface El {
   panel?: PanelSetup;
 }
 
-export type WireKind = 'entry' | 'feeder' | 'socket' | 'light' | 'fan' | 'switch' | 'motor';
+/** A main box can have two of the first kinds: one from the utility, and one from a generator. */
+export type WireKind = 'entry' | 'generator' | 'feeder' | 'socket' | 'light' | 'fan' | 'switch' | 'motor';
 /** What a cable is for: its kind, with feeders split by the type of box they go to. */
-export type CableType = 'entry' | 'socket_feeder' | 'light_feeder' | 'socket' | 'motor' | 'light' | 'fan' | 'switch';
+export type CableType = 'entry' | 'generator' | 'socket_feeder' | 'light_feeder' | 'socket' | 'motor' | 'light' | 'fan' | 'switch';
 
 /** A cable run from a downstream element to the element that feeds it, or to the riser that leads to it on another floor. */
 export interface Wire {

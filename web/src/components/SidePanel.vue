@@ -12,7 +12,7 @@ import { layoutDimension } from '../lib/dimensions';
 import { lengthText } from '../lib/units';
 import { DEFAULT_SLAB, floorAbove, floorElevation } from '../lib/floors';
 import { aroundMiddle, stairHeight, stairProblems, withWidth } from '../lib/stairs';
-import { groundFloor, linedUp, risersOf, sourceThrough, supplyFloor } from '../lib/risers';
+import { boxesOn, generatorOf, groundFloor, linedUp, risersOf, sourceThrough, supplyFloor } from '../lib/risers';
 import { ROLE_LABEL, cableCores, groupOf, switchRole } from '../lib/switches';
 import DeleteFloorDialog from './DeleteFloorDialog.vue';
 import { perimeterOf } from '../lib/flooring';
@@ -190,6 +190,11 @@ const source = computed(() => {
     return far && `${nameOn(far.floor, far.el)}, via ${elementName(design.value, src)}`;
   }
   return src ? elementName(design.value, src) : null;
+});
+/** Of a main box: its generator. Of a generator: the main boxes that it feeds. */
+const backup = computed(() => {
+  const found = el.value?.kind === 'main_box' ? [generatorOf(ed.project!, floor.value, el.value)] : el.value?.kind === 'generator' ? boxesOn(ed.project!, el.value.id) : [];
+  return found.flatMap((s) => (s ? [s.floor.id === floor.value.id ? elementName(s.floor.design, s.el) : nameOn(s.floor, s.el)] : [])).join(', ');
 });
 const controlled = computed(() => (el.value?.controls ?? []).map((id) => byId(design.value, id)).filter((x) => !!x));
 const partners = computed(() => (el.value?.kind === 'switch' ? groupOf(design.value, el.value).filter((s) => s.id !== el.value!.id) : []));
@@ -442,16 +447,18 @@ const COUNT_ROWS: [string, string][] = [
   ['local_box:sockets', 'Socket boxes'],
   ['local_box:lighting', 'Lighting boxes'],
   ['main_box', 'Main boxes'],
+  ['generator', 'Generators'],
   ['riser', 'Risers'],
 ];
 /** Rows that say something: some kinds are only listed when there are any. */
 function hasRow(key: string) {
-  if (key.startsWith('switch:') || key.startsWith('wire_out:')) return !!sum.value.counts[key];
+  if (key.startsWith('switch:') || key.startsWith('wire_out:') || key === 'generator') return !!sum.value.counts[key];
   if (key === 'socket_groups') return sum.value.counts.socket_groups !== sum.value.counts.socket;
   return key !== 'riser' || floors.value.length > 1;
 }
 const COLORS: [WireKind, string][] = [
   ['entry', 'Supply'],
+  ['generator', 'Generator'],
   ['feeder', 'Main box'],
   ['socket', 'Sockets'],
   ['light', 'Lighting'],
@@ -588,6 +595,8 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         <div v-if="ed.areas.length"><dt>Area</dt><dd>{{ elArea?.name ?? 'Outside' }}</dd></div>
         <div v-if="el.kind === 'riser'"><dt>Cables through it</dt><dd>{{ throughCount }}</dd></div>
         <div v-if="needsSupply(el)"><dt>Fed from</dt><dd :class="{ danger: !source }">{{ source ?? 'Not connected' }}</dd></div>
+        <div v-if="el.kind === 'main_box' && backup"><dt>Generator</dt><dd>{{ backup }}</dd></div>
+        <div v-if="el.kind === 'generator'"><dt>Feeds</dt><dd :class="{ danger: !backup }">{{ backup || 'No main box' }}</dd></div>
         <template v-if="el.kind === 'switch'">
           <div><dt>Type</dt><dd>{{ ROLE_LABEL[switchRole(design, el)] }}</dd></div>
           <div v-if="partners.length"><dt>Works with</dt><dd>{{ partners.map((s) => elementName(design, s)).join(', ') }}</dd></div>
@@ -598,6 +607,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         <p class="hint">Cables pass through the slab here. The riser is on every floor: moving or deleting it does the same on the others.</p>
         <AppAlert v-if="notLinedUp.length" tone="warning">Not lined up with {{ ground.name }}: {{ notLinedUp.map((f) => f.name).join(', ') }}. The riser's place there is a guess. Mark a matching point in 1 · Plan.</AppAlert>
       </template>
+      <p v-if="el.kind === 'generator'" class="hint">The generator, or the inlet that it is plugged into. To connect it to another main box, use Connect: click the box, then the generator. What it powers is chosen with a changeover switch in the box.</p>
       <p v-if="el.kind === 'roller_motor'" class="hint">The motor of a roller door. It moves with the door: change its side and end in 1 · Plan. Deleting it makes the door a manual one.</p>
       <div v-if="needsSupply(el)" class="buttons">
         <button type="button" class="btn small" @click="startConnect">Change source</button>
@@ -995,7 +1005,7 @@ const LAYERS: [keyof typeof ed.view, string][] = [
         <table class="table">
           <thead><tr><th>By use</th><th class="num">m</th></tr></thead>
           <tbody>
-            <tr v-for="k in CABLE_TYPES" :key="k"><td><i class="swatch" :style="{ '--c': cableColor(k, w) }"></i>{{ CABLE_LABEL[k] }}</td><td class="num">{{ sum.lengths[k].toFixed(1) }}</td></tr>
+            <tr v-for="k in CABLE_TYPES.filter((k) => k !== 'generator' || sum.lengths[k])" :key="k"><td><i class="swatch" :style="{ '--c': cableColor(k, w) }"></i>{{ CABLE_LABEL[k] }}</td><td class="num">{{ sum.lengths[k].toFixed(1) }}</td></tr>
             <tr class="total"><td>Total</td><td class="num">{{ sum.total.toFixed(1) }}</td></tr>
             <tr title="Ceiling route that needs clips. Where cables of one box run together, it counts once."><td>Clipped route</td><td class="num">{{ sum.clipped.toFixed(1) }}</td></tr>
           </tbody>

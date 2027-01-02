@@ -4,7 +4,7 @@ import type { El, ElKind } from '../types';
 export type Sort = Pick<El, 'kind' | 'wireOut'>;
 
 /** Elements mounted on a wall face; the rest (lights) are placed freely. */
-const WALL_MOUNTED: ElKind[] = ['power_entry', 'main_box', 'local_box', 'socket', 'fan', 'switch', 'roller_motor'];
+const WALL_MOUNTED: ElKind[] = ['power_entry', 'generator', 'main_box', 'local_box', 'socket', 'fan', 'switch', 'roller_motor'];
 /** What can be a cable end instead: for power, or for a light. */
 export const canBeWireOut = (kind: ElKind): kind is 'socket' | 'light' => kind === 'socket' || kind === 'light';
 /** A cable that comes out of the wall, to connect something to it. It is wired like the socket or light that it is a variation of. */

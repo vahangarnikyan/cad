@@ -14,6 +14,7 @@ export const LAYER_OF: Record<ElKind, SpaceLayer> = {
   local_box: 'boxes',
   main_box: 'boxes',
   power_entry: 'boxes',
+  generator: 'boxes',
   riser: 'boxes',
   roller_motor: 'motors',
 };
@@ -27,6 +28,7 @@ const SIZE: Record<Exclude<ElKind, 'riser'>, Solid['size']> = {
   local_box: [BOX.side, BOX.side, BOX.high],
   main_box: [0.12, 0.4, 0.6],
   power_entry: [0.12, 0.3, 0.4],
+  generator: [0.12, 0.3, 0.4],
   roller_motor: [0.16, 0.16, 0.16],
 };
 const WIRE_OUT: Solid['size'] = [0.04, 0.07, 0.07];

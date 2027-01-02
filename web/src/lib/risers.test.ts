@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { El, Floor, Project } from '../types';
-import { linedUp, mapRisers, placement, putRisers, sourceThrough, supplyFloor, viaRiser, wiredDesign } from './risers';
+import { boxesOn, connectGenerators, generatorOf, linedUp, mapRisers, placement, putRisers, sourceThrough, supplyFloor, viaRiser, wiredDesign } from './risers';
 import { addSummaries, connectOrphans, isSupplied, pickSource, resolveWiring, setSource, summarize, wireLength } from './wiring';
 
 const settings = resolveWiring({ slackPercent: 0, wallDistance: 0, routeCeilingOffset: 0, boxCeilingOffset: 0, mainBoxHeight: 1 });
@@ -130,5 +130,37 @@ describe('floors', () => {
     connect(p);
     expect(putRisers(p.floors[1].design, [])).toBe(true);
     expect(p.floors[1].design.wires).toEqual([]);
+  });
+});
+
+describe('a generator', () => {
+  const second = (p: Project, more: El[]) => p.floors[1].design.elements.push(...more);
+  it('goes to the main box on its floor that is closest and has none yet', () => {
+    const p = house();
+    p.floors[0].design.elements.push(el('g1', 'generator', 900, 0), el('m2', 'main_box', 2000, 0));
+    expect(connectGenerators(p)).toEqual(['g']);
+    expect(connectGenerators(p)).toEqual([]);
+    p.floors[0].design.elements.push(el('g2', 'generator', 800, 0));
+    connectGenerators(p);
+    expect(boxesOn(p, 'g1').map((s) => s.el.id)).toEqual(['m']);
+    expect(boxesOn(p, 'g2').map((s) => s.el.id)).toEqual(['m2']);
+  });
+  it('reaches a main box on another floor through a riser, with its own type of cable', () => {
+    const p = house();
+    second(p, [el('g1', 'generator', 500, 200)]);
+    connect(p);
+    expect(connectGenerators(p)).toEqual(['g']);
+    const [g, u] = p.floors;
+    expect(generatorOf(p, g, g.design.elements[0])).toMatchObject({ floor: { id: 'u' }, el: { id: 'g1' } });
+    expect(wiredDesign(p, g, settings).wires.find((w) => w.from === 'm')).toMatchObject({ to: 'r', through: { type: 'generator' } });
+    expect(wiredDesign(p, u, settings).wires.find((w) => w.to === 'g1')).toMatchObject({ from: 'r', through: { type: 'generator' } });
+  });
+  it('and a power entry can come through the same riser', () => {
+    const p = house();
+    second(p, [el('g1', 'generator', 500, 200), el('e', 'power_entry', 500, 300)]);
+    connect(p);
+    connectGenerators(p);
+    const ends = wiredDesign(p, p.floors[1], settings).wires.filter((w) => w.through?.leg).map((w) => [w.kind, w.to]);
+    expect(ends.sort()).toEqual([['entry', 'e'], ['generator', 'g1']]);
   });
 });

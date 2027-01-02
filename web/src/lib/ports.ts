@@ -21,6 +21,7 @@ const EDGES: Record<Exclude<ElKind, 'light' | 'riser'>, { back: number; front: n
   local_box: { back: 0, front: 0.72, side: [0.36, 0.36] },
   main_box: { back: 0, front: 0.6, side: [0.3, 0.8] },
   power_entry: { back: 0, front: 1, side: [0.5, 0.5] },
+  generator: { back: 0, front: 1, side: [0.5, 0.5] },
   switch: { back: 0.005, front: 0.115, side: [0.06, 0.055] },
   fan: { back: 0, front: 0.24, side: [0.12, 0.12] },
   roller_motor: { back: 0, front: 0.32, side: [0.16, 0.16] },

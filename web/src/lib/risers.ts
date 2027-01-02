@@ -2,7 +2,7 @@ import type { El, Floor, FloorDesign, Project, Pt, Wire, WiringSettings } from '
 import { floorElevation } from './floors';
 import { dist } from './geometry';
 import { cableCores } from './switches';
-import { byId, cableType, effectiveScale, needsSupply, routeHeight } from './wiring';
+import { byId, cableType, effectiveScale, generatorWire, needsSupply, routeHeight, setSource } from './wiring';
 
 const has = (f: Floor, kind: El['kind']) => f.design.elements.some((e) => e.kind === kind);
 export const risersOf = (design: FloorDesign) => design.elements.filter((e) => e.kind === 'riser');
@@ -81,12 +81,15 @@ export interface Source {
   floor: Floor;
   el: El;
 }
-/** What feeds el when its cable goes to the given riser: the main box of the supply floor or, for that box itself, a power entry elsewhere. */
-export function sourceThrough(project: Project, floor: Floor, el: El, riserId: string): Source | null {
-  if (!needsSupply(el)) return null;
+/**
+ * What feeds el when its cable goes to the given riser: the main box of the supply floor or, for that box itself, a power entry
+ * elsewhere. generator: for the other cable of a main box, a generator elsewhere.
+ */
+export function sourceThrough(project: Project, floor: Floor, el: El, riserId: string, generator = false): Source | null {
+  if (!needsSupply(el) || (generator && el.kind !== 'main_box')) return null;
   const supply = supplyFloor(project);
   if (!supply) return null;
-  const kind = supply.id !== floor.id ? 'main_box' : el.kind === 'main_box' ? 'power_entry' : null;
+  const kind = generator ? 'generator' : supply.id !== floor.id ? 'main_box' : el.kind === 'main_box' ? 'power_entry' : null;
   if (!kind) return null;
   const floors = kind === 'main_box' ? [supply] : project.floors.filter((f) => f.id !== floor.id && has(f, kind)).sort((a, b) => Math.abs(a.idx - floor.idx) - Math.abs(b.idx - floor.idx));
   for (const f of floors) {
@@ -97,17 +100,56 @@ export function sourceThrough(project: Project, floor: Floor, el: El, riserId: s
   return null;
 }
 /** For pickSource: the riser that gives the shortest way to a source on another floor. */
-export const viaRiser = (project: Project, floor: Floor) => (el: El): El | null => {
+export const viaRiser = (project: Project, floor: Floor, generator = false) => (el: El): El | null => {
   let best: El | null = null;
   let shortest = Infinity;
   for (const riser of risersOf(floor.design)) {
-    const src = sourceThrough(project, floor, el, riser.id);
+    const src = sourceThrough(project, floor, el, riser.id, generator);
     if (!src) continue;
     const way = dist(el, riser) * effectiveScale(floor) + dist(byId(src.floor.design, riser.id)!, src.el) * effectiveScale(src.floor);
     if (way < shortest) [best, shortest] = [riser, way];
   }
   return best;
 };
+
+/** The generator that a main box has a cable from, on whichever floor it is. */
+export function generatorOf(project: Project, floor: Floor, box: El): Source | null {
+  const wire = generatorWire(floor.design, box.id);
+  const to = wire && byId(floor.design, wire.to);
+  if (!to) return null;
+  return to.kind === 'riser' ? sourceThrough(project, floor, box, to.id, true) : { floor, el: to };
+}
+/** The main boxes that have a cable from a generator. */
+export const boxesOn = (project: Project, generatorId: string): Source[] =>
+  project.floors.flatMap((floor) => floor.design.elements.filter((e) => e.kind === 'main_box' && generatorOf(project, floor, e)?.el.id === generatorId).map((el) => ({ floor, el })));
+/**
+ * Gives every generator without a cable the closest main box that has no generator yet: on its own floor, else through a riser.
+ * Returns the ids of the floors that got a cable.
+ */
+export function connectGenerators(project: Project): string[] {
+  const changed: string[] = [];
+  const free = (f: Floor) => f.design.elements.filter((e) => e.kind === 'main_box' && !generatorWire(f.design, e.id));
+  for (const home of project.floors) {
+    for (const generator of home.design.elements.filter((e) => e.kind === 'generator')) {
+      if (boxesOn(project, generator.id).length) continue;
+      const [near] = free(home).sort((a, b) => dist(a, generator) - dist(b, generator));
+      if (near) {
+        setSource(home.design, near.id, generator.id);
+        changed.push(home.id);
+        continue;
+      }
+      const away = project.floors.filter((f) => f !== home).sort((a, b) => Math.abs(a.idx - home.idx) - Math.abs(b.idx - home.idx));
+      for (const f of away) {
+        const way = free(f).map((box) => ({ box, riser: viaRiser(project, f, true)(box) })).find(({ box, riser }) => riser && sourceThrough(project, f, box, riser.id, true)?.el.id === generator.id);
+        if (!way) continue;
+        setSource(f.design, way.box.id, way.riser!.id, true);
+        changed.push(f.id);
+        break;
+      }
+    }
+  }
+  return [...new Set(changed)];
+}
 
 /**
  * A floor's design with the cables through risers worked out: its own ones know where they end, and those that come
@@ -121,7 +163,7 @@ export function wiredDesign(project: Project, floor: Floor, settings: WiringSett
   const wires = design.wires.map((w): Wire => {
     const el = risers.has(w.to) && byId(design, w.from);
     if (!el) return w;
-    const src = sourceThrough(project, floor, el, w.to);
+    const src = sourceThrough(project, floor, el, w.to, w.kind === 'generator');
     const type = cableType(design, w);
     return { ...w, through: src ? { type, z: level(src.floor) - floorElevation(project, floor) } : { type, open: true } };
   });
@@ -129,7 +171,7 @@ export function wiredDesign(project: Project, floor: Floor, settings: WiringSett
     if (f.id === floor.id) continue;
     for (const w of f.design.wires) {
       const el = risers.has(w.to) && byId(f.design, w.from);
-      const src = el && sourceThrough(project, f, el, w.to);
+      const src = el && sourceThrough(project, f, el, w.to, w.kind === 'generator');
       if (!src || src.floor.id !== floor.id) continue;
       const leg: Wire = { id: w.id + ':leg', from: w.to, to: src.el.id, kind: w.kind, waypoints: [], through: { type: cableType(f.design, w), cores: cableCores(f.design, w, settings), leg: { floor: f.id, wire: w.id } } };
       if (w.cut != null) leg.cut = w.cut;

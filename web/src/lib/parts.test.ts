@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PanelSetup } from '../types';
-import { addBlocks, addIsolator, busesOf, connectTo, editBuild, layoutPanel, panelDevices, type Circuit } from './panel';
+import { addBlocks, addIsolator, addTransfer, busesOf, connectTo, editBuild, layoutPanel, panelDevices, type Circuit } from './panel';
 import { partsOf, partsText } from './parts';
 
 const circuit = (id: string, type: Circuit['type'], cut = 2.5): Circuit => ({ id, name: id, short: id, fed: id, areas: [], type, cut, cable: 2.5, floor: { id: 'f', idx: 0, name: 'F' } });
@@ -50,6 +50,19 @@ describe('parts of a main box', () => {
     const all = lines(s);
     expect(all).toContainEqual(['Distribution block', '1-pole, 80 A, at least 2 outputs', 2, 'phase, neutral']);
     expect(all.filter(([part]) => part === 'Neutral bar')).toEqual([['Neutral bar', 'at least 3 terminals', 1, 'RCD 1']]);
+  });
+  it('has the changeover switch, its neutral bar and the earth of the generator', () => {
+    for (const auto of [undefined, true]) {
+      const s = setup();
+      s.build = editBuild(circuits, s, (b) => {
+        connectTo(b, 'Fridge', addTransfer(b));
+        b.transfer!.auto = auto;
+      });
+      const all = partsOf(panelDevices(circuits, s, 10, undefined, 6), s, [], true);
+      expect(all).toContainEqual({ part: 'Changeover switch', spec: `2-pole, 25 A, ${auto ? 'automatic' : 'manual (I-0-II)'}`, count: 1, use: 'utility / generator' });
+      expect(all.find((p) => p.part === 'Neutral bar')!.use).toContain('Changeover switch');
+      expect(all).toContainEqual({ part: 'Earth bar', spec: 'at least 5 terminals', count: 1, use: '' });
+    }
   });
   it('has the busbars', () => {
     const s = setup({ bus: true });

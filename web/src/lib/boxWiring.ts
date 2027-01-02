@@ -3,7 +3,7 @@ import { deviceName, type Busbar, type Circuit, type Layout } from './panel';
 
 /**
  * The wires inside a main box, worked out from what is behind which RCD and from where the devices sit; nothing of it is saved.
- * From top to bottom: the earth bar, the cables (first the supply, then one per circuit), the rows, the neutral bars. When the
+ * From top to bottom: the earth bar, the cables (first the supply, and the one from a generator if there is one, then one per circuit), the rows, the neutral bars. When the
  * cables would be wider than the rows, they are in turn above and below the earth bar. Above,
  * between and below the rows are channels, in which wires run sideways; from one channel to another they go around the rows, phases on the left and neutrals on the right.
  * Only between devices in the same row they take the short way, straight up behind the devices. Wires of different
@@ -65,8 +65,8 @@ export interface BoxWiring {
   neutral: Bar[];
   buses: BusLine[];
   earth: Bar;
-  /** The cables by their top left corners; the one without a circuit is the supply. */
-  cables: (Pt & { circuit?: Circuit })[];
+  /** The cables by their top left corners; those without a circuit are the supply and the one from a generator. */
+  cables: (Pt & { circuit?: Circuit; generator?: boolean })[];
 }
 
 /** Sizes on screen, in pixels. */
@@ -153,7 +153,8 @@ const simplified = (points: Pt[]) =>
     .filter((p, i) => !i || p.x !== points[i - 1].x || p.y !== points[i - 1].y)
     .filter((p, i, all) => !i || i === all.length - 1 || !((all[i - 1].x === p.x && p.x === all[i + 1].x) || (all[i - 1].y === p.y && p.y === all[i + 1].y)));
 
-export function boxWiring(layout: Layout, cols: number, supplyCut: number, buses: Busbar[] = []): BoxWiring {
+/** generatorCut: of the cable from a generator, if there is one. */
+export function boxWiring(layout: Layout, cols: number, supplyCut: number, buses: Busbar[] = [], generatorCut?: number): BoxWiring {
   const last = layout.rows.length;
   const slots = layout.rows.flatMap((slots, row) => slots.map((s) => ({ ...s, row }))).sort((a, b) => a.device.no - b.device.no);
   type Placed = (typeof slots)[number];
@@ -165,7 +166,8 @@ export function boxWiring(layout: Layout, cols: number, supplyCut: number, buses
   const main = slots.find((s) => s.device.kind === 'main');
   /** Without a main breaker, the supply cable itself feeds the first devices: undefined stands for it. One that only does not fit is still missing. */
   const bare = !main && !layout.overflow.some((d) => d.kind === 'main');
-  const feeders: (Placed | undefined)[] = [...(main || bare ? [main] : []), ...slots.filter((s) => s.device.kind === 'isolator'), ...slots.filter((s) => s.device.kind === 'rcd')];
+  const transfer = slots.find((s) => s.device.kind === 'transfer');
+  const feeders: (Placed | undefined)[] = [...(main || bare ? [main] : []), ...(transfer ? [transfer] : []), ...slots.filter((s) => s.device.kind === 'isolator'), ...slots.filter((s) => s.device.kind === 'rcd')];
   const fedBy = (f?: Placed) => slots.filter((s) => s !== main && s.device.feeder === (f === main ? undefined : (f?.device.pair ?? f?.device.id)));
   const directBreakers = (f?: Placed) => fedBy(f).filter((s) => s.device.kind === 'breaker');
   const idsOf = (list: Placed[]) => list.map((s) => s.device.id);
@@ -179,19 +181,21 @@ export function boxWiring(layout: Layout, cols: number, supplyCut: number, buses
       return bus.devices[0] === s.device ? [{ s, circuits: slots.filter((x) => bus.devices.includes(x.device)).flatMap(circuitsOf) }] : [];
     });
 
-  // ---- cables: the supply, then the circuits in the order of their breakers
-  const cables = [undefined, ...breakers];
+  // ---- cables: the supply, the generator, then the circuits in the order of their breakers
+  /** The breaker of a cable; none for the supply. */
+  type Cable = Placed | 'generator' | undefined;
+  const cables: Cable[] = [undefined, ...(generatorCut ? ['generator' as const] : []), ...breakers];
   const split = cables.length * CABLE_PITCH > cols * MODULE;
-  const cableNo = (s?: Placed) => (s ? breakers.indexOf(s) + 1 : 0);
-  const isUpper = (s?: Placed) => split && cableNo(s) % 2 === 0;
-  const cableX = (s?: Placed) => (split ? Math.floor(cableNo(s) / 2) * PAIR_PITCH + (isUpper(s) ? 0 : PAIR_SHIFT) : cableNo(s) * CABLE_PITCH);
+  const cableNo = (s: Cable) => cables.indexOf(s);
+  const isUpper = (s: Cable) => split && cableNo(s) % 2 === 0;
+  const cableX = (s: Cable) => (split ? Math.floor(cableNo(s) / 2) * PAIR_PITCH + (isUpper(s) ? 0 : PAIR_SHIFT) : cableNo(s) * CABLE_PITCH);
   const upperY = 2;
   const earthY = split ? upperY + CABLE_HEIGHT + EARTH_GAP : LABEL_HEIGHT;
   const lowerY = earthY + BAR_HEIGHT + EARTH_GAP;
-  const cableY = (s?: Placed) => (isUpper(s) ? upperY : lowerY);
-  const cable = (s: Placed | undefined, x: number): Terminal => ({ channel: 0, x: cableX(s) + x, above: true, past: lowerY - cableY(s) });
+  const cableY = (s: Cable) => (isUpper(s) ? upperY : lowerY);
+  const cable = (s: Cable, x: number): Terminal => ({ channel: 0, x: cableX(s) + x, above: true, past: lowerY - cableY(s) });
   /** Down to the bar from above; from below, up beside the cable. */
-  const earthAt = (s?: Placed) => cableX(s) + (isUpper(s) ? CABLE_E : (CABLE_WIDTH + CABLE_PITCH) / 2);
+  const earthAt = (s: Cable) => cableX(s) + (isUpper(s) ? CABLE_E : (CABLE_WIDTH + CABLE_PITCH) / 2);
   const barWidth = split ? Math.max(...cables.map(earthAt)) + 6 : cables.length * CABLE_PITCH;
 
   // ---- neutral bars
@@ -218,6 +222,12 @@ export function boxWiring(layout: Layout, cols: number, supplyCut: number, buses
   if (main) {
     net('phase', supplyCut, cable(undefined, CABLE_P), [{ at: input(main), circuits: all }]);
     net('neutral', supplyCut, cable(undefined, CABLE_N), [{ at: input(main, 1), circuits: all }]);
+  }
+  const backedUp = transfer ? circuitsOf(transfer) : [];
+  // Utility on the first two poles of the changeover switch, the generator on the others. Without a switch, its cable ends here: it must never meet utility.
+  if (transfer && generatorCut) {
+    net('phase', generatorCut, cable('generator', CABLE_P), [{ at: input(transfer, 2), circuits: backedUp }]);
+    net('neutral', generatorCut, cable('generator', CABLE_N), [{ at: input(transfer, 3), circuits: backedUp }]);
   }
   for (const b of slots.filter((s) => s.device.kind === 'block')) {
     // Every device on the blocks has a wire of its own from each, as far as there are outputs.
@@ -385,11 +395,12 @@ export function boxWiring(layout: Layout, cols: number, supplyCut: number, buses
       return { conductor, x: teeth[0] - 3, y: top + (b.poles === 1 ? 1 : conductor === 'neutral' ? 0 : 4), height: b.poles === 1 ? 5 : 3, width: teeth[teeth.length - 1] - teeth[0] + 6, teeth, bottom: top + PAD, circuits: on.flatMap(circuitsOf) };
     }),
   );
-  const earthX = (s?: Placed) => x0 + earthAt(s);
+  const earthX = (s: Cable) => x0 + earthAt(s);
   for (const s of cables) {
     // Out of the cable next to the other two, then down to the earth bar or up beside the cable: only this one goes there.
     const [x, core, below] = [earthX(s), x0 + cableX(s) + CABLE_E, cableY(s) + CABLE_HEIGHT];
-    addWire({ conductor: 'earth', cut: s?.device.circuit!.cable ?? supplyCut, circuits: s ? [s.device.id] : all, points: isUpper(s) ? [{ x, y: below }, { x, y: earthY }] : [{ x: core, y: below }, { x: core, y: below + 4 }, { x, y: below + 4 }, { x, y: earthY + BAR_HEIGHT }] });
+    const [cut, circuits] = s === 'generator' ? [generatorCut!, backedUp] : s ? [s.device.circuit!.cable, [s.device.id]] : [supplyCut, all];
+    addWire({ conductor: 'earth', cut, circuits, points: isUpper(s) ? [{ x, y: below }, { x, y: earthY }] : [{ x: core, y: below }, { x: core, y: below + 4 }, { x, y: below + 4 }, { x, y: earthY + BAR_HEIGHT }] });
   }
   return {
     width: x0 + width + PAD + (right && Math.ceil(right) + EDGE),
@@ -401,6 +412,6 @@ export function boxWiring(layout: Layout, cols: number, supplyCut: number, buses
     buses: busLines,
     neutral: bars.map((b) => ({ key: b.key, label: b.label, text: { x: x0 + b.terminals[0] - 6, y: y + BAR_HEIGHT + 12 }, x: x0 + b.terminals[0] - 6, y, width: b.list.length * PITCH + 12, terminals: b.terminals.map((x) => x0 + x), circuits: idsOf(b.list) })),
     earth: { key: 'earth', label: 'Earth', text: split ? { x: x0 + barWidth + 5, y: earthY + 10 } : { x: x0, y: earthY - 5 }, x: x0, y: earthY, width: barWidth, terminals: cables.map(earthX), circuits: all },
-    cables: cables.map((s) => ({ circuit: s?.device.circuit, x: x0 + cableX(s), y: cableY(s) })),
+    cables: cables.map((s) => ({ ...(s === 'generator' ? { generator: true } : { circuit: s?.device.circuit }), x: x0 + cableX(s), y: cableY(s) })),
   };
 }
