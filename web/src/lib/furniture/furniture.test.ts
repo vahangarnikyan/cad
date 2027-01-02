@@ -46,16 +46,20 @@ describe.each(models)('$id', (model) => {
       expect(Math.min(...z)).toBeCloseTo(0, 6);
     }
   });
+  it('has a key of its own for everything that can be set', () => {
+    const keys = model.fields.map((f) => f.key);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
   it('is made of closed pieces that are not turned inside out', () => {
+    // All that is wrong at once: there are too many pieces to expect something of each.
+    const wrong: unknown[] = [];
     for (const v of variants(model)) for (const p of model.parts(v)) {
-      for (const [i, r] of p.rings.entries()) {
-        expect(r.outline.length).toBe(p.rings[0].outline.length);
-        if (i) expect(r.z).toBeGreaterThan(p.rings[i - 1].z);
-      }
+      const sound = p.rings.every((r, i) => r.outline.length === p.rings[0].outline.length && (!i || r.z > p.rings[i - 1].z));
       const volume = trianglesIn(p).reduce((sum, [a, b, c]) => sum + (a.x * (b.y * c.z - b.z * c.y) + a.y * (b.z * c.x - b.x * c.z) + a.z * (b.x * c.y - b.y * c.x)) / 6, 0);
       // With y downwards, as on the plan, the sides go around the other way.
-      expect(volume).toBeLessThan(0);
+      if (!sound || !(volume < 0) || !/^#[0-9a-f]{6}$/i.test(p.color)) wrong.push([v, p]);
     }
+    expect(wrong.slice(0, 3)).toEqual([]);
   });
 });
 
@@ -234,6 +238,72 @@ describe('placing', () => {
     const t = turned(at(300, 10), 270, sofa, SCALE);
     expect(t.rot).toBe(-90);
     expect(middleOf(t, sofa, SCALE)).toMatchObject({ x: expect.closeTo(300), y: expect.closeTo(57.5) });
+  });
+});
+
+describe('a kitchen', () => {
+  const boxes = (l: Look) => l.model.parts(l.values).map((p) => ({ b: extent(p.rings.flatMap((r) => r.outline)), z: [p.rings[0].z, p.rings[p.rings.length - 1].z], p }));
+  const sides = (l: Look) => l.model.fields.flatMap((f) => (f.kind === 'run' && (!f.when || f.when(l.values)) ? [{ key: f.key, ...f.view(l.values) }] : []));
+  const KITCHENS = [['kitchen-straight', {}, 1], ['kitchen-corner', {}, 2], ['kitchen-corner', { side: 'right' }, 2], ['kitchen-u', {}, 3]] as const;
+  it.each(KITCHENS)('starts with sections that fit, and as many sides as it has: %s %o', (id, values, count) => {
+    const all = sides(look(id, values));
+    expect(all.length).toBe(count);
+    for (const { laid } of all) expect([laid.over.lower, laid.over.upper, laid.free]).toEqual([0, 0, 0]);
+  });
+  it.each(KITCHENS)('has worktops that cover it without lying on each other: %s %o', (id, values) => {
+    for (const more of [{}, { corner: 'blind' }, { depth: 0.9, cornerSize: 0.75 }, { long: 3.4, longRight: 2 }] as FurnitureValues[]) {
+      const l = look(id, { ...values, ...more });
+      const tops = boxes(l).filter(({ p, z }) => p.plan === 'body' && (Math.abs(z[1] - 0.9) < 1e-9 || z[1] > 2)).map(({ b }) => b);
+      tops.forEach((a, i) => tops.slice(i + 1).forEach((b) => expect(Math.min(a[1], b[1]) - Math.max(a[0], b[0]) < 1e-6 || Math.min(a[3], b[3]) - Math.max(a[2], b[2]) < 1e-6).toBe(true)));
+      const { width, depth: long } = l.model.size(l.values);
+      const d = l.values.depth as number;
+      const covered = tops.reduce((sum, [a, b, c, e]) => sum + (b - a) * (e - c), 0);
+      const legs = id === 'kitchen-straight' ? [] : id === 'kitchen-u' ? [l.values.long, l.values.longRight] : [long];
+      expect(covered).toBeCloseTo(width * d + (legs as number[]).reduce((sum, x) => sum + (x - d) * d, 0), 5);
+    }
+  });
+  it('comes forward on the side that is chosen', () => {
+    for (const [side, sign] of [['left', -1], ['right', 1]] as const) {
+      const far = boxes(look('kitchen-corner', { side })).filter(({ b }) => b[2] > 1);
+      expect(far.length).toBeGreaterThan(5);
+      expect(far.every(({ b }) => b[0] * sign > 0 && b[1] * sign > 0)).toBe(true);
+    }
+  });
+  it('has sides from left to right as seen from in front of each', () => {
+    const run = [{ tall: { kind: 'panel', width: 0.3 } }, { lower: [{ kind: 'doors' }], upper: [{ kind: 'empty' }] }];
+    const at = (key: string) => { const l = look('kitchen-u', { [key]: run, ...Object.fromEntries(['left', 'back', 'right'].filter((k) => k !== key).map((k) => [k, run.slice(1)])) }); return boxes(l).find(({ z }) => z[1] > 2 && z[0] === 0)!.b; };
+    // Left begins at its front end, back in the left corner, and right at the back.
+    expect(at('left')[3]).toBeCloseTo(2.5);
+    expect(at('back')[0]).toBeCloseTo(-1.6 + 0.9);
+    expect(at('right')[2]).toBeCloseTo(0.9);
+  });
+  it('gets longer on the side that is pulled, and the longer one of two', () => {
+    const was = at(300, 10);
+    const pull = (id: string, side: 'front' | 'right', p: Pt, values = {}) => pullSide(was, look(id, values), side, p, SCALE).values;
+    expect(pull('kitchen-straight', 'front', { x: 300, y: 90 }).depth).toBe(0.8);
+    expect(pull('kitchen-corner', 'front', { x: 300, y: 310 }).long).toBe(3);
+    expect(pull('kitchen-u', 'front', { x: 300, y: 410 }, { longRight: 3 })).toMatchObject({ long: 2.5, longRight: 4 });
+    expect(pull('kitchen-u', 'front', { x: 300, y: 410 }, { long: 3 })).toMatchObject({ long: 4, longRight: 2.5 });
+  });
+  it('always leaves room between and beside corners', () => {
+    expect(look('kitchen-u', { width: 0, depth: 0.9, cornerSize: 0.8, long: 1, longRight: 1 }).values).toMatchObject({ cornerSize: 1.1, width: 2.5, long: 1.4, longRight: 1.4 });
+  });
+  it('leaves room to stand in, on every side', () => {
+    const world = walkWorld(furniturePrisms(at(0, 0), look('kitchen-u'), SCALE), [], [], null);
+    expect(walkBy(world, { x: 0, y: 3 }, { x: 0, y: -1.5 }).y).toBeLessThan(1.6);
+    expect(walkBy(world, { x: 0, y: 3 }, { x: 0, y: -3 }).y).toBeGreaterThan(0.62);
+  });
+  it('is closed up to the ceiling only where it has fronts', () => {
+    const l = look('kitchen-straight', { closed: true, back: [{ tall: { kind: 'freestanding', width: 0.6 } }, { lower: [{ kind: 'doors' }], upper: [{ kind: 'doors', width: 1 }, { kind: 'hood', width: 0.6, values: { style: 'chimney' } }, { kind: 'empty' }] }] });
+    expect(l.model.rise!(l.values, 2.7).map((p) => extent(p.rings[0].outline).slice(0, 2).map((x) => +x.toFixed(3)))).toEqual([[-1, 0]]);
+    expect(l.model.rise!({ ...l.values, closed: false }, 2.7)).toEqual([]);
+  });
+  it('as an island, has what is chosen behind it', () => {
+    const behind = (kind: string) => look('kitchen-island', { behind: kind, depth: 0.6 });
+    expect(['panel', 'units', 'seats'].map((x) => [behind(x).values.depth, sides(behind(x)).length])).toEqual([[0.6, 1], [1.1, 2], [0.85, 1]]);
+    // Nothing is below the worktop where people sit.
+    const low = boxes(behind('seats')).filter(({ z }) => z[1] < 0.87).map(({ b }) => b[2]);
+    expect(Math.min(...low)).toBeCloseTo(-0.425 + 0.3);
   });
 });
 

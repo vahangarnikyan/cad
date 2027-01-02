@@ -1,10 +1,10 @@
-import { alongWall, type Model } from '../../kit';
+import { alongWalls, type Model } from '../../kit';
 
 const model: Model = {
   id: 'kitchen-straight',
   category: 'kitchen',
   label: 'Straight',
-  ...alongWall(),
+  ...alongWalls('straight'),
 };
 
 export default model;

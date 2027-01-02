@@ -180,7 +180,7 @@ const len = (m: number) => lengthText(m, ed.prefs.units);
       <span>
         <strong>{{ x.name }}</strong> · {{ x.n }} {{ x.n === 1 ? 'piece' : 'pieces' }}<br />
         {{ sizeOfLook(x.look) }}<br />
-        <span class="hint">{{ CATEGORIES[x.look.model.category].label }}, {{ x.look.model.label.toLowerCase() }}</span>
+        <span class="hint">{{ CATEGORIES[x.look.model.category].label }}, {{ x.look.model.label.replace(/^\w(?!-)/, (c) => c.toLowerCase()) }}</span>
       </span>
     </div>
     <p class="hint">Width, depth and height.</p>

@@ -1,8 +1,9 @@
 import type { FurnitureValues, Pt, Run, Unit } from '../../../types';
-import { colorIn, numberIn, type Field, type Model, type RunField } from './model';
+import { colorIn, numberIn, type Field, type Model } from './model';
 import type { Part } from './pieces';
 import { isTall, layRun, valuesOf, type Across, type Laid, type Rows, type RunView } from './runs';
-import { closesAt, face, FACE, LOWER, madeOf, PLINTH, plinthOf, solid, TALL, UPPER, type Space } from './units';
+import { along, closesAt, face, FACE, LOWER, madeOf, PLINTH, plinthOf, solid, TALL, UPPER, type Space } from './units';
+import { shade } from './upholstery';
 
 /** What kitchens have in common: a worktop over sections side by side, and what hangs above it. */
 const WALL_ROWS: Rows = { lower: LOWER, upper: UPPER, tall: TALL };
@@ -52,18 +53,25 @@ const joined = (list: Across[]) => list.reduce<[number, number][]>((out, [a, b])
   return out;
 }, []);
 
+const lowerSpace = (v: FurnitureValues, deep: number) => (x: Across): Space =>
+  ({ x, deep, d: deep - EDGE, deck: numberIn(v, 'height'), z: [PLINTH, numberIn(v, 'height') - numberIn(v, 'thick')], front: colorIn(v, 'front'), body: colorIn(v, 'body'), appliance: colorIn(v, 'appliance'), handles: v.handles === 'bar' });
+/** Where the sections of each row of a wall go. */
+function spacesOf(v: FurnitureValues) {
+  const h = heights(v);
+  const lower = lowerSpace(v, numberIn(v, 'depth'));
+  return {
+    lower,
+    upper: (x: Across): Space => ({ ...lower(x), z: [h.hung, h.top], d: numberIn(v, 'upperDepth') - FACE, front: colorIn(v, 'upperFront') }),
+    tall: (x: Across): Space => ({ ...lower(x), z: [PLINTH, h.top], front: colorIn(v, 'tallFront') }),
+  };
+}
 /** A side against a wall, from its left end. */
 function wallSide(v: FurnitureValues, { key, length: long, beyond }: Pick<Leg, 'key' | 'length' | 'beyond'>): { parts: Part[]; laid: Laid } {
   const run = runIn(v, key);
   const laid = layRun(run, WALL_ROWS, long);
   const h = heights(v);
   const deep = numberIn(v, 'depth');
-  const look = { deep, deck: h.deck, body: colorIn(v, 'body'), appliance: colorIn(v, 'appliance'), handles: v.handles === 'bar' };
-  const spaces = {
-    lower: (x: Across): Space => ({ ...look, x, z: [PLINTH, h.under], d: deep - EDGE, front: colorIn(v, 'front') }),
-    upper: (x: Across): Space => ({ ...look, x, z: [h.hung, h.top], d: numberIn(v, 'upperDepth') - FACE, front: colorIn(v, 'upperFront') }),
-    tall: (x: Across): Space => ({ ...look, x, z: [PLINTH, h.top], d: deep - EDGE, front: colorIn(v, 'tallFront') }),
-  };
+  const spaces = spacesOf(v);
   const filler: Part[] = [];
   const last = run.length - 1;
   if (laid.free > 0 && !isTall(run[last])) {
@@ -108,27 +116,161 @@ function closing(v: FurnitureValues, leg: Leg, to: number): Part[] {
     .flatMap((u) => solid([...u.x, 0, reach[u.row], top, to], colorIn(v, u.row === 'tall' ? 'tallFront' : 'upperFront')));
 }
 
+// ---- corners
+const CORNER: Field[] = [
+  { key: 'corner', label: 'In the corner', kind: 'choice', options: [{ value: 'doors', label: 'Doors' }, { value: 'blind', label: 'Closed' }], start: 'doors' },
+  { ...length('cornerSize', 'Size of the corner', [0.75, 1.2], 0.9, 0.05, 'From the corner of the walls, along both of them'), when: (v) => v.corner === 'doors' },
+  { key: 'cornerUpper', label: 'Above the corner', kind: 'choice', options: [{ value: 'doors', label: 'Doors' }, { value: 'shelves', label: 'Shelves' }, { value: 'empty', label: 'Empty' }], start: 'doors' },
+];
+/** The least that is left of a side beside its corners. */
+const LEAST_SIDE = 0.3;
+/** How much of both walls it takes. With nothing to open, only as much as the fronts beside it need to pass each other. */
+const cornerSize = (v: FurnitureValues) => (v.corner === 'blind' ? numberIn(v, 'depth') + 0.05 : numberIn(v, 'cornerSize'));
+/** Along the other wall. */
+const across = (parts: Part[]) => placed(parts, ({ x, y }) => ({ x: y, y: x }));
+/** Two boxes in the shape of an L, so deep along both walls. */
+const bent = (size: number, deep: number, [low, high]: Across, paint: string, plan?: Part['plan']) => [...solid([0, size, 0, deep, low, high], paint, plan), ...solid([0, deep, deep, size, low, high], paint, plan)];
+/** One with the walls to its left and behind it. What lies on the worktop there belongs to the sides. */
+function cornerParts(v: FurnitureValues): Part[] {
+  const size = cornerSize(v);
+  const { lower, upper } = spacesOf(v);
+  const fronts = (s: Space, hand: 'top' | 'bottom', opens: boolean) => {
+    const x: Across = [s.d + FACE, size];
+    const half = [...face(s, x, s.z), ...solid([x[0], size - 0.001, s.d, s.d + 0.002, s.z[0] + 0.001, s.z[1] - 0.001], shade(s.front, 0.45))];
+    return [...half, ...across(half), ...(opens ? along(s, size - 0.04, s.z, hand) : [])];
+  };
+  const below = lower([0, size]);
+  const above = upper([0, size]);
+  const h = heights(v);
+  const shelf = (z: number, plan?: Part['plan']) => bent(size, above.d, [z, z + 0.018], above.body, plan);
+  return [
+    ...plinthOf([0, size], below.d),
+    ...across(solid([below.d - 0.04, size, 0, below.d - 0.04, 0, PLINTH], '#2b2d2e')),
+    ...bent(size, below.d, below.z, below.body),
+    ...fronts(below, 'top', v.corner !== 'blind'),
+    ...(v.splash ? solid([0, SPLASH, SPLASH, below.deep, h.deck, h.hung], colorIn(v, 'splashColor')) : []),
+    ...(v.cornerUpper === 'doors' ? [...bent(size, above.d, above.z, above.body, 'under'), ...fronts(above, 'bottom', true)] : []),
+    ...(v.cornerUpper === 'shelves' ? [...shelf(h.hung, 'under'), ...shelf((h.hung + h.top) / 2), ...shelf(h.top - 0.018), ...bent(size, 0.01, [h.hung + 0.018, h.top - 0.018], shade(above.body)),
+      ...[solid([size - 0.018, size, 0.01, above.d, h.hung + 0.018, h.top - 0.018], above.body)].flatMap((side) => [...side, ...across(side)])] : []),
+  ];
+}
+
 // ---- what it starts with
 const unit = (kind: string, width?: number, values?: Unit['values']): Unit => ({ kind, ...(width && { width }), ...(values && { values }) });
-const BACK: Run = [
-  { tall: unit('fridge', 0.6) },
-  { lower: [unit('dishwasher', 0.6), unit('sink', 0.8), unit('hob', 0.6, { below: 'oven' }), unit('drawers')], upper: [unit('doors', 0.6), unit('doors', 0.8), unit('hood', 0.6), unit('doors')] },
-];
-
-/** All of a model against one wall. */
-export function alongWall(): Omit<Model, 'id' | 'category' | 'label'> {
-  const legs = (v: FurnitureValues): Leg[] => {
-    const w = numberIn(v, 'width');
-    return [{ key: 'back', length: w, beyond: [0, 0], put: ({ x, y }) => ({ x: x - w / 2, y }) }];
+const fridge = { tall: unit('fridge', 0.6) };
+const cooking = [unit('hob', 0.6, { below: 'oven' }), unit('drawers')];
+const overCooking = [unit('hood', 0.6), unit('doors')];
+const STARTS: Record<'straight' | 'corner' | 'both', Record<'back' | 'left' | 'right', Run>> = (() => {
+  // From its front end to the corner, and the other way around.
+  const left: Run = [fridge, { lower: cooking, upper: overCooking }];
+  const right: Run = [{ lower: [...cooking].reverse(), upper: [...overCooking].reverse() }, fridge];
+  return {
+    straight: { back: [fridge, { lower: [unit('dishwasher', 0.6), unit('sink', 0.8), ...cooking], upper: [unit('doors', 0.6), unit('doors', 0.8), ...overCooking] }], left, right },
+    corner: { back: [{ lower: [unit('dishwasher', 0.6), unit('sink', 0.8), unit('drawers')], upper: [unit('doors', 0.6), unit('doors', 0.8), unit('glass')] }], left, right },
+    both: { back: [{ lower: [unit('sink', 0.8), unit('doors')], upper: [unit('doors', 0.8), unit('doors')] }], left: [{ lower: [unit('drawers'), unit('hob', 0.6, { below: 'oven' })], upper: [unit('doors'), unit('hood', 0.6)] }], right: [{ lower: [unit('dishwasher', 0.6), unit('drawers')], upper: [unit('doors', 0.6), unit('doors')] }, fridge] },
   };
-  const run = (key: string, label: string, start: Run): RunField & Field => ({ key, label, kind: 'run', start, rows: WALL_ROWS, view: (v) => viewOf(v, legs(v).find((l) => l.key === key)!) });
-  const parts = (v: FurnitureValues) => legs(v).flatMap((l) => placed(wallSide(v, l).parts, l.put));
+})();
+
+/** All of a model that stands against walls: one, or also one beside it, or both. Each of its sides has sections of its own. */
+export function alongWalls(shape: keyof typeof STARTS): Omit<Model, 'id' | 'category' | 'label'> {
+  const turns = (v: FurnitureValues) => ({ left: shape === 'both' || (shape === 'corner' && v.side !== 'right'), right: shape === 'both' || (shape === 'corner' && v.side === 'right') });
+  /** From the wall behind it to the front end of the one on the right. */
+  const rightKey = shape === 'both' ? 'longRight' : 'long';
+  const legs = (v: FurnitureValues): Leg[] => {
+    const [w, size] = [numberIn(v, 'width'), cornerSize(v)];
+    const { left, right } = turns(v);
+    const rest = size - numberIn(v, 'depth');
+    const [x0, x1] = [left ? size : 0, w - (right ? size : 0)];
+    return [
+      ...(left ? [{ key: 'left', length: numberIn(v, 'long') - size, beyond: [0, rest], put: ({ x, y }: Pt) => ({ x: y - w / 2, y: numberIn(v, 'long') - x }) } as Leg] : []),
+      { key: 'back', length: x1 - x0, beyond: [x0, w - x1], put: ({ x, y }) => ({ x: x + x0 - w / 2, y }) },
+      ...(right ? [{ key: 'right', length: numberIn(v, rightKey) - size, beyond: [rest, 0], put: ({ x, y }: Pt) => ({ x: w / 2 - y, y: size + x }) } as Leg] : []),
+    ];
+  };
+  /** A part made for the corner on the left, in each that there is. */
+  const inCorners = (v: FurnitureValues, parts: () => Part[]) => {
+    const half = numberIn(v, 'width') / 2;
+    const { left, right } = turns(v);
+    return [...(left ? placed(parts(), ({ x, y }) => ({ x: x - half, y })) : []), ...(right ? placed(parts(), ({ x, y }) => ({ x: half - x, y })) : [])];
+  };
+  const side = (key: 'back' | 'left' | 'right', label: string): Field => ({ key, label, kind: 'run', start: STARTS[shape][key], rows: WALL_ROWS, view: (v) => viewOf(v, legs(v).find((l) => l.key === key)!), ...(key !== 'back' && { when: (v) => turns(v)[key] }) });
+  const parts = (v: FurnitureValues) => [...legs(v).flatMap((l) => placed(wallSide(v, l).parts, l.put)), ...inCorners(v, () => cornerParts(v))];
+  const long = (v: FurnitureValues) => Math.max(...[...(turns(v).left ? ['long'] : []), ...(turns(v).right ? [rightKey] : [])].map((key) => numberIn(v, key)));
+  const bentWalls = shape !== 'straight';
+  const LONG = [1.1, 6] as const;
   return {
     anchor: 'back',
-    pull: { x: 'width', y: 'depth' },
-    fields: [run('back', 'Sections', BACK), length('width', 'Width', [0.6, 8], 3.2), length('depth', 'Depth of the worktop', [0.5, 0.9], 0.62, 0.01), ...WORKTOP, ...ABOVE, HANDLES, SPLASHED, CLOSED, ...LOOKS, ...WALL_LOOKS],
-    size: (v) => ({ width: numberIn(v, 'width'), depth: numberIn(v, 'depth'), height: Math.max(...parts(v).map((p) => p.rings[p.rings.length - 1].z)) }),
+    pull: bentWalls ? (v) => ({ x: 'width', y: turns(v).right && numberIn(v, rightKey) >= long(v) ? rightKey : 'long' }) : { x: 'width', y: 'depth' },
+    fields: [
+      ...(bentWalls ? [side('left', 'Left')] : []), side('back', bentWalls ? 'Back' : 'Sections'), ...(bentWalls ? [side('right', 'Right')] : []),
+      ...(shape === 'corner' ? [{ key: 'side', label: 'Comes forward on the', title: 'As seen from in front of it', kind: 'choice', options: [{ value: 'left', label: 'Left' }, { value: 'right', label: 'Right' }], start: 'left' } as Field] : []),
+      length('width', bentWalls ? 'Length along the back' : 'Width', [{ straight: 0.6, corner: 1.1, both: 1.9 }[shape], 8], { straight: 3.2, corner: 2.9, both: 3.2 }[shape]),
+      ...(bentWalls ? [length('long', shape === 'both' ? 'Length on the left' : 'Length coming forward', LONG, 2.5, 0.05, 'From the wall to its front end')] : []),
+      ...(shape === 'both' ? [length('longRight', 'Length on the right', LONG, 2.5, 0.05, 'From the wall to its front end')] : []),
+      ...(bentWalls ? CORNER : []),
+      length('depth', 'Depth of the worktop', [0.5, 0.9], 0.62, 0.01), ...WORKTOP, ...ABOVE, HANDLES, SPLASHED, CLOSED, ...LOOKS, ...WALL_LOOKS,
+    ],
+    settle(v) {
+      if (!bentWalls) return v;
+      const out = { ...v, cornerSize: Math.max(numberIn(v, 'cornerSize'), +(numberIn(v, 'depth') + 0.2).toFixed(3)) };
+      const size = cornerSize(out);
+      const least = (key: string, corners: number) => ({ [key]: Math.max(numberIn(v, key), +(corners * size + LEAST_SIDE).toFixed(3)) });
+      return { ...out, ...least('width', shape === 'both' ? 2 : 1), ...least('long', 1), ...(shape === 'both' && least('longRight', 1)) };
+    },
+    ...(shape === 'corner' && { seenFrom: (v) => (v.side === 'left' ? 'right' : 'left') }),
+    size: (v) => ({ width: numberIn(v, 'width'), depth: bentWalls ? long(v) : numberIn(v, 'depth'), height: highest(parts(v)) }),
     parts,
-    rise: (v, to) => (v.closed ? legs(v).flatMap((l) => placed(closing(v, l, to), l.put)) : []),
+    rise: (v, to) => (v.closed ? [...legs(v).flatMap((l) => placed(closing(v, l, to), l.put)), ...inCorners(v, () => (v.cornerUpper === 'empty' ? [] : bent(cornerSize(v), numberIn(v, 'upperDepth'), [heights(v).top, to], colorIn(v, 'upperFront'))))] : []),
   };
 }
+
+/** All of a model that one can walk around: a worktop over sections in front, and what is chosen behind them. */
+export function island(): Omit<Model, 'id' | 'category' | 'label'> {
+  // What needs a wall behind it, or stands without a worktop, is not for here.
+  const rows: Rows = { lower: LOWER.filter((k) => !k.bare), upper: [], tall: [] };
+  const isBehind = (v: FurnitureValues, what: string) => v.behind === what;
+  const thick = (v: FurnitureValues) => (v.ends ? numberIn(v, 'thick') : 0);
+  /** From its middle to the backs of the sections in front. */
+  const back = (v: FurnitureValues) => (isBehind(v, 'units') ? 0 : numberIn(v, 'depth') / 2 - (isBehind(v, 'seats') ? numberIn(v, 'overhang') : FACE) - FACE);
+  const inner = (v: FurnitureValues) => numberIn(v, 'width') - 2 * thick(v);
+  const row = (v: FurnitureValues, key: string): { parts: Part[]; laid: Laid } => {
+    const laid = layRun(runIn(v, key), rows, inner(v));
+    const space = lowerSpace(v, numberIn(v, 'depth') / 2 + back(v));
+    const rest = space([inner(v) - laid.free, inner(v)]);
+    return { laid, parts: [...laid.units.flatMap((u) => madeOf('lower', u.unit).parts(space(u.x), valuesOf(u))), ...plinthOf(rest.x, rest.d), ...face(rest, rest.x, rest.z)] };
+  };
+  const side = (key: string, label: string, start: Run): Field => ({
+    key, label, kind: 'run', start, rows,
+    view(v) {
+      const deck = numberIn(v, 'height');
+      const { laid, parts } = row(v, key);
+      return { length: inner(v), laid, parts: [...parts, ...solid([0, inner(v), 0, numberIn(v, 'depth') / 2 + back(v), deck - numberIn(v, 'thick'), deck], colorIn(v, 'top'))], z: { lower: [0, deck], upper: [0, deck], tall: [0, deck] } };
+    },
+  });
+  const parts = (v: FurnitureValues): Part[] => {
+    const [w, d, h, from] = [numberIn(v, 'width') / 2, numberIn(v, 'depth') / 2, numberIn(v, 'height'), back(v)];
+    const [long, under, top] = [inner(v) / 2, h - numberIn(v, 'thick'), colorIn(v, 'top')];
+    return [
+      ...placed(row(v, 'main').parts, ({ x, y }) => ({ x: x - long, y: y - from })),
+      ...(isBehind(v, 'units') ? placed(row(v, 'rear').parts, ({ x, y }) => ({ x: long - x, y: -y })) : solid([-long, long, -from - FACE, -from, 0, under], colorIn(v, 'front'))),
+      ...(v.ends ? [-1, 1].flatMap((i) => solid([i < 0 ? -w : long, i < 0 ? -long : w, -d, d, 0, under], top)) : []),
+      ...solid([-w, w, -d, d, under, h], top, 'body'),
+    ];
+  };
+  return {
+    anchor: 'middle',
+    pull: { x: 'width', y: 'depth' },
+    fields: [
+      side('main', 'Front', [{ lower: [unit('drawers'), unit('doors'), unit('drawers')], upper: [] }]),
+      { ...side('rear', 'Behind', [{ lower: [unit('doors'), unit('shelves', 0.6), unit('doors')], upper: [] }]), when: (v) => isBehind(v, 'units') },
+      { key: 'behind', label: 'Behind it', kind: 'choice', options: [{ value: 'panel', label: 'Panel' }, { value: 'units', label: 'Sections' }, { value: 'seats', label: 'Seats' }], start: 'seats' },
+      { ...length('overhang', 'Worktop over the seats', [0.2, 0.5], 0.3), when: (v) => isBehind(v, 'seats') },
+      length('width', 'Width', [0.6, 6], 2), length('depth', 'Depth', [0.6, 1.8], 1), ...WORKTOP,
+      { key: 'ends', label: 'Worktop goes down to the floor at both ends', kind: 'toggle', start: false }, HANDLES, ...LOOKS,
+    ],
+    settle: (v) => ({ ...v, depth: Math.max(numberIn(v, 'depth'), isBehind(v, 'units') ? 1.1 : isBehind(v, 'seats') ? +(numberIn(v, 'overhang') + 0.55).toFixed(3) : 0) }),
+    size: (v) => ({ width: numberIn(v, 'width'), depth: numberIn(v, 'depth'), height: highest(parts(v)) }),
+    parts,
+  };
+}
+const highest = (parts: Part[]) => Math.max(...parts.map((p) => p.rings[p.rings.length - 1].z));
