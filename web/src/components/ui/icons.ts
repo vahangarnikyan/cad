@@ -15,6 +15,7 @@ export const ICONS = {
   floorLamp: '<path d="M7 3h6l2 5H5zM10 8v9M7 17h6"/>',
   fireplace: '<path d="M2.5 4h15M4 4v13h12V4M7 17V9h6v8"/><path d="M10 11.5c1.5 1.5 1.5 4 0 4s-1.5-2.5 0-4z"/>',
   robotStation: '<path d="M3 3.5h14"/><path d="M7 3.5V6h6V3.5"/><circle cx="10" cy="11.5" r="5.5"/><circle cx="10" cy="9.5" r="1.2"/>',
+  kitchen: '<path d="M2.5 10h15v7h-15zM7.5 10v7M12.5 10v7M2.5 3h6v4h-6zM12 3h4.5l1 4H11z"/>',
   chair: '<path d="M6 3v14M6 10.5h8V17M6 4.5h1.5v6"/>',
   diningTable: '<path d="M2 5.5h16M4 5.5V16M16 5.5V16M4 8h12"/>',
   armchair: '<path d="M6 9V5.5A1.5 1.5 0 0 1 7.5 4h5A1.5 1.5 0 0 1 14 5.5V9"/><path d="M4 9.5a1.5 1.5 0 0 1 3 0V12h6V9.5a1.5 1.5 0 0 1 3 0V15H4zM6 15v1.5M14 15v1.5"/>',

@@ -879,6 +879,13 @@ code { padding: 1px 5px; border-radius: var(--r-check); background: var(--well);
 .gallery button[aria-pressed=true] { background: color-mix(in srgb, var(--accent) 9%, var(--well)); box-shadow: inset 0 0 0 1px var(--soft-line); }
 .edits:disabled .gallery button { cursor: default; }
 .edits:disabled .gallery button:not([aria-pressed=true]) { opacity: .5; }
+.run-view { padding: 10px 8px 4px; border-radius: var(--r-widget); background: #77868b; }
+.run-view > div { position: relative; margin: 0 auto; }
+.run-view canvas { display: block; width: 100%; height: 100%; }
+.run-view svg { position: absolute; inset: 0; margin: 0; max-width: none; }
+.run-view .pick { stroke: rgb(0 0 0 / .3); stroke-width: 1; }
+.run-view .widths { position: relative; height: 18px; color: #1b2225; font-size: 11px; line-height: 18px; }
+.run-view .widths span { position: absolute; text-align: center; overflow: hidden; white-space: nowrap; }
 .window-picture text { font: 11.5px Inter, 'Segoe UI', system-ui, sans-serif; fill: var(--muted); text-anchor: middle; }
 .window-picture .size { fill: none; stroke: var(--muted); stroke-width: 1; opacity: .6; }
 .window-picture .line-edge { stroke: rgb(0 0 0 / .38); stroke-width: .8; stroke-linejoin: round; }

@@ -445,9 +445,19 @@ export interface Stair {
   railColor: string;
 }
 
-export type FurnitureCategory = 'sofa' | 'armchair' | 'coffeeTable' | 'tvUnit' | 'tv' | 'diningTable' | 'chair' | 'floorLamp' | 'fireplace' | 'robotStation';
+export type FurnitureCategory = 'sofa' | 'armchair' | 'coffeeTable' | 'tvUnit' | 'tv' | 'diningTable' | 'chair' | 'floorLamp' | 'fireplace' | 'robotStation' | 'kitchen';
 /** What was set for a model, by the key of its field: see lib/furniture/model. */
-export type FurnitureValues = Record<string, number | string | boolean>;
+export type FurnitureValues = Record<string, number | string | boolean | Run>;
+/** A section of a kitchen. Without a width, it gets a share of what the others leave. */
+export interface Unit {
+  kind: string;
+  width?: number;
+  values?: Record<string, number | string | boolean>;
+}
+/** Sections above each other, or one from the floor to the top, which both rows make way for. */
+export type Block = { tall: Unit } | { lower: Unit[]; upper: Unit[] };
+/** Along one side, from left to right as seen from in front of it: see lib/furniture/kit/runs. */
+export type Run = Block[];
 /** All furniture of a type is the same. Belongs to the project. */
 export interface FurnitureType {
   id: string;

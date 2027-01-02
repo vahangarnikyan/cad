@@ -15,9 +15,10 @@ const dot = (a: Pt3, b: Pt3) => a.x * b.x + a.y * b.y + a.z * b.z;
 
 /**
  * Draws a small picture, as large as fits. from: towards the one who looks. Triangle by triangle, keeping what is nearest at
- * every point: the 3D view is only loaded when it is opened.
+ * every point: the 3D view is only loaded when it is opened. frame: what it shows, when seen right from in front: from 0 to
+ * so far to the right and up, whatever there is.
  */
-export function drawPicture(canvas: HTMLCanvasElement | undefined, shapes: Shade[], from: Pt3) {
+export function drawPicture(canvas: HTMLCanvasElement | undefined, shapes: Shade[], from: Pt3, frame?: { width: number; height: number }) {
   const ctx = canvas?.getContext('2d');
   if (!canvas || !ctx) return;
   const [w, h] = [canvas.width, canvas.height];
@@ -33,13 +34,14 @@ export function drawPicture(canvas: HTMLCanvasElement | undefined, shapes: Shade
       // On the plan y goes the other way than in space, so this is turned around.
       const normal = unit({ x: u.z * v.y - u.y * v.z, y: u.x * v.z - u.z * v.x, z: u.y * v.x - u.x * v.y });
       if (dot(normal, eye) <= 0) return [];
-      const light = 0.62 + 0.3 * Math.max(0, normal.z) + 0.16 * Math.abs(normal.x);
+      const light = (frame ? 0.95 : 0.62) + 0.3 * Math.max(0, normal.z) + 0.16 * Math.abs(normal.x);
       return [{ at: [a, b, c].map((p) => ({ x: dot(p, right), y: -dot(p, up), z: dot(p, eye) })), color: color.map((x) => Math.min(255, x * light)), opacity: shape.opacity }];
     });
   });
   let [x1, x2, y1, y2] = [Infinity, -Infinity, Infinity, -Infinity];
   for (const f of faces) for (const p of f.at) [x1, x2, y1, y2] = [Math.min(x1, p.x), Math.max(x2, p.x), Math.min(y1, p.y), Math.max(y2, p.y)];
-  const k = Math.min(w / (x2 - x1), h / (y2 - y1)) * 0.98;
+  if (frame) [x1, x2, y1, y2] = [0, frame.width, -frame.height, 0];
+  const k = Math.min(w / (x2 - x1), h / (y2 - y1)) * (frame ? 1 : 0.98);
   const [left, top] = [(w - (x2 - x1) * k) / 2 - x1 * k, (h - (y2 - y1) * k) / 2 - y1 * k];
   const image = ctx.createImageData(w, h);
   const near = new Float32Array(w * h).fill(-Infinity);

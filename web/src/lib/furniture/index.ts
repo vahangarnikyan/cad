@@ -16,6 +16,7 @@ import fireplaceBuilt from './models/fireplace-built';
 import fireplaceGlass from './models/fireplace-glass';
 import fireplaceStove from './models/fireplace-stove';
 import fireplaceWall from './models/fireplace-wall';
+import kitchenStraight from './models/kitchen-straight';
 import lampArc from './models/lamp-arc';
 import lampStraight from './models/lamp-straight';
 import lampTripod from './models/lamp-tripod';
@@ -56,6 +57,7 @@ export const CATEGORIES: Record<FurnitureCategory, Category> = {
   floorLamp: { label: 'Floor lamp', letters: 'FL', one: 'a floor lamp', models: [lampStraight, lampTripod, lampArc] },
   fireplace: { label: 'Fireplace', letters: 'FP', one: 'a fireplace', models: [fireplaceBuilt, fireplaceGlass, fireplaceWall, fireplaceStove] },
   robotStation: { label: 'Robot station', letters: 'RS', one: 'a robot vacuum station', models: [robotDock, robotTower] },
+  kitchen: { label: 'Kitchen', letters: 'KT', one: 'a kitchen', models: [kitchenStraight] },
 };
 export const CATEGORY_IDS = Object.keys(CATEGORIES) as FurnitureCategory[];
 export const isCategory = (x: string): x is FurnitureCategory => Object.hasOwn(CATEGORIES, x);

@@ -1,5 +1,6 @@
-import type { FurnitureCategory, FurnitureValues, Pt } from '../../../types';
+import type { FurnitureCategory, FurnitureValues, Pt, Run } from '../../../types';
 import type { Part } from './pieces';
+import { soundRun, type Rows, type RunView } from './runs';
 
 /** What can be set for a model. key: where it is in the values of a type. when: whether it matters, with the other values as they are. */
 export type Field = { key: string; label: string; title?: string; when?: (v: FurnitureValues) => boolean } & (
@@ -10,8 +11,11 @@ export type Field = { key: string; label: string; title?: string; when?: (v: Fur
   | { kind: 'choice'; options: readonly { value: string; label: string }[]; start: string }
   | { kind: 'toggle'; start: boolean }
   | { kind: 'color'; start: string }
+  // Sections side by side. rows: what there can be in each row. view: that side from in front, with x from its left end.
+  | { kind: 'run'; start: Run; rows: Rows; view: (v: FurnitureValues) => RunView }
 );
 export type CountField = Extract<Field, { kind: 'count' }>;
+export type RunField = Extract<Field, { kind: 'run' }>;
 export const AUTO = 0;
 /** In meters. */
 export interface Size {
@@ -23,6 +27,10 @@ export interface Size {
 export interface Mark {
   outline: Pt[];
   plan: NonNullable<Part['plan']> | 'free';
+}
+export interface Pull {
+  x: string;
+  y: string;
 }
 export interface Model {
   id: string;
@@ -49,7 +57,7 @@ export interface Model {
   /** Needs a socket. */
   power?: boolean;
   /** Which values its sides change when they are dragged. */
-  pull?: { x: string; y: string };
+  pull?: Pull | ((v: FurnitureValues) => Pull);
   /** What follows from the values and is good to know, such as how wide a seat is. */
   facts?: (v: FurnitureValues) => { label: string; meters: number }[];
   /** Brings values in line that depend on each other. */
@@ -70,12 +78,21 @@ function fits(f: Field, x: unknown): boolean {
 }
 /** Values that the model can be made with: what is missing or makes no sense is as usual, and numbers are brought into their range. */
 export function valuesFor(model: Model, values: FurnitureValues = {}): FurnitureValues {
-  const out = startOf(model.fields);
-  for (const f of model.fields) {
+  const out = soundValues(model.fields, values);
+  return model.settle ? model.settle(out) : out;
+}
+/** The same for fields that belong to no model, such as those of a section. */
+export function soundValues(fields: readonly Field[], values: FurnitureValues = {}): FurnitureValues {
+  const out = startOf(fields);
+  for (const f of fields) {
     const x = values[f.key];
+    if (f.kind === 'run') {
+      out[f.key] = soundRun(f.rows, x) ?? soundRun(f.rows, f.start)!;
+      continue;
+    }
     if (!fits(f, x)) continue;
     if (f.kind === 'count' && f.auto && x === AUTO) out[f.key] = AUTO;
-    else out[f.key] = 'range' in f ? within(f.range, f.kind === 'count' ? Math.round(x as number) : (x as number)) : x;
+    else out[f.key] = 'range' in f ? within(f.range, f.kind === 'count' ? Math.round(x as number) : (x as number)) : (x as string | boolean);
   }
-  return model.settle ? model.settle(out) : out;
+  return out;
 }

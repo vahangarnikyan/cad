@@ -3,7 +3,7 @@ import { dist, projectOnSegment, segmentsCross } from '../geometry';
 import type { Prism } from '../space/place';
 import { wallSegments } from '../walls/model';
 import { liftOf, type Look } from './index';
-import { numberIn, valuesFor } from './kit/model';
+import { numberIn, valuesFor, type Pull } from './kit/model';
 import { outlineOf, type Piece } from './kit/pieces';
 
 /** Where furniture is on the plan. Places are in plan units, and sizes in meters; scale: meters per plan unit. */
@@ -125,6 +125,7 @@ export function gripsOf(at: Spot, look: Look, scale: number): { side: Side; at: 
   const all: [Side, Pt][] = [['left', { x: -width / 2, y: m }], ['right', { x: width / 2, y: m }], ['front', { x: 0, y: m + depth / 2 }], ['back', { x: 0, y: m - depth / 2 }]];
   return all.filter(([side]) => side !== 'back' || !hasBack(look)).map(([side, p]) => ({ side, at: put(p) }));
 }
+const pullOf = ({ model, values }: Look): Pull => (typeof model.pull === 'function' ? model.pull(values) : model.pull!);
 /** What a side brought to p makes of it: other values, and where it is then, as the side across from it stays. */
 export function pullSide(was: Spot, look: Look, side: Side, p: Pt, scale: number): { values: FurnitureValues; at: Spot } {
   const { model, values } = look;
@@ -135,7 +136,7 @@ export function pullSide(was: Spot, look: Look, side: Side, p: Pt, scale: number
   const size = (v: FurnitureValues) => model.size(v)[across ? 'width' : 'depth'];
   const mid = middleOf(was, look, scale);
   const out = ((p.x - mid.x) * axis.x + (p.y - mid.y) * axis.y) * sign * scale + size(values) / 2;
-  const key = model.pull![across ? 'x' : 'y'];
+  const key = pullOf(look)[across ? 'x' : 'y'];
   const next = valuesFor(model, { ...values, [key]: Math.round(out * 100) / 100 });
   const by = (((numberIn(next, key) - numberIn(values, key)) / 2) * sign) / scale;
   const shift = !across && hasBack(look) ? 0 : by;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { El, Furniture, FurnitureValues, Pt, Wall } from '../../types';
+import type { El, Furniture, FurnitureValues, Pt, Unit, Wall } from '../../types';
 import { walkBy, walkWorld } from '../space/walk';
 import { carryBacked } from '../walls/mounts';
 import { CATEGORIES, CATEGORY_IDS, lookOf, nextFurnitureName, plainLook, type Look } from './index';
@@ -16,7 +16,15 @@ const look = (id: string, values: FurnitureValues = {}): Look => {
 function variants(model: Model): FurnitureValues[] {
   const ends = [0, 1].map((i) => Object.fromEntries(model.fields.flatMap((f) => ('range' in f ? [[f.key, f.range[i]]] : []))));
   const choices = model.fields.flatMap((f): FurnitureValues[] => (f.kind === 'choice' ? f.options.map((o) => ({ [f.key]: o.value })) : f.kind === 'toggle' ? [{ [f.key]: true }, { [f.key]: false }] : []));
-  return [{}, ...ends].flatMap((size) => [size, ...choices.map((c) => ({ ...size, ...c }))]).map((v) => valuesFor(model, v));
+  // Every kind of section on its own, with all that can be set for it.
+  const sections = model.fields.flatMap((f): FurnitureValues[] => (f.kind !== 'run' ? [] : (['lower', 'upper', 'tall'] as const).flatMap((row) => f.rows[row].flatMap((kind) => {
+    const set = kind.fields.flatMap((x): Unit['values'][] => (x.kind === 'choice' ? x.options.map((o) => ({ [x.key]: o.value })) : x.kind === 'toggle' ? [{ [x.key]: true }, { [x.key]: false }] : 'range' in x ? x.range.map((n) => ({ [x.key]: n })) : []));
+    return [{}, ...set].flatMap((values) => [kind.usual, kind.range[0]].map((width) => {
+      const unit = { kind: kind.id, width, values };
+      return { [f.key]: row === 'tall' ? [{ tall: unit }] : row === 'upper' ? [{ lower: [{ kind: 'doors' }], upper: [unit] }] : [{ lower: [unit], upper: [{ kind: 'empty' }] }] };
+    }));
+  }))));
+  return [{}, ...ends].flatMap((size) => [size, ...[...choices, ...sections].map((c) => ({ ...size, ...c }))]).map((v) => valuesFor(model, v));
 }
 const extent = (points: Pt[]) => [Math.min(...points.map((p) => p.x)), Math.max(...points.map((p) => p.x)), Math.min(...points.map((p) => p.y)), Math.max(...points.map((p) => p.y))];
 const wall = (...points: [number, number][]): Wall => ({ id: 'w', points: points.map(([x, y]) => ({ x, y })), thickness: points.slice(1).map(() => 20) }) as Wall;
